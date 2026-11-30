@@ -1,0 +1,12 @@
+[package]
+name = "bramble-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+anyhow.workspace = true
+zstd.workspace = true
+tokio = { workspace = true, features = ["io-util"] }

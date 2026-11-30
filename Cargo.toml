@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/bramble-proto", "crates/brambled", "crates/bramble-cli"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+anyhow = "1"
+tokio = { version = "1", features = ["full"] }
+zstd = "0.13"
+bramble-proto = { path = "crates/bramble-proto" }

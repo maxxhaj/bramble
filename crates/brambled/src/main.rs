@@ -1,0 +1,259 @@
+//! brambled: owns agent terminals on the VM and streams their *state* to
+//! clients. `brambled serve` runs the daemon; `brambled bridge` pipes the
+//! protocol over stdio, so `ssh bramble brambled bridge` is a transport that
+//! works anywhere ssh does (campus :443 included).
+
+mod session;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Row, ServerMsg, SessionId, VERSION};
+use parking_lot::Mutex;
+use session::Session;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+/// Minimum gap between frames to one client for one session (~60 fps cap).
+const FRAME_GAP: Duration = Duration::from_millis(16);
+
+#[derive(Default)]
+struct Hub {
+    sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
+    next_id: Mutex<SessionId>,
+}
+
+impl Hub {
+    fn list(&self) -> Vec<bramble_proto::SessionInfo> {
+        let mut v: Vec<_> = self.sessions.lock().values().map(|s| s.info()).collect();
+        v.sort_by_key(|i| i.id);
+        v
+    }
+    fn get(&self, id: SessionId) -> Option<Arc<Session>> {
+        self.sessions.lock().get(&id).cloned()
+    }
+}
+
+pub fn socket_path() -> PathBuf {
+    if let Ok(p) = std::env::var("BRAMBLE_SOCKET") {
+        return p.into();
+    }
+    match std::env::var("XDG_RUNTIME_DIR") {
+        Ok(d) => PathBuf::from(d).join("brambled.sock"),
+        Err(_) => PathBuf::from(format!("/tmp/brambled-{}.sock", std::env::var("USER").unwrap_or_default())),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let arg = std::env::args().nth(1).unwrap_or_default();
+    match arg.as_str() {
+        "serve" => serve().await,
+        "bridge" => bridge().await,
+        _ => {
+            eprintln!("usage: brambled serve | bridge");
+            std::process::exit(2);
+        }
+    }
+}
+
+async fn bridge() -> Result<()> {
+    let path = socket_path();
+    let sock = UnixStream::connect(&path).await.with_context(|| format!("connect {}", path.display()))?;
+    let (mut sr, mut sw) = sock.into_split();
+    let mut stdin = tokio::io::stdin();
+    let mut stdout = tokio::io::stdout();
+    tokio::select! {
+        r = tokio::io::copy(&mut stdin, &mut sw) => { r?; }
+        r = tokio::io::copy(&mut sr, &mut stdout) => { r?; }
+    }
+    Ok(())
+}
+
+async fn serve() -> Result<()> {
+    let path = socket_path();
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    eprintln!("brambled {} listening on {}", env!("CARGO_PKG_VERSION"), path.display());
+    let hub = Arc::new(Hub::default());
+    let (events, _) = broadcast::channel::<ServerMsg>(64);
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let (r, w) = stream.into_split();
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(async move {
+            if let Err(e) = client(hub, events, r, w).await {
+                eprintln!("client ended: {e:#}");
+            }
+        });
+    }
+}
+
+/// Serve one client over any byte stream (unix socket now, QUIC later).
+async fn client<R, W>(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>, mut r: R, mut w: W) -> Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    // Small bound: if the network is slow, frame tasks block and re-render
+    // the *latest* screen afterwards instead of queueing stale ones.
+    let (tx, mut rx) = mpsc::channel::<ServerMsg>(4);
+    let writer = tokio::spawn(async move {
+        while let Some(m) = rx.recv().await {
+            if write_msg(&mut w, &m).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut ev = events.subscribe();
+    let etx = tx.clone();
+    let event_fwd = tokio::spawn(async move {
+        while let Ok(m) = ev.recv().await {
+            if etx.send(m).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut subs: HashMap<SessionId, JoinHandle<()>> = HashMap::new();
+    let result = async {
+        while let Some(msg) = read_msg::<_, ClientMsg>(&mut r).await? {
+            match msg {
+                ClientMsg::Hello { version, .. } => {
+                    tx.send(ServerMsg::Welcome { version: VERSION, server: hostname() }).await?;
+                    if version != VERSION {
+                        tx.send(ServerMsg::Error(format!("protocol {version} != {VERSION}"))).await?;
+                    }
+                    tx.send(ServerMsg::Sessions(hub.list())).await?;
+                }
+                ClientMsg::ListSessions => tx.send(ServerMsg::Sessions(hub.list())).await?,
+                ClientMsg::Spawn { name, cwd, cmd } => {
+                    let id = {
+                        let mut n = hub.next_id.lock();
+                        *n += 1;
+                        *n
+                    };
+                    match Session::spawn(id, name, cwd, cmd) {
+                        Ok(s) => {
+                            hub.sessions.lock().insert(id, s.clone());
+                            watch_exit(s, events.clone());
+                            tx.send(ServerMsg::Spawned { session: id }).await?;
+                            let _ = events.send(ServerMsg::Sessions(hub.list()));
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("spawn: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::Subscribe { session } => match hub.get(session) {
+                    Some(s) => {
+                        if let Some(old) = subs.insert(session, tokio::spawn(stream_frames(s, tx.clone()))) {
+                            old.abort();
+                        }
+                    }
+                    None => tx.send(ServerMsg::Error(format!("no session {session}"))).await?,
+                },
+                ClientMsg::Unsubscribe { session } => {
+                    if let Some(h) = subs.remove(&session) {
+                        h.abort();
+                    }
+                }
+                ClientMsg::Input { session, data } => {
+                    if let Some(s) = hub.get(session) {
+                        s.write(data);
+                    }
+                }
+                ClientMsg::Resize { session, cols, rows } => {
+                    if let Some(s) = hub.get(session) {
+                        s.resize(cols, rows);
+                    }
+                }
+                ClientMsg::Kill { session } => {
+                    if let Some(s) = hub.get(session) {
+                        s.kill();
+                    }
+                }
+                ClientMsg::Ping(n) => tx.send(ServerMsg::Pong(n)).await?,
+            }
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    for (_, h) in subs {
+        h.abort();
+    }
+    event_fwd.abort();
+    drop(tx);
+    let _ = writer.await;
+    result
+}
+
+fn watch_exit(s: Arc<Session>, events: broadcast::Sender<ServerMsg>) {
+    let mut rx = s.changed.subscribe();
+    tokio::spawn(async move {
+        while rx.changed().await.is_ok() {
+            if !s.alive() {
+                let _ = events.send(ServerMsg::Exited { session: s.id, code: *s.exit_code.lock() });
+                break;
+            }
+        }
+    });
+}
+
+/// Send a full snapshot, then only rows that changed, coalescing bursts.
+async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>) {
+    let mut rx = s.changed.subscribe();
+    let mut seq = 0u64;
+    let mut last: Vec<Row> = Vec::new();
+    let mut last_cursor = Cursor::default();
+    let mut last_title = String::new();
+    let mut last_size = (0u16, 0u16);
+    loop {
+        rx.borrow_and_update();
+        let (cols, rows, now, cursor) = s.snapshot();
+        let title = s.title();
+        let full = (cols, rows) != last_size;
+        let changed: Vec<(u16, Row)> = now
+            .iter()
+            .enumerate()
+            .filter(|(i, row)| full || last.get(*i) != Some(*row))
+            .map(|(i, row)| (i as u16, row.clone()))
+            .collect();
+        if full || !changed.is_empty() || cursor != last_cursor || title != last_title {
+            seq += 1;
+            let frame = Frame {
+                session: s.id,
+                seq,
+                cols,
+                rows,
+                full,
+                cursor,
+                title: (title != last_title).then(|| title.clone()),
+                changed,
+            };
+            if tx.send(ServerMsg::Frame(frame)).await.is_err() {
+                return;
+            }
+            last = now;
+            last_cursor = cursor;
+            last_title = title;
+            last_size = (cols, rows);
+        }
+        if !s.alive() {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+        tokio::time::sleep(FRAME_GAP).await;
+    }
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "bramble".into())
+}

@@ -1,0 +1,210 @@
+//! bramble: test/fallback client in a plain terminal.
+//!
+//!   bramble [--ssh HOST] ls
+//!   bramble [--ssh HOST] new NAME [-- CMD ARGS..]
+//!   bramble [--ssh HOST] peek ID        print the screen once
+//!   bramble [--ssh HOST] attach ID      live; ctrl+] detaches
+//!   bramble [--ssh HOST] kill ID
+//!
+//! With --ssh it runs `ssh HOST brambled bridge` and speaks over its stdio.
+
+use std::io::{Read, Write};
+
+use anyhow::{bail, Context, Result};
+use bramble_proto::{read_msg, write_msg, ClientMsg, Color, DeviceKind, Row, ServerMsg, Style, VERSION};
+use crossterm::style::{self as cs, Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor};
+use crossterm::{cursor, execute, queue, terminal};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc;
+
+type Rd = Box<dyn AsyncRead + Unpin + Send>;
+type Wr = Box<dyn AsyncWrite + Unpin + Send>;
+
+async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Child>)> {
+    match ssh {
+        Some(host) => {
+            let mut child = tokio::process::Command::new("ssh")
+                .args(["-T", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", host, "brambled", "bridge"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .context("spawn ssh")?;
+            let r = child.stdout.take().unwrap();
+            let w = child.stdin.take().unwrap();
+            Ok((Box::new(r), Box::new(w), Some(child)))
+        }
+        None => {
+            let path = std::env::var("BRAMBLE_SOCKET").map(std::path::PathBuf::from).unwrap_or_else(|_| {
+                std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into())).join("brambled.sock")
+            });
+            let s = tokio::net::UnixStream::connect(&path).await.with_context(|| format!("connect {}", path.display()))?;
+            let (r, w) = s.into_split();
+            Ok((Box::new(r), Box::new(w), None))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut ssh = None;
+    if args.first().map(|s| s.as_str()) == Some("--ssh") {
+        args.remove(0);
+        ssh = Some(args.remove(0));
+    }
+    let (mut r, mut w, _child) = connect(ssh.as_deref()).await?;
+    write_msg(&mut w, &ClientMsg::Hello { version: VERSION, device: "cli".into(), kind: DeviceKind::Cli }).await?;
+    let cmd = args.first().cloned().unwrap_or_else(|| "ls".into());
+    let id_arg = || -> Result<u32> { Ok(args.get(1).context("need session ID")?.parse()?) };
+    match cmd.as_str() {
+        "ls" => loop {
+            match read_msg(&mut r).await? {
+                Some(ServerMsg::Sessions(v)) => {
+                    if v.is_empty() {
+                        println!("no sessions");
+                    }
+                    for s in v {
+                        let state = if s.alive { "alive" } else { "exited" };
+                        println!("{:>3}  {:<16} {:<7} {}x{}  {}  {}", s.id, s.name, state, s.cols, s.rows, s.cwd, s.title);
+                    }
+                    return Ok(());
+                }
+                None => bail!("disconnected"),
+                _ => {}
+            }
+        },
+        "new" => {
+            let name = args.get(1).cloned().unwrap_or_else(|| "shell".into());
+            let cmdv: Vec<String> = args.iter().skip_while(|a| *a != "--").skip(1).cloned().collect();
+            let cwd = if ssh.is_some() { None } else { std::env::current_dir().ok().map(|p| p.display().to_string()) };
+            write_msg(&mut w, &ClientMsg::Spawn { name, cwd, cmd: cmdv }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Spawned { session }) => {
+                        println!("{session}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "kill" => {
+            write_msg(&mut w, &ClientMsg::Kill { session: id_arg()? }).await?;
+            write_msg(&mut w, &ClientMsg::Ping(1)).await?;
+            loop {
+                if let Some(ServerMsg::Pong(_)) | None = read_msg(&mut r).await? {
+                    return Ok(());
+                }
+            }
+        }
+        "peek" => {
+            let id = id_arg()?;
+            write_msg(&mut w, &ClientMsg::Subscribe { session: id }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Frame(f)) => {
+                        let mut lines: Vec<String> = f.changed.iter().map(|(_, row)| row.text()).collect();
+                        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                            lines.pop();
+                        }
+                        println!("{}", lines.join("\n"));
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "attach" => attach(id_arg()?, r, w).await,
+        other => bail!("unknown command {other} (ls | new | peek | attach | kill)"),
+    }
+}
+
+async fn attach(id: u32, mut r: Rd, mut w: Wr) -> Result<()> {
+    let (cols, rows) = terminal::size()?;
+    write_msg(&mut w, &ClientMsg::Resize { session: id, cols, rows }).await?;
+    write_msg(&mut w, &ClientMsg::Subscribe { session: id }).await?;
+
+    terminal::enable_raw_mode()?;
+    let mut out = std::io::stdout();
+    execute!(out, terminal::EnterAlternateScreen)?;
+
+    let (in_tx, mut in_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = stdin.read(&mut buf) {
+            if n == 0 || in_tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
+
+    let res: Result<()> = async {
+        loop {
+            tokio::select! {
+                m = read_msg::<_, ServerMsg>(&mut r) => match m? {
+                    Some(ServerMsg::Frame(f)) if f.session == id => {
+                        if f.full { queue!(out, terminal::Clear(terminal::ClearType::All))?; }
+                        for (y, row) in &f.changed { draw_row(&mut out, *y, row)?; }
+                        queue!(out, cursor::MoveTo(f.cursor.col, f.cursor.row))?;
+                        if f.cursor.visible { queue!(out, cursor::Show)?; } else { queue!(out, cursor::Hide)?; }
+                        out.flush()?;
+                    }
+                    Some(ServerMsg::Exited { session, .. }) if session == id => return Ok(()),
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    None => bail!("disconnected"),
+                    _ => {}
+                },
+                Some(data) = in_rx.recv() => {
+                    if data.contains(&0x1d) { return Ok(()); } // ctrl+]
+                    write_msg(&mut w, &ClientMsg::Input { session: id, data }).await?;
+                }
+                _ = winch.recv() => {
+                    let (cols, rows) = terminal::size()?;
+                    write_msg(&mut w, &ClientMsg::Resize { session: id, cols, rows }).await?;
+                }
+            }
+        }
+    }
+    .await;
+    let _ = execute!(out, SetAttribute(Attribute::Reset), cursor::Show, terminal::LeaveAlternateScreen);
+    let _ = terminal::disable_raw_mode();
+    res
+}
+
+fn ccolor(c: Color) -> cs::Color {
+    match c {
+        Color::Default => cs::Color::Reset,
+        Color::Indexed(i) => cs::Color::AnsiValue(i),
+        Color::Rgb(r, g, b) => cs::Color::Rgb { r, g, b },
+    }
+}
+
+fn draw_row(out: &mut impl Write, y: u16, row: &Row) -> Result<()> {
+    queue!(out, cursor::MoveTo(0, y), SetAttribute(Attribute::Reset), terminal::Clear(terminal::ClearType::CurrentLine))?;
+    for run in &row.runs {
+        let s = run.style;
+        queue!(out, SetAttribute(Attribute::Reset), SetForegroundColor(ccolor(s.fg)), SetBackgroundColor(ccolor(s.bg)))?;
+        for (bit, a) in [
+            (Style::BOLD, Attribute::Bold),
+            (Style::ITALIC, Attribute::Italic),
+            (Style::UNDERLINE, Attribute::Underlined),
+            (Style::INVERSE, Attribute::Reverse),
+            (Style::DIM, Attribute::Dim),
+            (Style::STRIKE, Attribute::CrossedOut),
+        ] {
+            if s.flags & bit != 0 {
+                queue!(out, SetAttribute(a))?;
+            }
+        }
+        queue!(out, Print(&run.text))?;
+    }
+    queue!(out, SetAttribute(Attribute::Reset))?;
+    Ok(())
+}
