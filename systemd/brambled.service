@@ -1,0 +1,10 @@
+[Unit]
+Description=brambled - bramble terminal/agent server
+
+[Service]
+ExecStart=%h/.local/bin/brambled serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
