@@ -65,7 +65,8 @@ impl Brambler {
                 if preview {
                     app.web.waiting = None;
                 }
-                let url = format!("http://127.0.0.1:{local}");
+                let path = if preview { app.web.path.as_str() } else { "" };
+                let url = format!("http://127.0.0.1:{local}/{path}");
                 match up {
                     Ok(()) if preview => app.preview_url(url, cx),
                     Ok(()) => cx.open_url(&url),

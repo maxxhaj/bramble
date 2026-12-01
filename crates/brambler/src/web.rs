@@ -5,6 +5,7 @@
 //! something of ours has to appear on top of it, and it stops above the dock.
 //! Pages get no bridge back into the app.
 
+use bramble_proto::{Artifact, ClientMsg};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 use gpui_webview::WebView;
@@ -18,14 +19,17 @@ pub struct Web {
     pub address: Entity<InputState>,
     /// The page to show; loaded as soon as the view exists.
     pub url: String,
-    /// A port whose tunnel is opening for this screen.
+    /// A port whose tunnel is opening for this screen, and the path to show on it.
     pub waiting: Option<u16>,
+    pub path: String,
+    /// Recent viewable files on the VM, and the URL they are served under.
+    pub files: Option<(String, Vec<Artifact>)>,
     building: bool,
 }
 
 impl Web {
     pub fn new(address: Entity<InputState>) -> Self {
-        Self { view: None, address, url: String::new(), waiting: None, building: false }
+        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), files: None, building: false }
     }
 }
 
@@ -46,15 +50,41 @@ pub fn parse_address(text: &str) -> Result<Result<u16, String>, &'static str> {
     }
 }
 
+/// A file path as part of a URL: everything but the plain characters escaped.
+pub fn url_path(rel: &str) -> String {
+    rel.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+/// The artifact server's port and the path of `rel` on it.
+pub fn artifact_target(base: &str, rel: &str) -> Option<(u16, String)> {
+    let (port, prefix) = base.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
+    Some((port.parse().ok()?, format!("{prefix}{}", url_path(rel))))
+}
+
 impl Brambler {
+    pub(crate) fn list_artifacts(&mut self) {
+        self.send(ClientMsg::Artifacts { days: 14, max: 80 });
+    }
+
+    fn open_artifact(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Some((port, path)) = self.web.files.as_ref().and_then(|(base, _)| artifact_target(base, rel)) else {
+            self.say(true, "the VM sent an artifact address this app does not understand".into());
+            return;
+        };
+        self.preview_port(port, path, cx);
+    }
+
     /// Show a VM port in the preview, forwarding it first if needed.
-    pub(crate) fn preview_port(&mut self, port: u16, cx: &mut Context<Self>) {
+    pub(crate) fn preview_port(&mut self, port: u16, path: String, cx: &mut Context<Self>) {
         self.set_mode(Mode::Web);
+        self.web.path = path;
         if self.web.waiting == Some(port) {
             return;
         }
         match self.tunnels.get(&port).map(|t| t.1) {
-            Some(local) => self.preview_url(format!("http://127.0.0.1:{local}"), cx),
+            Some(local) => self.preview_url(format!("http://127.0.0.1:{local}/{}", self.web.path), cx),
             None => {
                 self.web.waiting = Some(port);
                 self.toggle_tunnel(port, cx);
@@ -74,7 +104,7 @@ impl Brambler {
 
     pub(crate) fn preview_enter(&mut self, text: String, cx: &mut Context<Self>) {
         match parse_address(&text) {
-            Ok(Ok(port)) => self.preview_port(port, cx),
+            Ok(Ok(port)) => self.preview_port(port, String::new(), cx),
             Ok(Err(url)) => self.preview_url(url, cx),
             Err(e) => self.say(true, e.into()),
         }
@@ -135,6 +165,68 @@ impl Brambler {
             }
             None => {}
         }
+    }
+
+    /// Pages, images, PDFs and notebooks the VM changed lately, newest first.
+    fn artifact_list(&self, cx: &mut Context<Self>) -> Div {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let mut list = div().id("w-files").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().px(px(6.));
+        match &self.web.files {
+            None => list = list.child(div().p(px(6.)).text_size(px(11.)).text_color(rgb(FAINT)).child("looking...")),
+            Some((_, items)) if items.is_empty() => {
+                list = list.child(div().p(px(6.)).text_size(px(11.)).text_color(rgb(FAINT)).child("no pages, images, PDFs or notebooks changed in the last 14 days"))
+            }
+            Some((_, items)) => {
+                for (i, a) in items.iter().enumerate() {
+                    let rel = a.rel.clone();
+                    let name = a.rel.rsplit('/').next().unwrap_or(&a.rel).to_string();
+                    let ago = (now - a.mtime).max(0);
+                    let ago = if ago < 3600 { format!("{}m", ago / 60) } else if ago < 86400 { format!("{}h", ago / 3600) } else { format!("{}d", ago / 86400) };
+                    let on = self.web.url.ends_with(&url_path(&a.rel));
+                    list = list.child(
+                        div()
+                            .id(ElementId::Name(format!("w-a{i}").into()))
+                            .flex_none()
+                            .h(px(36.))
+                            .px(px(6.))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                            .hover(|d| d.bg(rgb(PANEL_HI)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_artifact(&rel, cx);
+                                cx.notify();
+                            }))
+                            .child(div().truncate().text_size(px(11.)).text_color(rgb(if on { FG } else { MUTED })).child(name))
+                            .child(div().truncate().text_size(px(9.5)).text_color(rgb(FAINT)).child(format!("{}  ·  {}  ·  {ago}", a.kind, a.project))),
+                    );
+                }
+            }
+        }
+        div()
+            .w(px(240.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(alpha(PANEL, 0.7))
+            .border_r_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FAINT)).child("RECENT FILES"))
+                    .child(div().id("w-refresh").cursor_pointer().child(icon("rotate-cw", 11., MUTED)).on_click(cx.listener(|this, _, _, _| this.list_artifacts()))),
+            )
+            .child(list)
     }
 
     pub(crate) fn web_view(&self, cx: &mut Context<Self>) -> Div {
@@ -209,7 +301,7 @@ impl Brambler {
                     .hover(|d| d.bg(rgb(LINE)))
                     .text_size(px(10.5))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.preview_port(port, cx);
+                        this.preview_port(port, String::new(), cx);
                         cx.notify();
                     }))
                     .child(div().text_color(rgb(if self.tunnels.contains_key(&port) { GREEN } else { FG })).child(format!(":{port}")))
@@ -231,13 +323,28 @@ impl Brambler {
             }
         };
         // the native view cannot be drawn over, so it ends above the dock
-        div().size_full().flex().flex_col().pb(px(76.)).font_family(UI).child(bar).child(ports).child(page)
+        let main = div().flex_1().min_w_0().h_full().flex().flex_col().child(ports).child(page);
+        let side = (self.win_w >= 900.0).then(|| self.artifact_list(cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .pb(px(76.))
+            .font_family(UI)
+            .child(bar)
+            .child(div().flex_1().min_h_0().flex().children(side).child(main))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_address;
+    use super::{artifact_target, parse_address};
+
+    #[test]
+    fn artifact_urls() {
+        assert_eq!(artifact_target("http://127.0.0.1:8421/tok/", "a b/out/x#1.html"), Some((8421, "tok/a%20b/out/x%231.html".into())));
+        assert_eq!(artifact_target("https://elsewhere/", "x"), None);
+    }
 
     #[test]
     fn addresses() {

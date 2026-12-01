@@ -579,7 +579,7 @@ impl Brambler {
                             .child(div().truncate().text_size(px(9.5)).text_color(rgb(if local.is_some() { GREEN } else { FAINT })).child(local.map_or_else(|| p.cwd.replace("/home/herd", "~"), |l| format!("on this Mac at localhost:{l}")))),
                     )
                     .child(small(format!("view{port}"), "globe", false).on_click(cx.listener(move |this, _, _, cx| {
-                        this.preview_port(port, cx);
+                        this.preview_port(port, String::new(), cx);
                         cx.notify();
                     })))
                     .child(small(format!("port{port}"), if local.is_some() { "x" } else { "external-link" }, local.is_some()).on_click(cx.listener(move |this, _, _, cx| {

@@ -133,6 +133,9 @@ impl Brambler {
         if m == Mode::Git {
             self.git_refresh();
         }
+        if m == Mode::Web {
+            self.list_artifacts();
+        }
         if m == Mode::Files && self.sys.dir.is_none() {
             self.send(ClientMsg::ListDir { path: "~".into() });
         }

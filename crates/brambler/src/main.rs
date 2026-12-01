@@ -379,6 +379,7 @@ impl Brambler {
                 Event::Via(v) => format!("via {v}"),
                 Event::Connected => "connected".to_string(),
                 Event::Lost(e) => format!("lost: {e}"),
+                Event::Msg(ServerMsg::Artifacts { items, .. }) => format!("Artifacts: {} files", items.len()),
                 Event::Msg(m) => format!("{:?}", m).chars().take(if std::env::var("BRAMBLER_LOG").as_deref() == Ok("full") { 4000 } else { 60 }).collect(),
             };
             eprintln!("[brambler] {what}");
@@ -517,6 +518,7 @@ impl Brambler {
                 ServerMsg::ExecOut { id, data, stderr } => self.exec_out(id, data, stderr),
                 ServerMsg::ExecDone { id, .. } => self.exec_done(id),
                 ServerMsg::Git(info) => self.git.info = Some(info),
+                ServerMsg::Artifacts { base, items } => self.web.files = Some((base, items)),
                 ServerMsg::GitDiff { path, staged, diff, .. } => {
                     if self.git.file.as_ref().map_or(false, |f| f.0 == path && f.1 == staged) {
                         self.git.file = Some((path, staged, diff));
