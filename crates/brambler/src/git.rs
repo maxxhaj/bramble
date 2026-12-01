@@ -128,6 +128,10 @@ impl Brambler {
                 }
                 cx.notify();
             })))
+            .child(keycap("g-prs", "pull requests".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                this.open_prs();
+                cx.notify();
+            })))
             .child(keycap("g-refresh", "refresh".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
                 this.git_refresh();
                 cx.notify();

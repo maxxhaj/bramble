@@ -44,8 +44,6 @@ pub enum Ask {
     Launch,
     /// `git worktree list` for the launcher, for this repo.
     Worktrees(String),
-    /// Every project's worktrees, for the workspace list.
-    Spaces,
     /// A create/rename/remove from the workspace list, and what to say when done.
     Acted(String),
 }
@@ -196,7 +194,6 @@ impl Brambler {
             Ask::Run => self.running = None,
             Ask::Launch => self.on_prepared(&text),
             Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
-            Ask::Spaces => self.on_spaces(&text),
             Ask::Acted(what) => self.on_acted(what, &text),
             Ask::Info(pane) => {
                 let Some(body) = body else { return };

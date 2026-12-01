@@ -32,6 +32,8 @@ pub enum Act {
     File(String),
     Logs,
     SendClipboard,
+    Prs,
+    Task(String, String, String),
     Client(crate::client::Tab),
 }
 
@@ -55,6 +57,8 @@ impl Brambler {
     pub(crate) fn open_palette(&mut self) {
         let root = self.repos.get(self.repo_pick).map(|r| r.path.clone()).unwrap_or_else(|| "~".into());
         self.anim_gen += 1;
+        self.ptasks.clear();
+        self.send(ClientMsg::ProjectTasks { root: root.clone() });
         self.palette = Some(Palette { root, ..Default::default() });
         self.drawer_open = false;
         self.new_menu = false;
@@ -90,9 +94,13 @@ impl Brambler {
             ("braces", "API tester".into(), "requests from the VM".into(), Act::Client(crate::client::Tab::Http)),
             ("braces", "Database".into(), "sqlite and postgres on the VM".into(), Act::Client(crate::client::Tab::Sql)),
             ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
+            ("git-branch", "Pull requests".into(), "review, approve, merge".into(), Act::Prs),
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
         ];
+        for t in &self.ptasks {
+            all.push(("terminal", format!("run: {}", t.label), format!("{} task · {}", t.source, t.cwd.replace("/home/herd", "~")), Act::Task(t.label.clone(), t.command.clone(), t.cwd.clone())));
+        }
         for t in &self.tmux {
             all.push((match t.agent { Some(bramble_proto::AgentKind::Agy) => "sparkles", Some(_) => "bot", None => "terminal" }, crate::side::pretty(t), format!("session · {}", t.cwd.replace("/home/herd", "~")), Act::Session(t.name.clone())));
         }
@@ -103,7 +111,7 @@ impl Brambler {
             }
         }
         if q.is_empty() {
-            all.truncate(19);
+            all.truncate(20);
             return all;
         }
         let mut scored: Vec<_> = all.into_iter().filter_map(|it| fuzzy(q, &format!("{} {}", it.1, it.2)).map(|s| (fuzzy(q, &it.1).map_or(s + 100, |t| t), it))).collect();
@@ -174,6 +182,8 @@ impl Brambler {
             }
             Act::File(path) => self.show_file(path),
             Act::Logs => self.open_logs("system:".into()),
+            Act::Prs => self.open_prs(),
+            Act::Task(label, command, cwd) => self.run_task(label, command, cwd),
             Act::Client(t) => {
                 self.client.tab = t;
                 self.set_mode(Mode::Client);

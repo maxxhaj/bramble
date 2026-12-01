@@ -16,7 +16,6 @@ use crate::{Brambler, View};
 
 pub const SIDE: f32 = 300.0;
 const OK: &str = "@@ok@@";
-const REPO: &str = "@@repo@@";
 
 pub struct Spaces {
     /// repo path -> its other worktrees (path, branch)
@@ -32,7 +31,6 @@ pub struct Spaces {
     layouts: HashMap<String, Vec<String>>,
     /// An action clicked once; the second click runs it.
     armed: Option<String>,
-    pub listed: Vec<String>,
 }
 
 impl Spaces {
@@ -47,24 +45,12 @@ impl Spaces {
             current: None,
             layouts: HashMap::new(),
             armed: None,
-            listed: Vec::new(),
         }
     }
 }
 
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// Output of the worktree scan: "@@repo@@<path>" then that repo's porcelain list.
-pub fn parse_trees(text: &str) -> HashMap<String, Vec<(String, String)>> {
-    let mut out = HashMap::new();
-    for part in text.split(REPO).skip(1) {
-        let (repo, rest) = part.split_once('\n').unwrap_or((part, ""));
-        let wts = crate::launch::parse_worktrees(rest).into_iter().filter(|w| w.0 != repo).collect();
-        out.insert(repo.trim().to_string(), wts);
-    }
-    out
 }
 
 /// The deepest of `roots` that holds `cwd`.
@@ -98,22 +84,28 @@ impl Brambler {
         self.send(ClientMsg::Exec { id, cwd: "~".into(), cmd, timeout_s: 120 });
     }
 
-    /// Ask the VM for every project's worktrees.
+    /// Subscribe to every project's worktrees; the server pushes changes.
     pub(crate) fn scan_spaces(&mut self) {
-        let repos: Vec<String> = self.repos.iter().map(|r| r.path.clone()).collect();
-        if repos.is_empty() {
-            return;
+        self.send(ClientMsg::Worktrees { repo: String::new() });
+    }
+
+    /// A worktree list from the server: all of them, or one repo to merge in.
+    pub(crate) fn on_trees(&mut self, all: bool, repos: Vec<bramble_proto::RepoTrees>) {
+        if all {
+            self.spaces.trees.clear();
         }
-        self.spaces.listed = repos.clone();
-        let list: Vec<String> = repos.iter().map(|r| quote(r)).collect();
-        self.act(Ask::Spaces, format!("for r in {}; do printf '{REPO}%s\\n' \"$r\"; git -C \"$r\" worktree list --porcelain 2>/dev/null; done", list.join(" ")));
+        for r in repos {
+            let others = r.worktrees.into_iter().filter(|w| !w.main && !w.prunable).map(|w| (w.path, if w.branch.is_empty() { "detached".into() } else { w.branch })).collect();
+            self.spaces.trees.insert(r.root, others);
+        }
     }
 
-    pub(crate) fn on_spaces(&mut self, text: &str) {
-        self.spaces.trees = parse_trees(text);
+    /// A finished action from the server, said as it came.
+    pub(crate) fn on_done(&mut self, ok: bool, msg: String) {
+        self.say(!ok, msg);
     }
 
-    /// A finished action: say how it went and look again.
+    /// A finished shell action (only project trash still goes through Exec).
     pub(crate) fn on_acted(&mut self, what: String, out: &str) {
         if out.contains(OK) {
             self.say(false, what);
@@ -121,7 +113,6 @@ impl Brambler {
             let why: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
             self.say(true, format!("{what} failed: {}", why.iter().rev().take(2).rev().cloned().collect::<Vec<_>>().join("  ")));
         }
-        self.scan_spaces();
     }
 
     /// The repo and worktree a session runs in.
@@ -175,7 +166,7 @@ impl Brambler {
                 self.close_pane(id);
             }
         }
-        self.act(Ask::Acted(format!("closed {name}")), format!("tmux kill-session -t {} && echo {OK}", quote(&format!("={name}"))));
+        self.send(ClientMsg::KillTmux { name: name.to_string() });
     }
 
     pub(crate) fn rename_session(&mut self, old: String, new: String) {
@@ -186,26 +177,21 @@ impl Brambler {
         if let Some(id) = self.tmux_att.remove(&old) {
             self.tmux_att.insert(new.clone(), id);
         }
-        self.act(Ask::Acted(format!("renamed to {new}")), format!("tmux rename-session -t {} {} && echo {OK}", quote(&format!("={old}")), quote(&new)));
+        self.send(ClientMsg::RenameTmux { name: old, to: new });
     }
 
-    fn remove_worktree(&mut self, repo: String, wt: String, branch: String) {
+    fn remove_worktree(&mut self, repo: String, wt: String) {
+        // the server closes its sessions first; drop their panes here
         let names: Vec<String> = self.sessions_in(&wt).iter().map(|t| t.name.clone()).collect();
         for n in &names {
-            self.kill_session(n);
+            if let Some(id) = self.tmux_att.get(n).copied() {
+                self.close_pane(id);
+            }
         }
-        // -d refuses a branch with unmerged work, which then stays
-        let cmd = format!(
-            "git -C {r} worktree remove {w} && (git -C {r} branch -d {b} >/dev/null 2>&1 || echo 'kept branch {bb}: it has unmerged commits') && echo {OK}",
-            r = quote(&repo),
-            w = quote(&wt),
-            b = quote(&branch),
-            bb = branch.replace('\'', "")
-        );
-        self.act(Ask::Acted(format!("removed worktree {}", wt.rsplit('/').next().unwrap_or(&wt))), cmd);
         if self.spaces.current.as_deref() == Some(wt.as_str()) {
             self.spaces.current = None;
         }
+        self.send(ClientMsg::WorktreeRemove { repo, path: wt, force: false });
     }
 
     fn trash_project(&mut self, path: String, name: String) {
@@ -397,7 +383,7 @@ impl Brambler {
             for (j, (wt, branch, main, ss)) in per.into_iter().enumerate() {
                 let on = s.current.as_deref() == Some(wt.as_str());
                 let label = if main { format!("main · {branch}") } else { format!("{} · {branch}", wt.rsplit('/').next().unwrap_or(&wt)) };
-                let (w1, w2, w3, b3, rp) = (wt.clone(), wt.clone(), wt.clone(), branch.clone(), path.clone());
+                let (w1, w2, w3, _b3, rp) = (wt.clone(), wt.clone(), wt.clone(), branch.clone(), path.clone());
                 let rm_key = format!("rmwt:{wt}");
                 let hot = armed.as_deref() == Some(rm_key.as_str());
                 let n = ss.len();
@@ -431,7 +417,7 @@ impl Brambler {
                             let repo = path.clone();
                             tool(format!("sp-wr{i}-{j}"), "trash", hot, format!("gw{i}-{j}")).on_click(cx.listener(move |this, _, _, cx| {
                                 if this.space_armed(&format!("rmwt:{w3}")) {
-                                    this.remove_worktree(repo.clone(), w3.clone(), b3.clone());
+                                    this.remove_worktree(repo.clone(), w3.clone());
                                 }
                                 cx.notify();
                             }))
@@ -501,14 +487,10 @@ impl Brambler {
 
 #[cfg(test)]
 mod tests {
-    use super::{home_of, parse_trees};
+    use super::home_of;
 
     #[test]
-    fn trees_and_homes() {
-        let t = "@@repo@@/w/a\nworktree /w/a\nbranch refs/heads/main\n\nworktree /w/.wt/a/x\nbranch refs/heads/bramble/x\n\n@@repo@@/w/b\nworktree /w/b\nbranch refs/heads/main\n";
-        let m = parse_trees(t);
-        assert_eq!(m["/w/a"], vec![("/w/.wt/a/x".to_string(), "bramble/x".to_string())]);
-        assert!(m["/w/b"].is_empty());
+    fn homes() {
         let roots = ["/w/a", "/w/.wt/a/x", "/w/ab"];
         assert_eq!(home_of("/w/.wt/a/x/src", roots.iter().copied()), Some("/w/.wt/a/x"));
         assert_eq!(home_of("/w/ab", roots.iter().copied()), Some("/w/ab"));

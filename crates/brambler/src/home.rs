@@ -706,6 +706,11 @@ impl Brambler {
             cx.background_executor().timer(std::time::Duration::from_millis(33)).await;
             let alive = this
                 .update(cx, |app, cx| {
+                    app.save_tick += 1;
+                    if app.save_tick >= 60 {
+                        app.save_tick = 0;
+                        app.save_layout();
+                    }
                     // good news fades by itself; errors stay until clicked
                     if app.notice.as_ref().map_or(false, |n| !n.0) && app.notice_at.elapsed().as_secs() >= 5 {
                         app.notice = None;

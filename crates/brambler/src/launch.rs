@@ -36,6 +36,8 @@ pub struct Plan {
     model: usize,
     prompt: String,
     split: Option<SessionId>,
+    /// A new worktree to make in the folder first (its name).
+    wt: Option<String>,
 }
 
 pub struct Launch {
@@ -220,19 +222,18 @@ impl Brambler {
         } else if let Some(r) = repo.filter(|_| !matches!(l.place, Place::At(_))) {
             steps.push(format!("cd {}", quote(&r.path)));
         }
-        if l.place == Place::NewWorktree {
-            let dir = format!("\"$HOME\"/work/.wt/{}/{}", quote(&slug(&name)), quote(&wt));
+        if l.place == Place::NewWorktree && new_project {
+            // the worktree starts from HEAD, so a brand new project needs a first commit
             steps.push("(git rev-parse -q --verify HEAD >/dev/null || git commit -q --allow-empty -m 'first commit')".into());
-            steps.push(format!("mkdir -p \"$(dirname {dir})\" && git worktree add -q -b {} {dir} HEAD && cd {dir}", quote(&format!("bramble/{wt}"))));
         }
         let known = match (&l.place, repo, new_project) {
             (Place::At(p), _, _) => Some(p.clone()),
-            (Place::Main, Some(r), false) => Some(r.path.clone()),
+            (Place::Main | Place::NewWorktree, Some(r), false) => Some(r.path.clone()),
             _ => None,
         };
         let prep = known.is_none().then(|| format!("{} && printf '{MARK}%s' \"$PWD\"", steps.join(" && ")));
         let prompt = l.prompt.read(cx).value().trim().to_string();
-        Ok((prep, known, Plan { who: l.who.clone(), base, model: l.model, prompt, split: l.split }))
+        Ok((prep, known, Plan { who: l.who.clone(), base, model: l.model, prompt, split: l.split, wt: (l.place == Place::NewWorktree).then(|| wt.clone()) }))
     }
 
     fn launch_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -247,7 +248,7 @@ impl Brambler {
             self.repo_pick = i;
         }
         match (prep, known) {
-            (_, Some(cwd)) => self.start(plan, cwd),
+            (_, Some(cwd)) => self.begin(plan, cwd),
             (Some(cmd), None) => {
                 self.next_exec += 1;
                 let id = self.next_exec;
@@ -267,15 +268,32 @@ impl Brambler {
     pub(crate) fn on_prepared(&mut self, out: &str) {
         let Some(plan) = self.launch.plan.take() else { return };
         match out.rsplit_once(MARK) {
-            Some((_, cwd)) if !cwd.trim().is_empty() => {
-                self.start(plan, cwd.trim().to_string());
-                self.scan_spaces();
-            }
+            Some((_, cwd)) if !cwd.trim().is_empty() => self.begin(plan, cwd.trim().to_string()),
             _ => {
                 let why: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
                 let why = why.iter().rev().take(2).rev().cloned().collect::<Vec<_>>().join("  ");
                 self.say(true, format!("could not prepare the folder: {}", if why.is_empty() { "no output".into() } else { why }));
             }
+        }
+    }
+
+    /// The folder is ready: make the worktree first if one was asked for, else start.
+    fn begin(&mut self, plan: Plan, cwd: String) {
+        match plan.wt.clone() {
+            Some(name) => {
+                self.say(false, format!("making worktree {name}..."));
+                self.launch.plan = Some(plan);
+                self.send(ClientMsg::WorktreeAdd { repo: cwd, name, base: String::new() });
+            }
+            None => self.start(plan, cwd),
+        }
+    }
+
+    /// The server finished a worktree add or remove.
+    pub(crate) fn on_worktree_done(&mut self, ok: bool, msg: String, path: String) {
+        match self.launch.plan.take() {
+            Some(plan) if plan.wt.is_some() && ok => self.start(plan, path),
+            _ => self.say(!ok, msg),
         }
     }
 
@@ -321,7 +339,10 @@ impl Brambler {
                     self.pending_prompts.push((format!("{name}-lead"), plan.prompt));
                 }
                 self.say(false, format!("starting team {name} in {}...", cwd.replace("/home/herd", "~")));
-                self.send(ClientMsg::NewTeam { name, cwd, lead: Some(lead), workers });
+                let model = if plan.model > 0 { MODELS[plan.model].to_string() } else { String::new() };
+                let seat = |kind: Option<AgentKind>| bramble_proto::Member { kind, model: if kind.is_some() { model.clone() } else { String::new() }, cwd: String::new() };
+                let members: Vec<_> = workers.into_iter().map(seat).collect();
+                self.send(ClientMsg::NewTeam2 { name, cwd, lead: seat(Some(lead)), workers: members });
             }
         }
     }
@@ -533,7 +554,14 @@ impl Brambler {
                         cx.notify();
                     })));
                 }
-                right = right.child(row).child(div().text_size(px(9.5)).text_color(rgb(FAINT)).child("click a worker to switch claude / agy / shell. the lead is told who its workers are."));
+                let mut models = div().flex().gap(px(6.)).items_center().child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("model for every agent"));
+                for (i, m) in MODELS.iter().enumerate() {
+                    models = models.child(chip(format!("ln-tm{i}"), m.to_string(), l.model == i).on_click(cx.listener(move |this, _, _, cx| {
+                        this.launch.model = i;
+                        cx.notify();
+                    })));
+                }
+                right = right.child(row).child(models).child(div().text_size(px(9.5)).text_color(rgb(FAINT)).child("click a worker to switch claude / agy / shell. the lead is told who its workers are."));
             }
             _ => {}
         }

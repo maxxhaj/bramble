@@ -11,7 +11,9 @@ mod demo;
 mod home;
 mod launch;
 mod palette;
+mod pr;
 mod radial;
+mod restore;
 mod doc;
 mod fx;
 mod git;
@@ -113,6 +115,11 @@ struct Brambler {
     radial: Option<radial::Radial>,
     /// Bumped on every opening of a ring, launcher or palette so their motion plays again.
     anim_gen: u32,
+    /// The saved layout was applied (or there was none); only then does launch open things by itself.
+    restore_done: bool,
+    last_layout: String,
+    deferred_state: Option<(String, bool, Option<String>)>,
+    save_tick: u8,
     /// Bumped when the screen changes, and what the last one was.
     screen_gen: u32,
     last_screen: (sys::Mode, bool),
@@ -128,6 +135,8 @@ struct Brambler {
     clip_offer: Option<(String, String)>,
     logs: apps::Logs,
     client: client::Client,
+    prs: pr::Prs,
+    ptasks: Vec<bramble_proto::ProjectTask>,
     launch: launch::Launch,
     spaces: spaces::Spaces,
     /// New panes go after this one (how many more to place there).
@@ -375,6 +384,10 @@ impl Brambler {
             mouse: (0.0, 0.0),
             radial: None,
             anim_gen: 0,
+            restore_done: false,
+            last_layout: String::new(),
+            deferred_state: None,
+            save_tick: 0,
             screen_gen: 0,
             last_screen: (sys::Mode::Work, false),
             notice_n: 0,
@@ -387,6 +400,8 @@ impl Brambler {
             clip_offer: None,
             logs: apps::Logs::new(log_filter, log_source),
             client,
+            prs: pr::Prs::new(window, cx),
+            ptasks: Vec::new(),
             launch,
             spaces,
             split_after: None,
@@ -428,6 +443,7 @@ impl Brambler {
         // --home: open on the dashboard instead of filling the grid with running agents
         if std::env::args().any(|a| a == "--home") {
             s.auto_opened = true;
+            s.restore_done = true;
         }
         if demo {
             demo::fill(&mut s);
@@ -442,6 +458,7 @@ impl Brambler {
             Some("files") => s.set_mode(sys::Mode::Files),
             Some("git") => s.set_mode(sys::Mode::Git),
             Some("web") => s.set_mode(sys::Mode::Web),
+            Some("prs") => s.open_prs(),
             Some("logs") => s.open_logs("system:".into()),
             Some("client") => s.set_mode(sys::Mode::Client),
             _ => {}
@@ -562,6 +579,8 @@ impl Brambler {
                     self.send(ClientMsg::ListDir { path: p });
                 }
                 self.open_needed();
+                self.scan_spaces();
+                self.ask_layout();
                 while !self.transfers.is_empty() {
                     self.end_transfer(Err("the link dropped; try again".into()));
                 }
@@ -625,32 +644,21 @@ impl Brambler {
                     }
                     self.tmux = v;
                     self.deliver_prompts();
-                    // Like old bramble, open something on launch: whatever needs you, else the first agent.
-                    // Like herdr: on launch the grid fills with the agents already running.
-                    if !self.auto_opened && self.view == View::Board {
-                        let mut v: Vec<&TmuxSession> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
-                        v.sort_by_key(|t| t.status != AgentStatus::NeedsYou);
-                        let mut names: Vec<String> = v.iter().take(4).map(|t| t.name.clone()).collect();
-                        if names.is_empty() {
-                            names.extend(self.tmux.first().map(|t| t.name.clone()));
-                        }
-                        if !names.is_empty() {
-                            self.auto_opened = true;
-                            for n in names {
-                                self.open_tmux(&n);
-                            }
-                        }
+                    // on launch the saved layout comes back; with none, whatever needs you
+                    if let Some((k, sh, d)) = self.deferred_state.take() {
+                        self.on_state(k, sh, d);
+                    }
+                    if self.restore_done {
+                        self.auto_open();
                     }
                 }
+                ServerMsg::State { key, shared, data, .. } => self.on_state(key, shared, data),
                 ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
                 ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
                 ServerMsg::Tasks(t) => self.tasks = t,
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
-                    let now: Vec<String> = self.repos.iter().map(|r| r.path.clone()).collect();
-                    if now != self.spaces.listed {
-                        self.scan_spaces();
-                    }
+
                 }
                 ServerMsg::Ports(p) => self.ports = p,
                 ServerMsg::Machine(m) => {
@@ -667,6 +675,13 @@ impl Brambler {
                 ServerMsg::ExecOut { id, data, stderr } => self.exec_out(id, data, stderr),
                 ServerMsg::ExecDone { id, .. } => self.exec_done(id),
                 ServerMsg::Git(info) => self.git.info = Some(info),
+                ServerMsg::Prs { repo, items } => self.on_prs(repo, items),
+                ServerMsg::PrDetail { repo, pr, body, diff, diff_truncated, checks, comments } => self.on_pr_detail(pr::PrDetail { repo, pr, body, diff, diff_truncated, checks, comments }),
+                ServerMsg::PrDone { repo, number, ok, msg } => self.on_pr_done(repo, number, ok, msg),
+                ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
+                ServerMsg::Worktrees { all, repos } => self.on_trees(all, repos),
+                ServerMsg::WorktreeDone { ok, msg, path, .. } => self.on_worktree_done(ok, msg, path),
+                ServerMsg::TmuxDone { ok, msg, .. } => self.on_done(ok, msg),
                 ServerMsg::Artifacts { base, items } => self.web.files = Some((base, items)),
                 ServerMsg::GitDiff { path, staged, diff, .. } => {
                     if self.git.file.as_ref().map_or(false, |f| f.0 == path && f.1 == staged) {
@@ -978,6 +993,16 @@ impl Brambler {
             cx.notify();
             return;
         }
+        if m.platform && m.shift && k.key == "r" {
+            self.open_palette();
+            if let Some(p) = &mut self.palette {
+                p.query = "run".into();
+            }
+            window.focus(&self.focus, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if m.platform && m.shift && k.key == "c" {
             self.send_clipboard(cx);
             cx.stop_propagation();
@@ -1012,7 +1037,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql].iter().any(|i| i.focus_handle(cx).is_focused(window));
+        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -1271,6 +1296,17 @@ fn dark_theme(cx: &mut App) {
 
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
+    // a crash leaves its reason in ~/Library/Logs/brambler-crash.log
+    std::panic::set_hook(Box::new(|info| {
+        let path = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Logs/brambler-crash.log");
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let text = format!("[{at}] {info}\n{}\n", std::backtrace::Backtrace::force_capture());
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            use std::io::Write;
+            let _ = f.write_all(text.as_bytes());
+        }
+        eprintln!("{text}");
+    }));
     gpui_kit::application().with_assets(brand::Assets).run(|cx| {
         gpui_kit::init(cx);
         // one font for everything ships inside the app (Monaspace Krypton NF, OFL, see assets/fonts)

@@ -80,4 +80,13 @@ impl Brambler {
         })
         .detach();
     }
+
+    /// Run a project task in its own terminal pane (so its output stays and can be rerun).
+    pub(crate) fn run_task(&mut self, label: String, command: String, cwd: String) {
+        self.set_mode(crate::sys::Mode::Work);
+        let name: String = format!("task-{}", crate::launch::slug(&label));
+        self.attach_q.push_back(name.clone());
+        self.say(false, format!("running {label}..."));
+        self.send(ClientMsg::NewTmux { name, cwd, cmd: vec!["bash".into(), "-lc".into(), format!("{command}; echo; echo '[done: press enter to close]'; read")] });
+    }
 }
