@@ -309,6 +309,10 @@ impl Brambler {
                     if let Some(name) = self.attach_q.pop_front() {
                         self.tmux_att.insert(name, session);
                     }
+                    // the "attaching..." / "starting..." notice is done once the pane exists
+                    if self.notice.as_ref().map_or(false, |(err, t)| !err && (t.starts_with("attaching") || t.starts_with("starting"))) {
+                        self.notice = None;
+                    }
                     self.go(View::Term(session));
                 }
                 ServerMsg::Team { lead, workers } => {
