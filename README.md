@@ -37,4 +37,4 @@ GPL-3.0-or-later (see LICENSE). bramble adapts code from GPL projects such as Ze
 
 ## Credits
 
-Wolf emblems by Lorc ([game-icons.net](https://game-icons.net), CC BY 3.0); see `crates/brambler/assets/brand/ATTRIBUTION.md`. JetBrains Mono (OFL).
+Wolf emblems by Lorc ([game-icons.net](https://game-icons.net), CC BY 3.0); see `crates/brambler/assets/brand/ATTRIBUTION.md`. Monaspace Krypton Nerd Font (GitHub, OFL).

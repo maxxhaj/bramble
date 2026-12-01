@@ -8,7 +8,8 @@ use std::f32::consts::{PI, TAU};
 use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
-use crate::view::{alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED, SLATE, TOPBAR, UI};
+use crate::sys::Mode;
+use crate::view::{alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, SLATE, TOPBAR, UI};
 use crate::Brambler;
 
 pub const HIST: usize = 90;
@@ -248,10 +249,23 @@ impl Brambler {
 
         let m = self.machine.as_ref();
         let a = &self.anim;
-        let dial_size = if narrow { ((self.win_w - 90.0) / 2.0).min(190.0) } else { ((tall - 380.0) * 0.8).clamp(170.0, 230.0) };
-        let core_size = if narrow { 230.0 } else { (tall - 340.0).clamp(240.0, 350.0) };
-        let cpu_dial = dial(dial_size, a.cpu, if a.cpu > 0.9 { RED } else { ACCENT }, format!("{:.0}%", a.cpu * 100.0), "CPU", m.map_or("no data".into(), |m| format!("{} cores", m.cores)));
-        let mem_dial = dial(dial_size, a.mem, if a.mem > 0.9 { RED } else { SLATE }, format!("{:.0}%", a.mem * 100.0), "MEMORY", m.map_or("no data".into(), |m| format!("{} of {}", human_bytes(m.mem_used), human_bytes(m.mem_total))));
+        let dial_size = if narrow { ((self.win_w - 90.0) / 2.0).min(180.0) } else { ((tall - 470.0) * 0.8).clamp(150.0, 200.0) };
+        let core_size = if narrow { 220.0 } else { (tall - 480.0).clamp(220.0, 300.0) };
+        let cpu_gauge = dial(dial_size, a.cpu, if a.cpu > 0.9 { RED } else { ACCENT }, format!("{:.0}%", a.cpu * 100.0), "CPU", m.map_or("no data".into(), |m| format!("{} cores", m.cores)));
+        let mem_gauge = dial(dial_size, a.mem, if a.mem > 0.9 { RED } else { SLATE }, format!("{:.0}%", a.mem * 100.0), "MEMORY", m.map_or("no data".into(), |m| format!("{} of {}", human_bytes(m.mem_used), human_bytes(m.mem_total))));
+        let to_procs = |id: &'static str, gauge: Div| -> Div {
+            div().child(div().id(id).rounded_full().cursor_pointer().hover(|d| d.bg(alpha(ACCENT, 0.04))).child(gauge))
+        };
+        let cpu_dial = div().child(to_procs("d-cpu", cpu_gauge).on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.set_mode(Mode::Procs);
+            this.sys.sort = Some(crate::sys::SortBy::Cpu);
+            cx.notify();
+        })));
+        let mem_dial = div().child(to_procs("d-mem", mem_gauge).on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.set_mode(Mode::Procs);
+            this.sys.sort = Some(crate::sys::SortBy::Mem);
+            cx.notify();
+        })));
         let heart = div()
             .flex()
             .flex_col()
@@ -266,9 +280,18 @@ impl Brambler {
         top.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
         let mut procs = div().w_full().max_w(px(270.)).flex().flex_col().gap(px(3.)).child(heading("BUSIEST PROCESSES"));
         for p in top.iter().take(4) {
+            let pid = p.pid;
             let exe = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
             procs = procs.child(
                 div()
+                    .id(ElementId::Name(format!("top{pid}").into()))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(PANEL_HI)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_mode(Mode::Procs);
+                        this.sys.proc_sel = Some(pid);
+                        cx.notify();
+                    }))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -436,22 +459,209 @@ impl Brambler {
                 cx.notify();
             })));
 
-        div().size_full().bg(rgb(BG)).font_family(UI).child(
+        // ── tools: projects, ports, a command console
+        let card = |title: &'static str, note: String| -> Div {
+            div()
+                .flex_1()
+                .min_w(px(300.))
+                .h(px(238.))
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .rounded(px(12.))
+                .bg(alpha(PANEL, 0.88))
+                .border_1()
+                .border_color(rgb(LINE))
+                .overflow_hidden()
+                .child(div().flex().justify_between().child(heading(title)).child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(note)))
+        };
+        let small = |id: String, ic: &'static str, on: bool| -> Stateful<Div> {
+            div()
+                .id(ElementId::Name(id.into()))
+                .size(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .bg(if on { alpha(GREEN, 0.18) } else { alpha(BG, 0.0) })
+                .hover(|d| d.bg(rgb(LINE)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(icon(ic, 12., if on { GREEN } else { MUTED }))
+        };
+
+        let mut projects = div().id("h-projects").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        for (i, r) in self.repos.iter().enumerate() {
+            let on = i == self.repo_pick;
+            let mut state = String::new();
+            if r.dirty > 0 {
+                state.push_str(&format!("{} changed ", r.dirty));
+            }
+            if r.ahead > 0 {
+                state.push_str(&format!("↑{} ", r.ahead));
+            }
+            if r.behind > 0 {
+                state.push_str(&format!("↓{}", r.behind));
+            }
+            projects = projects.child(
+                div()
+                    .id(ElementId::Name(format!("hp{i}").into()))
+                    .flex_none()
+                    .h(px(34.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .bg(if on { alpha(ACCENT, 0.12) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(rgb(PANEL_HI)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.repo_pick = i;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_size(px(11.5)).text_color(rgb(if on { FG } else { MUTED })).child(r.name.clone()))
+                            .child(div().truncate().text_size(px(9.5)).text_color(rgb(if r.dirty > 0 { AMBER } else { FAINT })).child(format!("{}  {state}", r.branch))),
+                    )
+                    .child(small(format!("pc{i}"), "bot", false).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.repo_pick = i;
+                        this.new_session(Some(AgentKind::Claude));
+                        cx.notify();
+                    })))
+                    .child(small(format!("ps{i}"), "terminal", false).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.repo_pick = i;
+                        this.new_session(None);
+                        cx.notify();
+                    })))
+                    .child(small(format!("pl{i}"), "arrow-down", false).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.git_pull(i);
+                        cx.notify();
+                    }))),
+            );
+        }
+        let projects = card("PROJECTS", format!("{}  ·  claude / shell / pull", self.repos.len())).child(projects);
+
+        let mut ports = div().id("h-ports").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        let mut open: Vec<_> = self.ports.iter().filter(|p| p.port != 22 && p.port != 53).collect();
+        open.sort_by_key(|p| p.port);
+        for p in &open {
+            let port = p.port;
+            let local = self.tunnels.get(&port).map(|t| t.1);
+            ports = ports.child(
+                div()
+                    .flex_none()
+                    .h(px(34.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().w(px(52.)).flex_none().text_size(px(11.5)).text_color(rgb(FG)).child(format!(":{port}")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(p.process.clone()))
+                            .child(div().truncate().text_size(px(9.5)).text_color(rgb(if local.is_some() { GREEN } else { FAINT })).child(local.map_or_else(|| p.cwd.replace("/home/herd", "~"), |l| format!("on this Mac at localhost:{l}")))),
+                    )
+                    .child(small(format!("port{port}"), if local.is_some() { "x" } else { "external-link" }, local.is_some()).on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_tunnel(port, cx);
+                        cx.notify();
+                    }))),
+            );
+        }
+        if open.is_empty() {
+            ports = ports.child(div().p(px(6.)).text_size(px(11.)).text_color(rgb(FAINT)).child("nothing is listening on the VM"));
+        }
+        let ports = card("PORTS", "open in your browser".into()).child(ports);
+
+        let mut out = div().id("h-out").flex_1().min_h_0().overflow_hidden().rounded(px(6.)).bg(alpha(0x000000, 0.35)).p(px(8.)).flex().flex_col().justify_end().font_family(MONO).text_size(px(10.5));
+        if self.run_out.is_empty() {
+            let hint = if self.running.is_some() { "running..." } else if self.run_title.is_empty() { "output appears here" } else { "(no output)" };
+            out = out.child(div().text_color(rgb(FAINT)).child(hint));
+        }
+        let skip = self.run_out.len().saturating_sub(8);
+        for row in self.run_out.iter().skip(skip) {
+            out = out.child(div().flex_none().h(px(15.)).whitespace_nowrap().text_color(rgb(MUTED)).child(row.text()));
+        }
+        let mut chips = div().flex().flex_wrap().gap(px(5.));
+        for (i, cmd) in ["git status -sb", "git log --oneline -8", "df -h /", "free -h"].into_iter().enumerate() {
+            chips = chips.child(
+                div()
+                    .id(ElementId::Name(format!("chip{i}").into()))
+                    .px(px(6.))
+                    .h(px(19.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .bg(rgb(PANEL_HI))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(LINE)))
+                    .text_size(px(9.5))
+                    .text_color(rgb(MUTED))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_command(cmd.to_string());
+                        cx.notify();
+                    }))
+                    .child(cmd),
+            );
+        }
+        let repo_name = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
+        let mut console = card("RUN ON THE VM", format!("in {repo_name}"))
+            .child(chips)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(BG))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .child(div().text_size(px(11.)).text_color(rgb(ACCENT)).child("$"))
+                    .child(div().flex_1().min_w_0().text_size(px(11.)).child(gpui_kit::component::input::Input::new(&self.runner).appearance(false))),
+            )
+            .child(out);
+        if self.running.is_some() {
+            console = console.child(div().id("run-stop").cursor_pointer().text_size(px(10.)).text_color(rgb(RED)).on_click(cx.listener(|this, _, _, cx| {
+                this.stop_command();
+                cx.notify();
+            })).child("stop"));
+        }
+        let tools = div().flex().flex_wrap().gap(px(12.)).child(projects).child(ports).child(console);
+
+        div().size_full().font_family(UI).child(
             div().id("home").size_full().overflow_y_scroll().child(
                 div()
                     .w_full()
                     .max_w(px(1240.))
                     .mx_auto()
                     .px(px(if narrow { 16. } else { 28. }))
-                    .py(px(14.))
+                    .pt(px(12.))
+                    .pb(px(86.))
                     .flex()
                     .flex_col()
                     .gap(px(14.))
                     .child(hero)
-                    .child(strip)
-                    .child(graph)
                     .child(pack)
-                    .child(bar),
+                    .child(bar)
+                    .child(tools)
+                    .child(strip)
+                    .child(graph),
             ),
         )
     }

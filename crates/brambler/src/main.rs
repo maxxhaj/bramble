@@ -12,6 +12,7 @@ mod sys;
 mod term;
 mod termrender;
 mod termview;
+mod tools;
 mod transport;
 mod view;
 
@@ -37,6 +38,8 @@ enum View {
     Board,
     Run(RunId),
     Term(SessionId),
+    /// The pane grid with nothing attached yet.
+    Live,
 }
 
 struct Brambler {
@@ -96,6 +99,14 @@ struct Brambler {
     execs: HashMap<u32, (termview::Ask, Vec<u8>)>,
     next_exec: u32,
     new_menu: bool,
+    dock_peek: bool,
+    /// The command box on Home and what the last command printed.
+    runner: Entity<gpui_kit::component::input::InputState>,
+    run_out: Vec<bramble_proto::Row>,
+    running: Option<u32>,
+    run_title: String,
+    /// VM port -> (local forwarder process, local port).
+    tunnels: HashMap<u16, (std::process::Child, u16)>,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -170,6 +181,18 @@ impl Brambler {
             cx.notify();
         })
         .detach();
+        let runner = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("run a command on the VM..."));
+        cx.subscribe_in(&runner, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, window, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let cmd = st.read(cx).value().trim().to_string();
+                if !cmd.is_empty() {
+                    this.run_command(cmd);
+                    st.update(cx, |s, cx| s.set_value("", window, cx));
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         dark_theme(cx);
         let mut s = Self {
             host,
@@ -208,7 +231,7 @@ impl Brambler {
             _home_tick: None,
             boot: None,
             _boot_tick: None,
-            font: std::env::var("BRAMBLER_FONT").unwrap_or("JetBrains Mono".into()),
+            font: std::env::var("BRAMBLER_FONT").unwrap_or(view::MONO.into()),
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(12.0),
             cell: (8.0, 18.0),
             sel: None,
@@ -217,6 +240,12 @@ impl Brambler {
             execs: HashMap::new(),
             next_exec: 0,
             new_menu: false,
+            dock_peek: false,
+            runner,
+            run_out: Vec::new(),
+            running: None,
+            run_title: String::new(),
+            tunnels: HashMap::new(),
             notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,
@@ -420,7 +449,7 @@ impl Brambler {
                     self.sampled = Some(std::time::Instant::now());
                     self.machine = Some(m);
                 }
-                ServerMsg::ExecOut { id, data, stderr: false } => self.exec_out(id, data),
+                ServerMsg::ExecOut { id, data, stderr } => self.exec_out(id, data, stderr),
                 ServerMsg::ExecDone { id, .. } => self.exec_done(id),
                 ServerMsg::Net(n) => {
                     // log scale so a quiet link still shows and a burst doesn't flatten history
@@ -582,7 +611,7 @@ impl Brambler {
             return false;
         }
         match self.view {
-            View::Term(_) => return false, // a terminal has no composer; keys go straight to the shell
+            View::Term(_) | View::Live => return false, // a terminal has no composer; keys go straight to the shell
             View::Run(run) => {
                 self.blocks.entry(run).or_default().push(Block::User { text: text.clone() }); // shown at once; the server's copy replaces by index
                 self.send(ClientMsg::Prompt { run, text });
@@ -671,7 +700,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = self.composer.focus_handle(cx).is_focused(window);
+        let typing = self.composer.focus_handle(cx).is_focused(window) || self.runner.focus_handle(cx).is_focused(window);
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -871,6 +900,13 @@ impl Render for Brambler {
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                // the dock peeks out at the bottom edge and stays while the pointer is on it
+                let y = f32::from(ev.position.y);
+                let peek = ev.pressed_button.is_none() && (y > this.win_h - 14.0 || (this.dock_peek && y > this.win_h - 84.0));
+                if peek != this.dock_peek {
+                    this.dock_peek = peek;
+                    cx.notify();
+                }
                 if this.term_mouse_move(ev) {
                     cx.notify();
                 }
@@ -927,10 +963,12 @@ fn main() {
     let _ = VERSION; // the transport sends it in Hello
     gpui_kit::application().with_assets(Assets).run(|cx| {
         gpui_kit::init(cx);
-        // one font for everything ships inside the app (JetBrains Mono, OFL, see assets/fonts)
+        // one font for everything ships inside the app (Monaspace Krypton NF, OFL, see assets/fonts)
         let _ = cx.text_system().add_fonts(vec![
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice()),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Light.otf").as_slice()),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Regular.otf").as_slice()),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-SemiBold.otf").as_slice()),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Bold.otf").as_slice()),
         ]);
         let (w, h) = std::env::args()
             .find_map(|a| a.strip_prefix("--size=").and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))))

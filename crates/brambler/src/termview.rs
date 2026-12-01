@@ -38,6 +38,8 @@ pub struct PaneState {
 pub enum Ask {
     Info(SessionId),
     History(SessionId),
+    /// A command typed on Home; its output streams into the console there.
+    Run,
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -163,9 +165,17 @@ impl Brambler {
         self.ask_vm(Ask::History(id), format!("tmux display -p -t {t} '#{{alternate_on}}'; tmux capture-pane -p -e -t {t} -S -5000"));
     }
 
-    pub(crate) fn exec_out(&mut self, id: u32, data: Vec<u8>) {
-        if let Some((_, buf)) = self.execs.get_mut(&id) {
-            buf.extend(data);
+    pub(crate) fn exec_out(&mut self, id: u32, data: Vec<u8>, stderr: bool) {
+        match self.execs.get_mut(&id) {
+            Some((Ask::Run, buf)) => {
+                buf.extend(data);
+                if buf.len() > 64 << 10 {
+                    buf.drain(..buf.len() - (48 << 10));
+                }
+                self.run_out = termrender::parse_ansi(&String::from_utf8_lossy(buf));
+            }
+            Some((_, buf)) if !stderr => buf.extend(data),
+            _ => {}
         }
     }
 
@@ -174,6 +184,7 @@ impl Brambler {
         let text = String::from_utf8_lossy(&buf);
         let body = text.split_once(&format!("{MARK}\n")).map(|x| x.1);
         match ask {
+            Ask::Run => self.running = None,
             Ask::Info(pane) => {
                 let Some(body) = body else { return };
                 let mut f = body.split_whitespace();
@@ -384,7 +395,7 @@ impl Brambler {
         }
         if self.view == View::Term(id) {
             self.zoom = false;
-            self.view = self.panes.first().map_or(View::Board, |p| View::Term(*p));
+            self.view = self.panes.first().map_or(View::Live, |p| View::Term(*p));
         }
     }
 
@@ -405,7 +416,9 @@ impl Brambler {
     }
 
     fn painter(&self) -> Painter {
-        Painter { font: font(self.font.clone()), size: self.font_size, cw: self.cell.0, lh: self.cell.1 }
+        let mut face = font(self.font.clone());
+        face.features = FontFeatures::disable_ligatures();
+        Painter { font: face, size: self.font_size, cw: self.cell.0, lh: self.cell.1 }
     }
 
     fn pane_body(&self, id: SessionId, focused: bool) -> AnyElement {
@@ -458,13 +471,60 @@ impl Brambler {
         .into_any_element()
     }
 
+    /// Live with nothing attached: choose what to watch.
+    fn live_picker(&self, cx: &mut Context<Self>) -> Div {
+        let mut grid = div().flex().flex_wrap().justify_center().gap(px(10.)).max_w(px(760.));
+        for (i, t) in self.tmux.iter().enumerate() {
+            let (c, st) = match t.status {
+                AgentStatus::NeedsYou => (RED, "needs you"),
+                AgentStatus::Working => (AMBER, "working"),
+                _ if t.agent.is_some() => (GREEN, "idle"),
+                _ => (FAINT, "shell"),
+            };
+            let name = t.name.clone();
+            grid = grid.child(
+                div()
+                    .id(ElementId::Name(format!("pick{i}").into()))
+                    .w(px(240.))
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .rounded(px(10.))
+                    .bg(alpha(PANEL, 0.92))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(rgb(ACCENT)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_tmux(&name);
+                        cx.notify();
+                    }))
+                    .child(div().truncate().text_size(px(12.5)).text_color(rgb(FG)).child(crate::side::pretty(t)))
+                    .child(div().flex().items_center().gap(px(6.)).text_size(px(10.5)).text_color(rgb(c)).child(div().size(px(6.)).rounded_full().bg(rgb(c))).child(st))
+                    .child(div().truncate().text_size(px(10.)).text_color(rgb(FAINT)).child(t.cwd.replace("/home/herd", "~"))),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(16.))
+            .child(svg().path("brand/wolf-howl.svg").size(px(84.)).text_color(alpha(FG, 0.85)))
+            .child(div().text_size(px(15.)).text_color(rgb(FG)).child("Live: your sessions, side by side"))
+            .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(if self.tmux.is_empty() { "nothing is running on the VM yet. start one from the dock." } else { "click one or several to watch them here" }))
+            .child(grid)
+    }
+
     pub(crate) fn panes_view(&self, cx: &mut Context<Self>) -> Div {
         let focus = match self.view {
             View::Term(id) => Some(id),
             _ => None,
         };
         let oy = TOPBAR;
-        let mut root = div().size_full().relative().bg(rgb(BG)).font_family(UI);
+        let mut root = div().size_full().relative().font_family(UI);
         for (id, x, y, w, h) in self.pane_rects() {
             let focused = focus == Some(id);
             let (name, status, agent) = self.pane_meta(id);
@@ -498,7 +558,7 @@ impl Brambler {
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
-                .bg(if focused { rgb(PANEL) } else { rgb(BG) })
+                .bg(if focused { alpha(PANEL, 0.9) } else { alpha(BG, 0.0) })
                 .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                     this.view = View::Term(id);
                     if ev.click_count() == 2 {
@@ -558,7 +618,6 @@ impl Brambler {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .bg(rgb(theme::BG))
                     .border_1()
                     .border_color(border)
                     .child(header)
@@ -595,17 +654,7 @@ impl Brambler {
             }
         }
         if self.panes.is_empty() {
-            root = root.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(14.))
-                    .child(svg().path("brand/direwolf.svg").size(px(120.)).text_color(rgb(LINE)))
-                    .child(div().text_size(px(13.)).text_color(rgb(FAINT)).child("no panes open. pick a session, or start one from + New")),
-            );
+            root = root.child(self.live_picker(cx));
         }
         root
     }

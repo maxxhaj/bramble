@@ -21,11 +21,10 @@ pub(crate) const GREEN: u32 = 0x74cfa0; // idle / live
 pub(crate) const AMBER: u32 = 0xe3b062; // working
 pub(crate) const RED: u32 = 0xee6f6a; // needs you, errors
 pub(crate) const SLATE: u32 = 0x7ea6f0; // memory
-/// Terminals and tables.
-pub(crate) const MONO: &str = "JetBrains Mono";
-/// Everything else is a native app: the system font.
-pub(crate) const UI: &str = ".SystemUIFont";
-pub(crate) const DISPLAY: &str = ".SystemUIFont";
+/// One nerdy face everywhere: Monaspace Krypton with Nerd Font icons (bundled, OFL).
+pub(crate) const MONO: &str = "Monaspace Krypton NF";
+pub(crate) const UI: &str = "Monaspace Krypton NF";
+pub(crate) const DISPLAY: &str = "Monaspace Krypton NF";
 pub const TOPBAR: f32 = 40.0; // the one bar: window buttons, surfaces, new, vitals
 pub const STATUS: f32 = 0.0; // nothing is reserved at the bottom
 
@@ -59,7 +58,7 @@ fn status_color(s: AgentStatus) -> u32 {
     }
 }
 
-/// The a16z-style tag: wide, small, uppercase.
+/// Small uppercase heading.
 pub(crate) fn label(text: &str, color: u32) -> Div {
     div().font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(color)).child(text.to_uppercase())
 }
@@ -88,6 +87,30 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
         d = d.child(div().text_color(rgb(MUTED)).child(k));
     }
     d.child(label)
+}
+
+/// Wolves in the dark: a faint staggered pattern behind every screen.
+pub(crate) fn wallpaper(w: f32, h: f32) -> Div {
+    let mut d = div().absolute().top_0().left_0().size_full().overflow_hidden();
+    let (sx, sy) = (230.0, 175.0);
+    for r in 0..(h / sy) as usize + 1 {
+        for c in 0..(w / sx) as usize + 2 {
+            let howl = (r + c) % 2 == 0;
+            let side = if howl { 70.0 } else { 54.0 };
+            let x = c as f32 * sx - if r % 2 == 1 { sx / 2.0 } else { 0.0 } + 28.0;
+            d = d.child(
+                svg()
+                    .path(if howl { "brand/wolf-howl.svg" } else { "brand/direwolf.svg" })
+                    .absolute()
+                    .left(px(x))
+                    .top(px(r as f32 * sy + 22.0))
+                    .size(px(side))
+                    .text_color(alpha(FG, 0.028)),
+            );
+        }
+    }
+    // one big wolf resting in the corner
+    d.child(svg().path("brand/direwolf.svg").absolute().right(px(-40.)).bottom(px(-30.)).size(px(380.)).text_color(alpha(ACCENT, 0.035)))
 }
 
 pub(crate) fn human_bytes(b: u64) -> String {
@@ -151,7 +174,8 @@ impl Brambler {
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
                     .overflow_hidden()
-                    .child(body),
+                    .child(wallpaper(self.win_w, self.win_h))
+                    .child(div().absolute().top_0().left_0().size_full().child(body)),
             )
             .child(self.topbar(cx));
         if self.drawer_open {
@@ -184,6 +208,7 @@ impl Brambler {
         if let Some(c) = self.confirm_bar() {
             root = root.child(div().absolute().left_0().right_0().bottom(px(STATUS)).child(c));
         }
+        root = root.children(self.dock(cx));
         if self.new_menu {
             root = root.child(self.new_menu_view(cx));
         }
@@ -192,7 +217,7 @@ impl Brambler {
                 div()
                     .id("toast")
                     .absolute()
-                    .bottom(px(14.))
+                    .top(px(TOPBAR + 10.0))
                     .right(px(14.))
                     .max_w(px(460.))
                     .px(px(12.))
@@ -219,81 +244,19 @@ impl Brambler {
         root.into_any_element()
     }
 
-    /// The one bar: surfaces as text tabs, "New", the link and two vitals.
+    /// A slim title bar: the wolf, where you are, the link, two vitals, New.
     fn topbar(&self, cx: &mut Context<Self>) -> Div {
         let (dot, line) = self.conn_line();
-        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count() + self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).count();
-        let home_on = self.mode == Mode::Work && self.view == View::Board;
-        let live_on = self.mode == Mode::Work && !home_on;
-        let tab = |id: &'static str, text: &'static str, on: bool| -> Stateful<Div> {
-            div()
-                .id(id)
-                .relative()
-                .h(px(TOPBAR - 1.0))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .cursor_pointer()
-                .text_size(px(12.))
-                .text_color(rgb(if on { FG } else { MUTED }))
-                .hover(|d| d.text_color(rgb(FG)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(text)
-                .children(on.then(|| div().absolute().bottom_0().left(px(10.)).right(px(10.)).h(px(2.)).bg(rgb(ACCENT))))
+        let place = match (self.mode, self.view) {
+            (Mode::Work, View::Board) => "home",
+            (Mode::Work, _) => "live",
+            (Mode::Procs, _) => "processes",
+            (Mode::Units, _) => "services",
+            (Mode::Files, _) => "files",
         };
-        let square = |id: &'static str, ic: &'static str, on: bool| -> Stateful<Div> {
-            div()
-                .id(id)
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .bg(if on { hs(PANEL_HI) } else { alpha(BG, 0.0) })
-                .hover(|d| d.bg(rgb(PANEL_HI)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(ic, 14., MUTED))
-        };
-        let tabs = div()
-            .flex()
-            .items_center()
-            .child(tab("t-home", "Home", home_on).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Work);
-                this.view = View::Board;
-                this.want_focus = Some(false);
-                cx.notify();
-            })))
-            .child(
-                tab("t-live", "Live", live_on)
-                    .children((need > 0).then(|| div().min_w(px(15.)).h(px(15.)).px(px(4.)).flex().items_center().justify_center().rounded_full().bg(rgb(RED)).text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(rgb(BG)).child(need.to_string())))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.set_mode(Mode::Work);
-                        if let Some(p) = this.panes.first().copied() {
-                            if !matches!(this.view, View::Term(_)) {
-                                this.view = View::Term(p);
-                                this.want_focus = Some(false);
-                            }
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(tab("t-procs", "Processes", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Procs);
-                cx.notify();
-            })))
-            .child(tab("t-units", "Services", self.mode == Mode::Units).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Units);
-                cx.notify();
-            })))
-            .child(tab("t-files", "Files", self.mode == Mode::Files).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Files);
-                cx.notify();
-            })));
-        let vit = self.machine.as_ref().filter(|_| self.win_w > 980.0).map(|m| format!("CPU {:.0}%    RAM {:.0}%", m.cpu * 100.0, m.mem_used as f32 / m.mem_total.max(1) as f32 * 100.0));
+        let vit = self.machine.as_ref().filter(|_| self.win_w > 900.0).map(|m| format!("cpu {:.0}%   ram {:.0}%   load {:.2}", m.cpu * 100.0, m.mem_used as f32 / m.mem_total.max(1) as f32 * 100.0, m.load1));
         let link = match &self.conn {
-            Conn::Online => if self.via.is_empty() { "live".to_string() } else { self.via.to_string() },
+            Conn::Online => format!("{} via {}", if self.server.is_empty() { &self.host } else { &self.server }, if self.via.is_empty() { "ssh" } else { self.via }),
             _ => line,
         };
         div()
@@ -309,7 +272,7 @@ impl Brambler {
                     window.start_window_move();
                 }
             })
-            .pl(px(82.))
+            .pl(px(84.))
             .pr(px(10.))
             .flex()
             .items_center()
@@ -318,18 +281,23 @@ impl Brambler {
             .bg(rgb(BG))
             .border_b_1()
             .border_color(rgb(LINE))
-            .child(div().flex().items_center().gap(px(6.)).child(square("t-drawer", "panel-left", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
-                this.drawer_open = !this.drawer_open;
-                cx.notify();
-            }))).child(tabs))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(14.))
+                    .gap(px(8.))
+                    .child(svg().path("brand/wolf-howl.svg").size(px(17.)).text_color(rgb(ACCENT)))
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FG)).child("bramble"))
+                    .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("/ {place}"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
                     .min_w_0()
-                    .children(vit.map(|v| div().text_size(px(11.)).font_family(MONO).text_color(rgb(FAINT)).child(v)))
-                    .child(div().flex().items_center().gap(px(5.)).min_w_0().child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot))).children((self.win_w > 760.0).then(|| div().max_w(px(180.)).truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(link))))
+                    .children(vit.map(|v| div().text_size(px(10.5)).text_color(rgb(FAINT)).child(v)))
+                    .child(div().flex().items_center().gap(px(6.)).min_w_0().child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot))).children((self.win_w > 720.0).then(|| div().max_w(px(220.)).truncate().text_size(px(10.5)).text_color(rgb(MUTED)).child(link))))
                     .child(
                         div()
                             .id("t-new")
@@ -343,7 +311,7 @@ impl Brambler {
                             .bg(alpha(ACCENT, 0.16))
                             .cursor_pointer()
                             .hover(|d| d.bg(alpha(ACCENT, 0.28)))
-                            .text_size(px(12.))
+                            .text_size(px(11.5))
                             .text_color(rgb(FG))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -354,6 +322,107 @@ impl Brambler {
                             .child("New"),
                     ),
             )
+    }
+
+    /// Open the Live grid: the focused pane, or the picker when nothing is attached.
+    pub(crate) fn show_live(&mut self) {
+        self.set_mode(Mode::Work);
+        if !matches!(self.view, View::Term(_)) {
+            self.view = self.panes.first().map_or(View::Live, |p| View::Term(*p));
+        }
+        self.want_focus = Some(false);
+    }
+
+    /// The floating dock: surfaces, launchers, sessions. It tucks away over the
+    /// live panes and comes back when the pointer touches the bottom edge.
+    fn dock(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let live = self.mode == Mode::Work && matches!(self.view, View::Term(_) | View::Run(_));
+        if live && !self.dock_peek {
+            return Some(div().absolute().bottom(px(3.)).left_0().right_0().flex().justify_center().child(div().w(px(120.)).h(px(4.)).rounded_full().bg(alpha(FG, 0.22))));
+        }
+        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
+        let home_on = self.mode == Mode::Work && self.view == View::Board;
+        let item = |id: &'static str, ic: &'static str, tag: &'static str, on: bool| -> Stateful<Div> {
+            div()
+                .id(id)
+                .relative()
+                .w(px(if self.win_w < 820.0 { 46. } else { 62. }))
+                .h(px(48.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .rounded(px(12.))
+                .cursor_pointer()
+                .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                .hover(|d| d.bg(alpha(ACCENT, 0.24)).h(px(56.)).mt(px(-8.)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(icon(ic, 17., if on { ACCENT } else { MUTED }))
+                .children((self.win_w >= 820.0).then(|| div().text_size(px(9.)).text_color(rgb(if on { FG } else { FAINT })).child(tag)))
+        };
+        let sep = || div().w(px(1.)).h(px(28.)).mx(px(5.)).bg(rgb(LINE));
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(px(18.))
+            .bg(alpha(PANEL, 0.96))
+            .border_1()
+            .border_color(rgb(LINE))
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(item("d-home", "layout-grid", "home", home_on).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Work);
+                this.view = View::Board;
+                this.want_focus = Some(false);
+                cx.notify();
+            })))
+            .child(
+                item("d-live", "square-terminal", "live", self.mode == Mode::Work && !home_on)
+                    .children((need > 0).then(|| div().absolute().top(px(3.)).right(px(8.)).min_w(px(15.)).h(px(15.)).px(px(3.)).flex().items_center().justify_center().rounded_full().bg(rgb(RED)).text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(rgb(BG)).child(need.to_string())))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_live();
+                        cx.notify();
+                    })),
+            )
+            .child(item("d-files", "folder-open", "files", self.mode == Mode::Files).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Files);
+                cx.notify();
+            })))
+            .child(item("d-procs", "cpu", "procs", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Procs);
+                cx.notify();
+            })))
+            .child(item("d-units", "server-cog", "services", self.mode == Mode::Units).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Units);
+                cx.notify();
+            })))
+            .child(sep())
+            .child(item("d-claude", "bot", "+claude", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_session(Some(AgentKind::Claude));
+                cx.notify();
+            })))
+            .child(item("d-agy", "sparkles", "+agy", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_session(Some(AgentKind::Agy));
+                cx.notify();
+            })))
+            .child(item("d-shell", "terminal", "+shell", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_session(None);
+                cx.notify();
+            })))
+            .child(item("d-team", "users", "+team", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_team();
+                cx.notify();
+            })))
+            .child(sep())
+            .child(item("d-drawer", "panel-left", "sessions", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
+                this.drawer_open = !this.drawer_open;
+                cx.notify();
+            })));
+        Some(div().absolute().bottom(px(10.)).left_0().right_0().flex().justify_center().child(bar))
     }
 
     /// What "New" opens: an agent, a shell or a team, in the chosen project.
@@ -414,7 +483,7 @@ impl Brambler {
     }
 
     fn right(&self, cx: &mut Context<Self>) -> Div {
-        if let View::Term(_) = self.view {
+        if matches!(self.view, View::Term(_) | View::Live) {
             return self.panes_view(cx);
         }
         if let View::Run(id) = self.view {
