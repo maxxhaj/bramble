@@ -809,7 +809,7 @@ impl Render for Brambler {
             View::Run(r) if self.pending_ask(r).is_some() => "up/down choose · enter or 1-9 answers · or type what to do instead".to_string(),
             View::Run(r) if self.runs.iter().any(|x| x.id == r && x.status == AgentStatus::Working) => "type to queue a message · esc interrupts".to_string(),
             View::Run(_) => "Reply...  (enter send · shift+enter newline)".to_string(),
-            _ => format!("Describe the work for {}...  (enter starts it in its own worktree)", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }),
+            _ => "describe a task, enter starts it".to_string(),
         };
         if ph != self.placeholder {
             self.placeholder = ph.clone();
@@ -898,7 +898,10 @@ fn main() {
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/RubikGlitch-Regular.ttf").as_slice()),
         ]);
-        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
+        let (w, h) = std::env::args()
+            .find_map(|a| a.strip_prefix("--size=").and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))))
+            .unwrap_or((1360., 860.));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

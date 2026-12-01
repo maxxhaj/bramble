@@ -18,26 +18,26 @@ fn spark(v: &std::collections::VecDeque<f32>, color: u32, h: f32) -> Div {
     let mut d = div().h(px(h)).flex().items_end().gap(px(1.));
     let pad = HIST.saturating_sub(v.len());
     for _ in 0..pad {
-        d = d.child(div().w(px(3.)).h(px(1.)).bg(rgb(LINE)));
+        d = d.child(div().flex_1().min_w_0().h(px(1.)).bg(rgb(LINE)));
     }
     let n = v.len();
     for (i, x) in v.iter().enumerate() {
         let f = x.clamp(0.0, 1.0);
         let a = 0.35 + 0.65 * (i as f32 / n.max(1) as f32); // older bars fade
-        d = d.child(div().w(px(3.)).h(px((f * h).max(1.0))).bg(alpha(color, a)));
+        d = d.child(div().flex_1().min_w_0().h(px((f * h).max(1.0))).bg(alpha(color, a)));
     }
     d
 }
 
-fn tile(name: &str, big: String, sub: String, hist: &std::collections::VecDeque<f32>, color: u32) -> Div {
+fn tile(name: &str, big: String, sub: String, hist: &std::collections::VecDeque<f32>, color: u32, narrow: bool) -> Div {
     div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().flex().justify_between().child(label(name, FAINT)).child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(sub)))
-        .child(div().font_family(GLITCH).text_size(px(46.)).line_height(px(50.)).text_color(rgb(color)).child(big))
+        .child(div().flex().justify_between().gap(px(6.)).child(label(name, FAINT)).children((!narrow).then(|| div().min_w_0().truncate().text_size(px(10.)).text_color(rgb(FAINT)).child(sub))))
+        .child(div().font_family(GLITCH).whitespace_nowrap().overflow_hidden().text_size(px(if narrow { 24. } else { 46. })).line_height(px(if narrow { 30. } else { 50. })).text_color(rgb(color)).child(big))
         .child(spark(hist, color, 56.))
 }
 
@@ -79,6 +79,9 @@ impl Brambler {
 
     pub(crate) fn home(&self, cx: &mut Context<Self>) -> Div {
         let t = self.started.elapsed().as_secs_f32();
+        // half-screen and smaller: smaller type, two columns instead of three
+        let narrow = self.win_w < 1100.0;
+        let (word_px, word_w) = if narrow { (52.0, 310.0) } else { (96.0, 560.0) };
         let host = if self.server.is_empty() { self.host.clone() } else { self.server.clone() };
 
         // ── header: prompt with a live cursor, a scan line under it
@@ -92,11 +95,12 @@ impl Brambler {
         // a glitch burst every ~3 s: the colour ghosts jump apart for a moment
         let burst = (t % 3.1) < 0.18;
         let off = if burst { 6.0 } else { 2.0 };
-        let word = |c: u32, dx: f32, a: f32| div().absolute().top_0().left(px(dx)).font_family(GLITCH).text_size(px(96.)).line_height(px(96.)).text_color(alpha(c, a)).child("BRAMBLE");
+        let word = |c: u32, dx: f32, a: f32| div().absolute().top_0().left(px(dx)).font_family(GLITCH).whitespace_nowrap().text_size(px(word_px)).line_height(px(word_px)).text_color(alpha(c, a)).child("BRAMBLE");
         let wordmark = div()
             .relative()
-            .h(px(96.))
-            .w(px(560.))
+            .flex_none()
+            .h(px(word_px))
+            .w(px(word_w))
             .child(word(RED, -off, 0.55))
             .child(word(SLATE, off, 0.55))
             .child(word(FG, 0.0, 1.0));
@@ -143,11 +147,11 @@ impl Brambler {
                 let (rx, tx) = self.net_rate.unwrap_or((0, 0));
                 div()
                     .flex()
-                    .gap(px(28.))
-                    .child(tile("cpu", format!("{:.0}%", m.cpu * 100.0), format!("{} cores", m.cores), &self.cpu_hist, if m.cpu > 0.9 { RED } else { ACCENT }))
-                    .child(tile("memory", format!("{:.0}%", mem * 100.0), format!("{} / {}", human_bytes(m.mem_used), human_bytes(m.mem_total)), &self.mem_hist, if mem > 0.9 { RED } else { SLATE }))
-                    .child(tile("network", rate(rx + tx), format!("in {}  out {}", rate(rx), rate(tx)), &self.net_hist, AMBER))
-                    .child(tile("load", format!("{:.2}", m.load1), format!("{} procs", self.sys.procs.len()), &self.load_hist, MUTED))
+                    .gap(px(if narrow { 12. } else { 28. }))
+                    .child(tile("cpu", format!("{:.0}%", m.cpu * 100.0), format!("{} cores", m.cores), &self.cpu_hist, if m.cpu > 0.9 { RED } else { ACCENT }, narrow))
+                    .child(tile("memory", format!("{:.0}%", mem * 100.0), format!("{} / {}", human_bytes(m.mem_used), human_bytes(m.mem_total)), &self.mem_hist, if mem > 0.9 { RED } else { SLATE }, narrow))
+                    .child(tile("network", rate(rx + tx), format!("in {}  out {}", rate(rx), rate(tx)), &self.net_hist, AMBER, narrow))
+                    .child(tile("load", format!("{:.2}", m.load1), format!("{} procs", self.sys.procs.len()), &self.load_hist, MUTED, narrow))
             }
             None => div().h(px(76.)).flex().items_center().text_size(px(12.)).text_color(rgb(FAINT)).child("waiting for vitals..."),
         };
@@ -314,7 +318,7 @@ impl Brambler {
 
         // CRT scanlines over the whole dashboard (no hitboxes: clicks pass through)
         let mut lines = div().absolute().top_0().left_0().size_full().flex().flex_col();
-        for _ in 0..240 {
+        for _ in 0..480 {
             lines = lines.child(div().h(px(2.)).flex_none()).child(div().h(px(1.)).flex_none().bg(alpha(0x000000, 0.18)));
         }
 
@@ -322,8 +326,8 @@ impl Brambler {
             div()
                 .id("home")
                 .size_full()
-                .px(px(32.))
-                .py(px(20.))
+                .px(px(if narrow { 16. } else { 32. }))
+                .py(px(if narrow { 12. } else { 20. }))
                 .font_family(MONO)
                 .flex()
                 .flex_col()
@@ -338,7 +342,7 @@ impl Brambler {
                         .flex()
                         .gap(px(28.))
                         .child(col("agents", launch.into_any_element(), agents).flex_grow(1.4))
-                        .child(col("top processes", div().text_size(px(10.)).text_color(rgb(FAINT)).child("by cpu").into_any_element(), procs))
+                        .children((!narrow).then(|| col("top processes", div().text_size(px(10.)).text_color(rgb(FAINT)).child("by cpu").into_any_element(), procs)))
                         .child(col("events", div().text_size(px(10.)).text_color(rgb(FAINT)).child("live").into_any_element(), feed)),
                 )
                 .child(scope)

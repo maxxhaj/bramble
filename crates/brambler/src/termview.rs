@@ -288,7 +288,28 @@ impl Brambler {
                     continue;
                 }
                 let (mut seg, mut seg_at) = (String::new(), col);
-                for ch in run.text.chars() {
+                let mut chars = run.text.chars().peekable();
+                while let Some(ch) = chars.next() {
+                    if matches!(ch, '\u{2500}' | '\u{2501}') {
+                        // a rule: draw it, so it has no seams between cells
+                        if !seg.is_empty() {
+                            let n = seg.chars().count() as u16;
+                            line = line.child(cell(std::mem::take(&mut seg), seg_at, n));
+                        }
+                        let mut n = 1u16;
+                        while chars.peek() == Some(&ch) {
+                            chars.next();
+                            n += 1;
+                        }
+                        let thick = if ch == '\u{2501}' { 2.0 } else { 1.0 };
+                        let mut rule = div().absolute().top_0().left(px(col as f32 * cw)).w(px(n as f32 * cw)).h(px(lh));
+                        if has_bg {
+                            rule = rule.bg(bg);
+                        }
+                        line = line.child(rule.child(div().absolute().left_0().w_full().top(px((lh / 2.0).floor())).h(px(thick)).bg(fg)));
+                        col += n;
+                        continue;
+                    }
                     if ch.is_ascii() {
                         if seg.is_empty() {
                             seg_at = col;
