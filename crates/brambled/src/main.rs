@@ -3,16 +3,18 @@
 //! protocol over stdio, so `ssh bramble brambled bridge` is a transport that
 //! works anywhere ssh does (campus :443 included).
 
+mod agents;
 mod objects;
 mod session;
+mod tasks;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Row, ServerMsg, SessionId, VERSION};
+use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId, VERSION};
 use parking_lot::Mutex;
 use session::Session;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -28,6 +30,8 @@ pub struct Hub {
     pub world: objects::World,
     pub sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
     next_id: Mutex<SessionId>,
+    pub runs: agents::Runs,
+    pub tasks: tasks::Tasks,
 }
 
 impl Hub {
@@ -84,8 +88,29 @@ async fn serve() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     eprintln!("brambled {} listening on {}", env!("CARGO_PKG_VERSION"), path.display());
-    let hub = Arc::new(Hub { world: objects::World::load(), sessions: Default::default(), next_id: Default::default() });
-    let (events, _) = broadcast::channel::<ServerMsg>(64);
+    let hub = Arc::new(Hub {
+        world: objects::World::load(),
+        sessions: Default::default(),
+        next_id: Default::default(),
+        runs: Default::default(),
+        tasks: tasks::Tasks::load(),
+    });
+    // Streaming agent text sends many small events; keep room for bursts.
+    let (events, _) = broadcast::channel::<ServerMsg>(1024);
+    {
+        // Task states follow their agents; diff stats follow the worktree.
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let h = hub.clone();
+                let changed = tokio::task::spawn_blocking(move || h.tasks.refresh(&h.runs.list())).await.unwrap_or(false);
+                if changed {
+                    let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+                }
+            }
+        });
+    }
     {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move { objects::run(hub, events).await });
@@ -120,8 +145,21 @@ where
     });
     let mut ev = events.subscribe();
     let etx = tx.clone();
+    // Runs this client has open: only their blocks are forwarded.
+    let open: Arc<Mutex<HashSet<u32>>> = Default::default();
+    let open_fwd = open.clone();
     let event_fwd = tokio::spawn(async move {
-        while let Ok(m) = ev.recv().await {
+        loop {
+            let m = match ev.recv().await {
+                Ok(m) => m,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            };
+            if let ServerMsg::Block { run, .. } = &m {
+                if !open_fwd.lock().contains(run) {
+                    continue;
+                }
+            }
             if etx.send(m).await.is_err() {
                 break;
             }
@@ -140,6 +178,95 @@ where
                     tx.send(ServerMsg::Sessions(hub.list())).await?;
                     for m in hub.world.snapshot() {
                         tx.send(m).await?;
+                    }
+                    tx.send(ServerMsg::Runs(hub.runs.list())).await?;
+                    tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
+                }
+                ClientMsg::StartRun { kind, cwd, prompt, task, model } => {
+                    let role = if task.is_some() { Role::Worker } else { Role::Solo };
+                    match hub.runs.start(kind, role, cwd, prompt, task, model, events.clone()) {
+                        Ok(run) => {
+                            let id = run.id();
+                            if let Some(t) = task {
+                                hub.tasks.attach_run(t, id);
+                                let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+                            }
+                            open.lock().insert(id);
+                            tx.send(ServerMsg::Transcript { run: id, start: 0, blocks: run.transcript(0) }).await?;
+                            tx.send(ServerMsg::RunStarted { run: id }).await?;
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("start agent: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::OpenRun { run } => match hub.runs.get(run) {
+                    Some(r) => {
+                        open.lock().insert(run);
+                        tx.send(ServerMsg::Transcript { run, start: 0, blocks: r.transcript(0) }).await?;
+                    }
+                    None => tx.send(ServerMsg::Error(format!("no run {run}"))).await?,
+                },
+                ClientMsg::CloseRun { run } => {
+                    open.lock().remove(&run);
+                }
+                ClientMsg::Prompt { run, text } => {
+                    if let Some(r) = hub.runs.get(run) {
+                        r.prompt(text);
+                    }
+                }
+                ClientMsg::Answer { run, block, option } => {
+                    if let Some(r) = hub.runs.get(run) {
+                        r.answer(block, option);
+                    }
+                }
+                ClientMsg::Interrupt { run } => {
+                    if let Some(r) = hub.runs.get(run) {
+                        r.interrupt();
+                    }
+                }
+                ClientMsg::StopRun { run } => {
+                    if let Some(r) = hub.runs.get(run) {
+                        r.stop();
+                    }
+                }
+                ClientMsg::NewTask { repo, title, prompt, kind } => {
+                    let h = hub.clone();
+                    let t2 = title.clone();
+                    match tokio::task::spawn_blocking(move || h.tasks.create(&repo, &t2)).await? {
+                        Ok(t) => match hub.runs.start(kind, Role::Lead, t.worktree.clone(), prompt, Some(t.id), None, events.clone()) {
+                            Ok(run) => {
+                                let id = run.id();
+                                hub.tasks.attach_run(t.id, id);
+                                let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+                                open.lock().insert(id);
+                                tx.send(ServerMsg::Transcript { run: id, start: 0, blocks: run.transcript(0) }).await?;
+                                tx.send(ServerMsg::RunStarted { run: id }).await?;
+                            }
+                            Err(e) => tx.send(ServerMsg::Error(format!("start lead: {e:#}"))).await?,
+                        },
+                        Err(e) => tx.send(ServerMsg::Error(format!("new task: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::GetDiff { task } => {
+                    let h = hub.clone();
+                    match tokio::task::spawn_blocking(move || h.tasks.diff(task)).await? {
+                        Ok(files) => tx.send(ServerMsg::TaskDiff { task, files }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("diff: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::Review { task, notes } => {
+                    let lead = hub.tasks.get(task).and_then(|t| t.runs.first().copied()).and_then(|r| hub.runs.get(r));
+                    match lead {
+                        Some(r) => r.prompt(tasks::review_prompt(&notes)),
+                        None => tx.send(ServerMsg::Error("task has no lead".into())).await?,
+                    }
+                }
+                ClientMsg::TaskAction { task, action } => {
+                    let h = hub.clone();
+                    match tokio::task::spawn_blocking(move || h.tasks.action(task, action)).await? {
+                        Ok(_) => {
+                            let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
                     }
                 }
                 ClientMsg::SetLayout(cards) => {

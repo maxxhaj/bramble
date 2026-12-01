@@ -11,7 +11,7 @@
 use std::io::{Read, Write};
 
 use anyhow::{bail, Context, Result};
-use bramble_proto::{read_msg, write_msg, ClientMsg, Color, DeviceKind, Row, ServerMsg, Style, VERSION};
+use bramble_proto::{read_msg, write_msg, AgentKind, Block, ClientMsg, Color, TaskAction, DeviceKind, Row, ServerMsg, Style, VERSION};
 use crossterm::style::{self as cs, Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor};
 use crossterm::{cursor, execute, queue, terminal};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -151,7 +151,130 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        other => bail!("unknown command {other} (ls | new | peek | attach | kill | world)"),
+        // agent claude|agy CWD PROMPT    stream one turn; BRAMBLE_ANSWER=N answers asks
+        "agent" => {
+            let kind = match args.get(1).map(|s| s.as_str()) {
+                Some("agy") => AgentKind::Agy,
+                _ => AgentKind::Claude,
+            };
+            let cwd = args.get(2).cloned().context("need CWD")?;
+            let prompt = args.get(3).cloned().context("need PROMPT")?;
+            let model = std::env::var("BRAMBLE_MODEL").ok();
+            write_msg(&mut w, &ClientMsg::StartRun { kind, cwd, prompt, task: None, model }).await?;
+            follow(None, &mut r, &mut w).await
+        }
+        "runs" | "tasks" => loop {
+            match read_msg(&mut r).await? {
+                Some(ServerMsg::Runs(v)) if cmd == "runs" => {
+                    for x in v {
+                        println!("{:>3} {:?} {:?} {:?} ${:.3} {} — {}", x.id, x.kind, x.role, x.status, x.cost_usd, x.cwd, x.title);
+                    }
+                    return Ok(());
+                }
+                Some(ServerMsg::Tasks(v)) if cmd == "tasks" => {
+                    for t in v {
+                        println!("{:>3} {:?} +{} -{} {}f {} [{}] — {}", t.id, t.state, t.added, t.removed, t.files, t.branch, t.worktree, t.title);
+                    }
+                    return Ok(());
+                }
+                None => bail!("disconnected"),
+                _ => {}
+            }
+        },
+        // task REPO TITLE PROMPT   worktree + claude lead, follows the first turn
+        "task" => {
+            let repo = args.get(1).cloned().context("need REPO")?;
+            let title = args.get(2).cloned().context("need TITLE")?;
+            let prompt = args.get(3).cloned().context("need PROMPT")?;
+            write_msg(&mut w, &ClientMsg::NewTask { repo, title, prompt, kind: AgentKind::Claude }).await?;
+            follow(None, &mut r, &mut w).await
+        }
+        "diff" => {
+            write_msg(&mut w, &ClientMsg::GetDiff { task: id_arg()? }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::TaskDiff { files, .. }) => {
+                        for f in files {
+                            println!("── {} (+{} -{})", f.path, f.added, f.removed);
+                            for h in f.hunks {
+                                println!("{}", h.header);
+                                for (t, l) in h.lines {
+                                    println!("{t}{l}");
+                                }
+                            }
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // act TASK commit|pr|merge|discard
+        "act" => {
+            let action = match args.get(2).map(|s| s.as_str()) {
+                Some("commit") => TaskAction::Commit,
+                Some("pr") => TaskAction::PullRequest,
+                Some("merge") => TaskAction::Merge,
+                Some("discard") => TaskAction::Discard,
+                _ => bail!("act TASK commit|pr|merge|discard"),
+            };
+            let task = id_arg()?;
+            write_msg(&mut w, &ClientMsg::TaskAction { task, action }).await?;
+            write_msg(&mut w, &ClientMsg::Ping(7)).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    Some(ServerMsg::Pong(_)) | None => return Ok(()),
+                    _ => {}
+                }
+            }
+        }
+        other => bail!("unknown command {other} (ls | new | peek | attach | kill | world | agent | runs | tasks | task | diff | act)"),
+    }
+}
+
+/// Print a run's blocks until its turn ends.
+async fn follow(mut run: Option<u32>, r: &mut Rd, w: &mut Wr) -> Result<()> {
+    let answer: Option<u8> = std::env::var("BRAMBLE_ANSWER").ok().and_then(|s| s.parse().ok());
+    let mut printed: std::collections::HashMap<u32, String> = Default::default();
+    loop {
+        match read_msg(r).await? {
+            Some(ServerMsg::RunStarted { run: id }) => {
+                run = Some(id);
+                eprintln!("[run {id}]");
+            }
+            Some(ServerMsg::Block { run: id, index, block }) if run.map_or(true, |r| r == id) => {
+                let line = match &block {
+                    Block::User { text } => format!("» {text}"),
+                    Block::Text { text } => format!("◆ {text}"),
+                    Block::Thinking { text } => format!("… {}", text.chars().take(120).collect::<String>()),
+                    Block::Tool { title, detail, state, output, diff, .. } => {
+                        let d = diff.as_ref().map(|d| format!(" (+{} -{})", d.added, d.removed)).unwrap_or_default();
+                        let o: String = output.lines().next().unwrap_or("").chars().take(100).collect();
+                        format!("⚙ {title}{d} [{state:?}] {detail} → {o}")
+                    }
+                    Block::Ask { title, detail, options, answered } => format!("? {title} {detail} {options:?} answered={answered:?}"),
+                    Block::Plan { items } => format!("☐ plan: {}", items.iter().map(|i| format!("[{}] {}", i.state, i.text)).collect::<Vec<_>>().join("; ")),
+                    Block::Notice { text, error } => format!("! {text} (error={error})"),
+                    Block::TurnEnd { cost_usd, duration_ms } => format!("— turn end ${cost_usd:.4} {duration_ms}ms"),
+                };
+                if printed.get(&index) != Some(&line) {
+                    println!("[{index}] {line}");
+                    printed.insert(index, line);
+                }
+                if let (Block::Ask { answered: None, .. }, Some(opt)) = (&block, answer) {
+                    write_msg(w, &ClientMsg::Answer { run: id, block: index, option: opt }).await?;
+                }
+                if matches!(block, Block::TurnEnd { .. }) {
+                    return Ok(());
+                }
+            }
+            Some(ServerMsg::Error(e)) => bail!(e),
+            None => bail!("disconnected"),
+            _ => {}
+        }
     }
 }
 

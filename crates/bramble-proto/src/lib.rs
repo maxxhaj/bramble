@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const MAX_FRAME: usize = 16 << 20;
 const COMPRESS_OVER: usize = 512;
 
@@ -41,6 +41,29 @@ pub enum ClientMsg {
     Ping(u64),
     /// Save the Field layout (whole set of cards); broadcast to every device.
     SetLayout(Vec<Card>),
+
+    // ---- agents (structured, drawn natively; no terminal) ----
+    /// Start an agent run in `cwd` with a first prompt.
+    StartRun { kind: AgentKind, cwd: String, prompt: String, task: Option<TaskId>, model: Option<String> },
+    /// Receive this run's transcript: a full `Transcript`, then `Block`s.
+    OpenRun { run: RunId },
+    CloseRun { run: RunId },
+    /// Send the next user message (queued if the agent is mid-turn).
+    Prompt { run: RunId, text: String },
+    /// Answer a `Block::Ask` by option index.
+    Answer { run: RunId, block: u32, option: u8 },
+    /// Stop the current turn (the run stays open).
+    Interrupt { run: RunId },
+    /// End the run and its process.
+    StopRun { run: RunId },
+
+    // ---- tasks: one goal = one git worktree + a lead agent (+ workers) ----
+    NewTask { repo: String, title: String, prompt: String, kind: AgentKind },
+    /// Ask for the task's diff against its base; answered with `TaskDiff`.
+    GetDiff { task: TaskId },
+    /// Feedback on exact lines, sent to the task's lead as one message.
+    Review { task: TaskId, notes: Vec<LineNote> },
+    TaskAction { task: TaskId, action: TaskAction },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -60,6 +83,158 @@ pub enum ServerMsg {
     Ports(Vec<Port>),
     /// The Field layout, shared by all devices.
     Layout(Vec<Card>),
+
+    /// Every agent run (whole list, sent on change).
+    Runs(Vec<RunInfo>),
+    /// One run changed (status, activity, cost).
+    RunInfo(RunInfo),
+    /// Every task (whole list, sent on change).
+    Tasks(Vec<TaskInfo>),
+    /// A run's transcript from block `start` on (full on OpenRun).
+    Transcript { run: RunId, start: u32, blocks: Vec<Block> },
+    /// Block `index` of a run was appended or changed (streaming text,
+    /// tool finished, question answered...). Replace or push.
+    Block { run: RunId, index: u32, block: Block },
+    TaskDiff { task: TaskId, files: Vec<FileDiff> },
+    /// A run started because this device asked (so it can open it).
+    RunStarted { run: RunId },
+}
+
+pub type RunId = u32;
+pub type TaskId = u32;
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentKind {
+    Claude,
+    Agy,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Solo,
+    Lead,
+    Worker,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RunInfo {
+    pub id: RunId,
+    pub kind: AgentKind,
+    pub role: Role,
+    pub task: Option<TaskId>,
+    pub cwd: String,
+    /// First prompt, shortened; the agent may retitle it.
+    pub title: String,
+    pub status: AgentStatus,
+    pub model: String,
+    /// What it is doing right now ("Edit src/main.rs"), empty when idle.
+    pub activity: String,
+    pub cost_usd: f32,
+    pub blocks: u32,
+    pub started_at: u64,
+    pub alive: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// One drawable piece of an agent conversation.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Block {
+    User { text: String },
+    /// Markdown from the agent; grows while streaming.
+    Text { text: String },
+    Thinking { text: String },
+    Tool {
+        id: String,
+        /// read, edit, write, bash, search, fetch, task, other
+        kind: String,
+        /// "Edit src/main.rs", "Run cargo test"
+        title: String,
+        /// The command, pattern or path; short.
+        detail: String,
+        state: ToolState,
+        /// Result text, trimmed to a few KB.
+        output: String,
+        /// For edits: the change as a diff.
+        diff: Option<FileDiff>,
+    },
+    /// The agent needs a decision (permission or question).
+    Ask { title: String, detail: String, options: Vec<String>, answered: Option<u8> },
+    Plan { items: Vec<PlanItem> },
+    Notice { text: String, error: bool },
+    TurnEnd { cost_usd: f32, duration_ms: u64 },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PlanItem {
+    pub text: String,
+    /// pending, in_progress, completed
+    pub state: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct FileDiff {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Hunk {
+    pub header: String,
+    /// (' ' | '+' | '-', line text)
+    pub lines: Vec<(char, String)>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Working,
+    NeedsYou,
+    /// The lead finished; changes wait for review.
+    Review,
+    Merged,
+    Discarded,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskInfo {
+    pub id: TaskId,
+    pub title: String,
+    pub repo: String,
+    pub worktree: String,
+    pub branch: String,
+    pub base: String,
+    pub state: TaskState,
+    pub runs: Vec<RunId>,
+    pub added: u32,
+    pub removed: u32,
+    pub files: u32,
+    pub created_at: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LineNote {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskAction {
+    /// Commit everything in the worktree (message written by the lead).
+    Commit,
+    /// Push the branch and open a PR with gh.
+    PullRequest,
+    /// Merge the branch into base locally and remove the worktree.
+    Merge,
+    /// Remove the worktree and branch.
+    Discard,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
