@@ -126,7 +126,7 @@ impl Brambler {
 
     pub(crate) fn conn_line(&self) -> (u32, String) {
         match &self.conn {
-            Conn::Online => (GREEN, if self.demo { "demo data, not connected".into() } else { format!("{} · live", if self.server.is_empty() { &self.host } else { &self.server }) }),
+            Conn::Online => (GREEN, if self.demo { "demo data, not connected".into() } else { format!("{} · live{}", if self.server.is_empty() { &self.host } else { &self.server }, if self.via.is_empty() { String::new() } else { format!(" · {}", self.via) }) }),
             Conn::Connecting => (AMBER, format!("reaching {}...", self.host)),
             Conn::Lost(_) => (RED, format!("lost {}, reconnecting. Your runs keep going there.", self.host)),
         }

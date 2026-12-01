@@ -894,6 +894,7 @@ dependencies = [
  "bramble-proto",
  "futures",
  "gpui-kit",
+ "iroh",
  "tokio",
 ]
 

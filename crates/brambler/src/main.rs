@@ -68,6 +68,8 @@ struct Brambler {
     /// Highlighted option of the open permission prompt.
     ask_sel: usize,
     win_w: f32,
+    /// "quic" or "ssh": the link this connection uses.
+    via: &'static str,
     left_hidden: bool,
     drawer_open: bool,
     started: std::time::Instant,
@@ -186,6 +188,7 @@ impl Brambler {
             repo_open: false,
             ask_sel: 0,
             win_w: 1360.0,
+            via: "",
             left_hidden: false,
             drawer_open: false,
             started: std::time::Instant::now(),
@@ -268,6 +271,7 @@ impl Brambler {
             // ponytail: ground truth for tests when the window is covered and not repainting
             let what = match &ev {
                 Event::Connecting => "connecting".to_string(),
+                Event::Via(v) => format!("via {v}"),
                 Event::Connected => "connected".to_string(),
                 Event::Lost(e) => format!("lost: {e}"),
                 Event::Msg(m) => format!("{:?}", m).chars().take(if std::env::var("BRAMBLER_LOG").as_deref() == Ok("full") { 4000 } else { 60 }).collect(),
@@ -277,6 +281,7 @@ impl Brambler {
         if let Some(b) = self.boot.as_mut() {
             match &ev {
                 Event::Connecting => b.step(0, format!("dialing {} over ssh", self.host)),
+                Event::Via(v) => b.log(format!("transport: {}", if *v == "quic" { "quic (iroh, survives network switches)" } else { "ssh bridge" }), 1),
                 Event::Connected => b.step(1, "link up / brambled answered".into()),
                 Event::Lost(e) => b.log(format!("link lost: {e} (retrying)"), 2),
                 Event::Msg(ServerMsg::Welcome { server, version }) => b.step(2, format!("handshake ok / {server} speaks v{version}")),
@@ -310,6 +315,7 @@ impl Brambler {
                 }
                 self.open_needed();
             }
+            Event::Via(v) => self.via = v,
             Event::Lost(e) => {
                 self.event(view::RED, format!("link lost: {e}"));
                 self.conn = Conn::Lost(e)
