@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const MAX_FRAME: usize = 16 << 20;
 const COMPRESS_OVER: usize = 512;
 
@@ -31,6 +31,10 @@ pub enum ClientMsg {
     Input { session: SessionId, data: Vec<u8> },
     /// The sending device becomes the size owner of this session.
     Resize { session: SessionId, cols: u16, rows: u16 },
+    /// View history: `offset` lines above the live bottom (0 = live).
+    /// Per subscription; the server clamps it and keeps the view anchored
+    /// while new output arrives, so reading never jumps.
+    Scroll { session: SessionId, offset: u32 },
     Spawn { name: String, cwd: Option<String>, cmd: Vec<String> },
     Kill { session: SessionId },
     ListSessions,
@@ -79,6 +83,15 @@ pub struct Frame {
     pub cursor: Cursor,
     pub title: Option<String>,
     pub changed: Vec<(u16, Row)>,
+    /// Current view offset above the live bottom (0 = live).
+    pub offset: u32,
+    /// Lines of history available above the screen.
+    pub history: u32,
+    /// The app is on the alternate screen (vim, less, full-screen TUIs):
+    /// wheel should become arrow keys / mouse reports, not scrollback.
+    pub alt_screen: bool,
+    /// The app asked for mouse reporting (send SGR mouse sequences as Input).
+    pub mouse: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -191,6 +204,7 @@ mod tests {
         let f = ServerMsg::Frame(Frame {
             session: 1, seq: 9, cols: 80, rows: 24, full: true,
             cursor: Cursor::default(), title: None, changed: vec![(0, row)],
+            offset: 0, history: 0, alt_screen: false, mouse: false,
         });
         let bytes = encode(&f).unwrap();
         assert!(bytes.len() < 200, "compressed to {}", bytes.len());

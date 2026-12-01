@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use session::Session;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 /// Minimum gap between frames to one client for one session (~60 fps cap).
@@ -122,7 +122,7 @@ where
         }
     });
 
-    let mut subs: HashMap<SessionId, JoinHandle<()>> = HashMap::new();
+    let mut subs: HashMap<SessionId, (JoinHandle<()>, watch::Sender<u32>)> = HashMap::new();
     let result = async {
         while let Some(msg) = read_msg::<_, ClientMsg>(&mut r).await? {
             match msg {
@@ -152,14 +152,16 @@ where
                 }
                 ClientMsg::Subscribe { session } => match hub.get(session) {
                     Some(s) => {
-                        if let Some(old) = subs.insert(session, tokio::spawn(stream_frames(s, tx.clone()))) {
+                        let (stx, srx) = watch::channel(0u32);
+                        let task = tokio::spawn(stream_frames(s, tx.clone(), srx));
+                        if let Some((old, _)) = subs.insert(session, (task, stx)) {
                             old.abort();
                         }
                     }
                     None => tx.send(ServerMsg::Error(format!("no session {session}"))).await?,
                 },
                 ClientMsg::Unsubscribe { session } => {
-                    if let Some(h) = subs.remove(&session) {
+                    if let Some((h, _)) = subs.remove(&session) {
                         h.abort();
                     }
                 }
@@ -173,6 +175,11 @@ where
                         s.resize(cols, rows);
                     }
                 }
+                ClientMsg::Scroll { session, offset } => {
+                    if let Some((_, stx)) = subs.get(&session) {
+                        let _ = stx.send(offset);
+                    }
+                }
                 ClientMsg::Kill { session } => {
                     if let Some(s) = hub.get(session) {
                         s.kill();
@@ -184,7 +191,7 @@ where
         anyhow::Ok(())
     }
     .await;
-    for (_, h) in subs {
+    for (_, (h, _)) in subs {
         h.abort();
     }
     event_fwd.abort();
@@ -206,49 +213,74 @@ fn watch_exit(s: Arc<Session>, events: broadcast::Sender<ServerMsg>) {
 }
 
 /// Send a full snapshot, then only rows that changed, coalescing bursts.
-async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>) {
+/// `scroll` carries this client's requested view offset. While scrolled
+/// up, the view is anchored: new output grows the offset so the lines the
+/// reader is looking at stay put.
+async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>, mut scroll: watch::Receiver<u32>) {
     let mut rx = s.changed.subscribe();
     let mut seq = 0u64;
     let mut last: Vec<Row> = Vec::new();
     let mut last_cursor = Cursor::default();
     let mut last_title = String::new();
     let mut last_size = (0u16, 0u16);
+    let mut last_flags = (u32::MAX, u32::MAX, false, false);
+    let mut offset = 0u32;
+    let mut last_history = s.history();
     loop {
         rx.borrow_and_update();
-        let (cols, rows, now, cursor) = s.snapshot();
+        let history = s.history();
+        if offset > 0 && history > last_history {
+            offset += history - last_history;
+        }
+        last_history = history;
+        let snap = s.snapshot(offset);
+        offset = snap.offset;
         let title = s.title();
-        let full = (cols, rows) != last_size;
-        let changed: Vec<(u16, Row)> = now
+        let full = (snap.cols, snap.rows) != last_size;
+        let changed: Vec<(u16, Row)> = snap
+            .lines
             .iter()
             .enumerate()
             .filter(|(i, row)| full || last.get(*i) != Some(*row))
             .map(|(i, row)| (i as u16, row.clone()))
             .collect();
-        if full || !changed.is_empty() || cursor != last_cursor || title != last_title {
+        let flags = (snap.offset, snap.history, snap.alt_screen, snap.mouse);
+        if full || !changed.is_empty() || snap.cursor != last_cursor || title != last_title || flags != last_flags {
             seq += 1;
             let frame = Frame {
                 session: s.id,
                 seq,
-                cols,
-                rows,
+                cols: snap.cols,
+                rows: snap.rows,
                 full,
-                cursor,
+                cursor: snap.cursor,
                 title: (title != last_title).then(|| title.clone()),
                 changed,
+                offset: snap.offset,
+                history: snap.history,
+                alt_screen: snap.alt_screen,
+                mouse: snap.mouse,
             };
             if tx.send(ServerMsg::Frame(frame)).await.is_err() {
                 return;
             }
-            last = now;
-            last_cursor = cursor;
+            last = snap.lines;
+            last_cursor = snap.cursor;
             last_title = title;
-            last_size = (cols, rows);
+            last_size = (snap.cols, snap.rows);
+            last_flags = flags;
         }
         if !s.alive() {
             return;
         }
-        if rx.changed().await.is_err() {
-            return;
+        tokio::select! {
+            r = rx.changed() => if r.is_err() { return },
+            r = scroll.changed() => {
+                if r.is_err() { return }
+                // Scrolling is the reader's own action: answer at once.
+                offset = *scroll.borrow_and_update();
+                continue;
+            }
         }
         tokio::time::sleep(FRAME_GAP).await;
     }

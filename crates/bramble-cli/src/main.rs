@@ -2,7 +2,7 @@
 //!
 //!   bramble [--ssh HOST] ls
 //!   bramble [--ssh HOST] new NAME [-- CMD ARGS..]
-//!   bramble [--ssh HOST] peek ID        print the screen once
+//!   bramble [--ssh HOST] peek ID [N]    print the screen once (N lines back in history)
 //!   bramble [--ssh HOST] attach ID      live; ctrl+] detaches
 //!   bramble [--ssh HOST] kill ID
 //!
@@ -24,7 +24,7 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
     match ssh {
         Some(host) => {
             let mut child = tokio::process::Command::new("ssh")
-                .args(["-T", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", host, "brambled", "bridge"])
+                .args(["-T", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", host, "~/.local/bin/brambled bridge"])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .kill_on_drop(true)
@@ -102,15 +102,31 @@ async fn main() -> Result<()> {
         }
         "peek" => {
             let id = id_arg()?;
+            // optional: peek ID OFFSET  (lines above the live bottom)
+            let want: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
             write_msg(&mut w, &ClientMsg::Subscribe { session: id }).await?;
+            if want > 0 {
+                write_msg(&mut w, &ClientMsg::Scroll { session: id, offset: want }).await?;
+            }
+            let mut screen: Vec<String> = Vec::new();
             loop {
                 match read_msg(&mut r).await? {
                     Some(ServerMsg::Frame(f)) => {
-                        let mut lines: Vec<String> = f.changed.iter().map(|(_, row)| row.text()).collect();
+                        screen.resize(f.rows as usize, String::new());
+                        for (i, row) in &f.changed {
+                            screen[*i as usize] = row.text();
+                        }
+                        if f.offset != want.min(f.history) {
+                            continue;
+                        }
+                        let mut lines = screen.clone();
                         while lines.last().is_some_and(|l| l.trim().is_empty()) {
                             lines.pop();
                         }
                         println!("{}", lines.join("\n"));
+                        if want > 0 {
+                            eprintln!("[offset {} of {} history lines]", f.offset, f.history);
+                        }
                         return Ok(());
                     }
                     Some(ServerMsg::Error(e)) => bail!(e),

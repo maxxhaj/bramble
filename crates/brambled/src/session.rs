@@ -193,23 +193,54 @@ impl Session {
         self.title.lock().clone()
     }
 
-    /// Render the visible screen as rows of styled runs, plus the cursor.
-    pub fn snapshot(&self) -> (u16, u16, Vec<Row>, Cursor) {
+    /// Lines of history above the screen right now.
+    pub fn history(&self) -> u32 {
+        self.term.lock().grid().history_size() as u32
+    }
+
+    /// Render the screen as seen `offset` lines above the live bottom.
+    /// The server's own Term display offset is never moved, so every client
+    /// scrolls independently.
+    pub fn snapshot(&self, offset: u32) -> Snapshot {
         let term = self.term.lock();
         let grid = term.grid();
         let (rows, cols) = (grid.screen_lines(), grid.columns());
-        let mut out = Vec::with_capacity(rows);
+        let history = grid.history_size() as u32;
+        let offset = offset.min(history);
+        let mut lines = Vec::with_capacity(rows);
         for l in 0..rows {
-            out.push(render_row(&grid[Line(l as i32)], cols));
+            lines.push(render_row(&grid[Line(l as i32 - offset as i32)], cols));
         }
         let p = grid.cursor.point;
+        let row = p.line.0 + offset as i32;
+        let mode = term.mode();
         let cursor = Cursor {
-            row: p.line.0.max(0) as u16,
+            row: row.clamp(0, rows as i32 - 1) as u16,
             col: p.column.0 as u16,
-            visible: term.mode().contains(TermMode::SHOW_CURSOR),
+            visible: mode.contains(TermMode::SHOW_CURSOR) && row < rows as i32,
         };
-        (cols as u16, rows as u16, out, cursor)
+        Snapshot {
+            cols: cols as u16,
+            rows: rows as u16,
+            lines,
+            cursor,
+            offset,
+            history,
+            alt_screen: mode.contains(TermMode::ALT_SCREEN),
+            mouse: mode.intersects(TermMode::MOUSE_MODE),
+        }
     }
+}
+
+pub struct Snapshot {
+    pub cols: u16,
+    pub rows: u16,
+    pub lines: Vec<Row>,
+    pub cursor: Cursor,
+    pub offset: u32,
+    pub history: u32,
+    pub alt_screen: bool,
+    pub mouse: bool,
 }
 
 fn color(c: ansi::Color) -> (Color, bool) {
