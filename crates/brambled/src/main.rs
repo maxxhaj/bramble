@@ -4,6 +4,7 @@
 //! works anywhere ssh does (campus :443 included).
 
 mod agents;
+mod apps;
 mod artifacts;
 mod comms;
 mod gitops;
@@ -337,6 +338,8 @@ where
     let mut watcher: Option<JoinHandle<()>> = None;
     let mut net_watch: Option<JoinHandle<()>> = None;
     let mut lsps: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
+    // v15 log tails: id -> follower task, aborted on TailStop or disconnect.
+    let mut tails: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
     // v9 Exec: id -> process group, so ExecKill can stop it.
     let execs: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let event_fwd = tokio::spawn(async move {
@@ -350,6 +353,9 @@ where
                 continue;
             }
             if matches!(m, ServerMsg::TeamMsg(_)) && ver_fwd.load(Ordering::Relaxed) < 12 {
+                continue;
+            }
+            if matches!(m, ServerMsg::Clip { .. }) && ver_fwd.load(Ordering::Relaxed) < 15 {
                 continue;
             }
             if matches!(m, ServerMsg::RunMoved { .. }) && ver_fwd.load(Ordering::Relaxed) < 11 {
@@ -900,6 +906,76 @@ where
                     let items = tokio::task::spawn_blocking(move || artifacts::list(days, max)).await?;
                     tx.send(ServerMsg::Artifacts { base: artifacts::base(), items }).await?;
                 }
+                ClientMsg::ReadChunk { path, offset, len } => {
+                    let m = tokio::task::spawn_blocking(move || apps::read_chunk(&path, offset, len)).await?;
+                    tx.send(m.unwrap_or_else(|e| ServerMsg::Error(format!("download: {e:#}")))).await?;
+                }
+                ClientMsg::WriteChunk { path, offset, data, last } => {
+                    let p = path.clone();
+                    match tokio::task::spawn_blocking(move || apps::write_chunk(&p, offset, &data, last)).await? {
+                        Ok((full, received, mtime)) => {
+                            tx.send(ServerMsg::ChunkAck { path: path.clone(), received }).await?;
+                            if let Some(mtime) = mtime {
+                                tx.send(ServerMsg::Wrote { path: full, mtime }).await?;
+                            }
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("upload: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::ClipSet { text } => {
+                    let t = text.clone();
+                    match tokio::task::spawn_blocking(move || apps::clip_set(&t)).await? {
+                        Ok(()) => {
+                            let _ = events.send(ServerMsg::Clip { text, from: device.clone() });
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("clip: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::ClipGet => {
+                    let text = tokio::task::spawn_blocking(apps::clip_get).await?;
+                    tx.send(ServerMsg::Clip { text, from: String::new() }).await?;
+                }
+                ClientMsg::Http { id, method, url, headers, body, timeout_ms } => {
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let _ = tx.send(apps::http(id, method, url, headers, body, timeout_ms).await).await;
+                    });
+                }
+                ClientMsg::DbQuery { id, db, sql, max_rows } => {
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let t0 = std::time::Instant::now();
+                        let r = apps::db_query(db, sql, max_rows).await;
+                        let ms = t0.elapsed().as_millis() as u32;
+                        let m = match r {
+                            Ok(t) => ServerMsg::DbResult { id, columns: t.columns, rows: t.rows, affected: t.affected, truncated: t.truncated, ms, error: None },
+                            Err(e) => ServerMsg::DbResult { id, columns: vec![], rows: vec![], affected: 0, truncated: false, ms, error: Some(format!("{e:#}")) },
+                        };
+                        let _ = tx.send(m).await;
+                    });
+                }
+                ClientMsg::Tail { id, source, lines } => {
+                    if let Some(h) = tails.remove(&id) {
+                        h.abort();
+                    }
+                    match apps::tail(id, &source, lines, tx.clone()) {
+                        Ok(h) => {
+                            tails.insert(id, h);
+                        }
+                        Err(e) => tx.send(ServerMsg::TailEnd { id, error: Some(format!("{e:#}")) }).await?,
+                    }
+                }
+                ClientMsg::TailStop { id } => {
+                    if let Some(h) = tails.remove(&id) {
+                        h.abort();
+                    }
+                }
+                ClientMsg::Jupyter { path } => {
+                    match tokio::task::spawn_blocking(move || apps::jupyter(&path)).await? {
+                        Ok((port, url)) => tx.send(ServerMsg::Jupyter { port, url }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("jupyter: {e:#}"))).await?,
+                    }
+                }
                 ClientMsg::TeamLog { team } => {
                     let t = team.clone();
                     let msgs = tokio::task::spawn_blocking(move || comms::history(&t, 200)).await?;
@@ -1075,6 +1151,9 @@ where
     }
     // Leaving gives up every terminal size this client owned.
     hub.size_owner.lock().retain(|_, (id, _)| *id != me);
+    for (_, h) in tails {
+        h.abort();
+    }
     event_fwd.abort();
     drop(tx);
     let _ = writer.await;

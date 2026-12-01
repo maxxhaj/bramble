@@ -639,6 +639,145 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // v15 apps: get VMPATH LOCAL | put LOCAL VMPATH | clip [TEXT] | http METHOD URL [BODY]
+        //           db DB SQL | tail SOURCE [N] | jupyter [PATH]
+        "get" => {
+            let (src, dst) = (args.get(1).context("get VMPATH LOCAL")?.clone(), args.get(2).context("get VMPATH LOCAL")?.clone());
+            let mut out = std::fs::File::create(&dst)?;
+            let mut offset = 0u64;
+            let t0 = std::time::Instant::now();
+            loop {
+                write_msg(&mut w, &ClientMsg::ReadChunk { path: src.clone(), offset, len: 4 << 20 }).await?;
+                loop {
+                    match read_msg(&mut r).await? {
+                        Some(ServerMsg::Chunk { data, eof, size, .. }) => {
+                            use std::io::Write;
+                            out.write_all(&data)?;
+                            offset += data.len() as u64;
+                            if eof {
+                                eprintln!("got {size} bytes in {:?}", t0.elapsed());
+                                return Ok(());
+                            }
+                            break;
+                        }
+                        Some(ServerMsg::Error(e)) => bail!("{e}"),
+                        None => bail!("disconnected"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        "put" => {
+            let (src, dst) = (args.get(1).context("put LOCAL VMPATH")?.clone(), args.get(2).context("put LOCAL VMPATH")?.clone());
+            let data = std::fs::read(&src)?;
+            let pieces: Vec<&[u8]> = if data.is_empty() { vec![&data[..]] } else { data.chunks(1 << 20).collect() };
+            let n = pieces.len();
+            let mut offset = 0u64;
+            for (i, c) in pieces.into_iter().enumerate() {
+                write_msg(&mut w, &ClientMsg::WriteChunk { path: dst.clone(), offset, data: c.to_vec(), last: i + 1 == n }).await?;
+                offset += c.len() as u64;
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Wrote { path, .. }) => {
+                        println!("wrote {path} ({offset} bytes)");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "clip" => {
+            match args.get(1) {
+                Some(t) => write_msg(&mut w, &ClientMsg::ClipSet { text: t.clone() }).await?,
+                None => write_msg(&mut w, &ClientMsg::ClipGet).await?,
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Clip { text, from }) => {
+                        if !from.is_empty() { eprintln!("(from {from})"); }
+                        println!("{text}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "http" => {
+            let method = args.get(1).cloned().unwrap_or("GET".into());
+            let url = args.get(2).context("http METHOD URL [BODY]")?.clone();
+            let body = args.get(3).cloned().unwrap_or_default().into_bytes();
+            let headers = if body.is_empty() { vec![] } else { vec![("content-type".into(), "application/json".into())] };
+            write_msg(&mut w, &ClientMsg::Http { id: 1, method, url, headers, body, timeout_ms: 15000 }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::HttpResp { status, headers, body, ms, error, truncated, .. }) => {
+                        if let Some(e) = error { bail!("{e}"); }
+                        println!("{status} in {ms}ms, {} headers, {} bytes{}", headers.len(), body.len(), if truncated { " (truncated)" } else { "" });
+                        println!("{}", String::from_utf8_lossy(&body[..body.len().min(400)]));
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "db" => {
+            let db = args.get(1).context("db DB SQL")?.clone();
+            let sql = args.get(2).context("db DB SQL")?.clone();
+            write_msg(&mut w, &ClientMsg::DbQuery { id: 1, db, sql, max_rows: 100 }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::DbResult { columns, rows, affected, ms, error, truncated, .. }) => {
+                        if let Some(e) = error { bail!("{e}"); }
+                        if !columns.is_empty() { println!("{}", columns.join(" | ")); }
+                        for row in &rows {
+                            println!("{}", row.iter().map(|v| v.clone().unwrap_or("NULL".into())).collect::<Vec<_>>().join(" | "));
+                        }
+                        println!("({} rows, {affected} affected, {ms}ms{})", rows.len(), if truncated { ", truncated" } else { "" });
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "tail" => {
+            let source = args.get(1).context("tail SOURCE [N]")?.clone();
+            let lines = args.get(2).map(|n| n.parse()).transpose()?.unwrap_or(20);
+            write_msg(&mut w, &ClientMsg::Tail { id: 1, source, lines }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::TailLines { lines, .. }) => {
+                        for l in lines { println!("{l}"); }
+                    }
+                    Some(ServerMsg::TailEnd { error, .. }) => bail!("tail ended: {}", error.unwrap_or_default()),
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "jupyter" => {
+            write_msg(&mut w, &ClientMsg::Jupyter { path: args.get(1).cloned().unwrap_or_default() }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Jupyter { port, url }) => {
+                        println!("port {port}\n{url}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // accounts | switch RUN [ACCOUNT] | handoff RUN claude|agy [NOTE]   (v11)
         "accounts" | "switch" | "handoff" => {
             let run = || -> Result<u32> { Ok(args.get(1).context("need RUN")?.parse()?) };

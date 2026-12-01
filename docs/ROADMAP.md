@@ -57,6 +57,12 @@ Done since: 1. tunnel (c2e2628); 3. bramble-core (the shared client brain, teste
 | LSP (rust, py, ts, go, c) | done (v10) | initialize | not wired |
 | Debugger (DAP: gdb, debugpy) | done (1e8e936) | breakpoint + locals | requested |
 | AI agent panel (ACP: claude, agy) | done (1e8e936) | prompt + streamed reply | requested |
+| File transfer (resumable chunks) | done (v15) | 9 MB up/down byte-identical | requested |
+| Shared clipboard | done (v15) | set/get | requested |
+| API tester (HTTP from the VM) | done (v15) | localhost + https | requested |
+| Database client (sqlite, postgres) | done (v15) | create/insert/select, errors | requested |
+| Logs viewer (files, journal) | done (v15) | follows new lines | requested |
+| Jupyter (JupyterLab on the VM) | done (v15) | kernel ran code | requested |
 | Zed editor | n/a | n/a | step 4 |
 
 ## Bar: Zed parity, plus the other apps (Minhaj, 16:27)

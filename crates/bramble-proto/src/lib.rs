@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 14;
+pub const VERSION: u16 = 15;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -335,6 +335,67 @@ pub enum ClientMsg {
         days: u16,
         max: u32,
     },
+    // ---- v15: apps besides the IDE
+    /// Download any file in pieces: `len` bytes (server caps at 4 MiB) from
+    /// `offset`. Reply: Chunk.
+    ReadChunk {
+        path: String,
+        offset: u64,
+        len: u32,
+    },
+    /// Upload in pieces. `offset` 0 starts a fresh `.<name>.bramble-part`
+    /// next to `path` (under $HOME, never ~/.ssh); every later piece must
+    /// start where the last ended. `last` moves it over `path`.
+    /// Reply: ChunkAck per piece, then Wrote after the last.
+    WriteChunk {
+        path: String,
+        offset: u64,
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Shared clipboard: sets it and broadcasts `Clip` to every client
+    /// (on the VM: `bramble clip`). Text only.
+    ClipSet {
+        text: String,
+    },
+    /// Reply: Clip with the current text.
+    ClipGet,
+    /// API client: one HTTP request made FROM the VM (so localhost means the
+    /// VM's dev servers). Reply: HttpResp with the same id.
+    Http {
+        id: u32,
+        method: String,
+        url: String,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        timeout_ms: u32,
+    },
+    /// Database client. `db`: a sqlite file path (under $HOME) or a
+    /// `postgres://user:pass@host/db` URL. `sql` may hold several statements;
+    /// the last result set comes back, cut at `max_rows`. Reply: DbResult.
+    DbQuery {
+        id: u32,
+        db: String,
+        sql: String,
+        max_rows: u32,
+    },
+    /// Logs viewer: follow a file (`path`) or a journal (`unit:NAME` for a
+    /// user unit, `system:NAME` for a system unit, `system:` for all).
+    /// Starts with the last `lines`, then streams TailLines until TailStop
+    /// or disconnect.
+    Tail {
+        id: u32,
+        source: String,
+        lines: u32,
+    },
+    TailStop {
+        id: u32,
+    },
+    /// Start (or find) JupyterLab on the VM, rooted at ~/work, and get the
+    /// URL that opens `path` (a dir or .ipynb). Reply: Jupyter.
+    Jupyter {
+        path: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -521,6 +582,61 @@ pub enum ServerMsg {
     Artifacts {
         base: String,
         items: Vec<Artifact>,
+    },
+    // ---- v15
+    Chunk {
+        path: String,
+        offset: u64,
+        data: Vec<u8>,
+        /// Whole file size.
+        size: u64,
+        eof: bool,
+    },
+    /// Upload progress: bytes in the part file so far.
+    ChunkAck {
+        path: String,
+        received: u64,
+    },
+    /// Clipboard text; broadcast on every ClipSet. `from` = device name.
+    Clip {
+        text: String,
+        from: String,
+    },
+    HttpResp {
+        id: u32,
+        /// 0 when the request failed (see `error`).
+        status: u16,
+        headers: Vec<(String, String)>,
+        /// Capped at 8 MiB (`truncated`).
+        body: Vec<u8>,
+        truncated: bool,
+        ms: u32,
+        error: Option<String>,
+    },
+    DbResult {
+        id: u32,
+        columns: Vec<String>,
+        /// Text form of each value; None = NULL. Blobs show as "<blob N bytes>".
+        rows: Vec<Vec<Option<String>>>,
+        /// Rows changed by the last statement (when it wasn't a query).
+        affected: u64,
+        truncated: bool,
+        ms: u32,
+        error: Option<String>,
+    },
+    TailLines {
+        id: u32,
+        lines: Vec<String>,
+    },
+    /// The tail stopped (file gone, unit unknown, ...).
+    TailEnd {
+        id: u32,
+        error: Option<String>,
+    },
+    /// JupyterLab: forward `port` through the tunnel and open `url`.
+    Jupyter {
+        port: u16,
+        url: String,
     },
 }
 
@@ -1122,5 +1238,6 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::GetAccounts), 49);
         assert_eq!(idx(&ClientMsg::Pair { token: String::new(), name: String::new() }), 52);
         assert_eq!(idx(&ClientMsg::Artifacts { days: 1, max: 1 }), 53);
+        assert_eq!(idx(&ClientMsg::Jupyter { path: String::new() }), 62);
     }
 }

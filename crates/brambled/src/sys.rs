@@ -313,13 +313,13 @@ pub fn journal(unit: &str, scope: UnitScope, lines: u16) -> Result<Vec<String>> 
 
 // ---------------------------------------------------------------- files
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| "/".into())
 }
 /// `~` and relative paths are taken from $HOME.
-fn expand(p: &str) -> PathBuf {
+pub fn expand(p: &str) -> PathBuf {
     if p == "~" {
         home()
     } else if let Some(r) = p.strip_prefix("~/") {
@@ -330,7 +330,7 @@ fn expand(p: &str) -> PathBuf {
         home().join(p)
     }
 }
-fn mtime(m: &fs::Metadata) -> i64 {
+pub fn mtime(m: &fs::Metadata) -> i64 {
     m.mtime()
 }
 
