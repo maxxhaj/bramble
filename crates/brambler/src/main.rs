@@ -129,6 +129,10 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    /// set by the server's Bye: shown instead of "lost" while it restarts
+    restarting: bool,
+    /// (load1, cores) from the server's Health, every 5 s
+    health: Option<(f32, u32)>,
     git: git::Git,
     commit_input: Entity<gpui_kit::component::input::InputState>,
     web: web::Web,
@@ -397,6 +401,8 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            restarting: false,
+            health: None,
             git: git::Git::default(),
             commit_input,
             web: web::Web::new(address),
@@ -568,6 +574,7 @@ impl Brambler {
             }
             Event::Connected => {
                 self.conn = Conn::Online;
+                self.restarting = false;
                 // The server forgot what this device had open.
                 self.opened.clear();
                 self.attach_q.clear();
@@ -690,6 +697,8 @@ impl Brambler {
                 ServerMsg::PrDone { repo, number, ok, msg } => self.on_pr_done(repo, number, ok, msg),
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
                 ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
+                ServerMsg::Bye { .. } => self.restarting = true,
+                ServerMsg::Health { load1, cores, .. } => self.health = Some((load1, cores)),
                 ServerMsg::Worktrees { all, repos } => self.on_trees(all, repos),
                 ServerMsg::WorktreeDone { ok, msg, path, .. } => self.on_worktree_done(ok, msg, path),
                 ServerMsg::TmuxDone { ok, msg, .. } => self.on_done(ok, msg),

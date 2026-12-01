@@ -138,6 +138,8 @@ impl Brambler {
 
     pub(crate) fn conn_line(&self) -> (u32, String) {
         match &self.conn {
+            Conn::Lost(_) if self.restarting => (AMBER, format!("{} is restarting, back in a moment. Your sessions keep running.", self.host)),
+            Conn::Online if self.health.map_or(false, |(l, c)| l > c as f32 * 2.0) => (AMBER, format!("{} overloaded (load {:.0} on {} cores)", self.host, self.health.unwrap().0, self.health.unwrap().1)),
             Conn::Online => (GREEN, if self.demo { "demo data, not connected".into() } else { format!("{} · live{}", if self.server.is_empty() { &self.host } else { &self.server }, if self.via.is_empty() { String::new() } else { format!(" · {}", self.via) }) }),
             Conn::Connecting => (AMBER, format!("reaching {}...", self.host)),
             Conn::Lost(_) => (RED, format!("lost {}, reconnecting. Your runs keep going there.", self.host)),
