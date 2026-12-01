@@ -72,23 +72,24 @@ impl Screen {
     }
 }
 
-/// Theme: "bramble night". Warm dark base, berry accent.
+/// Theme: Caelestia (default, dark).
 pub mod theme {
-    pub const BG: u32 = 0x0e0f13;
-    pub const PANEL: u32 = 0x14161c;
-    pub const PANEL_HI: u32 = 0x1c1f27;
-    pub const LINE: u32 = 0x23262f;
-    pub const FG: u32 = 0xd8dae0;
-    pub const MUTED: u32 = 0x7d8290;
-    pub const ACCENT: u32 = 0xc77dff; // bramble berry
-    pub const GREEN: u32 = 0x7bd88f;
-    pub const AMBER: u32 = 0xf5c46b;
-    pub const RED: u32 = 0xff6b81;
+    pub const BG: u32 = 0x0a0f0f;
+    pub const PANEL: u32 = 0x0e1514;
+    pub const PANEL_HI: u32 = 0x192120;
+    pub const LINE: u32 = 0x242e2d;
+    pub const FG: u32 = 0xdce8e6;
+    pub const MUTED: u32 = 0xa2adac;
+    pub const ACCENT: u32 = 0x9bd0cc; // Caelestia primary
+    pub const GREEN: u32 = 0x34c359;
+    pub const AMBER: u32 = 0xe3e4c5;
+    pub const RED: u32 = 0xfa746f;
 }
 
+// Caelestia dark: teal-tinted greys, soft blues. Red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x1b1d23, 0xff6b81, 0x7bd88f, 0xf5c46b, 0x6aa9ff, 0xc77dff, 0x5fd7d7, 0xc8ccd4, //
-    0x4a4f5c, 0xff8a9c, 0x9ae6a8, 0xffd88a, 0x8cbcff, 0xd9a3ff, 0x87e5e5, 0xf2f3f5,
+    0x343434, 0xfa746f, 0x56e2c0, 0xe3e4c5, 0x57cdda, 0x7aaee9, 0x83d8c9, 0xcddcd3, //
+    0x6d7876, 0xff9993, 0x41f7d0, 0xf1f3e5, 0xa3c8c3, 0xa2c0f7, 0x8bedd9, 0xffffff,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {

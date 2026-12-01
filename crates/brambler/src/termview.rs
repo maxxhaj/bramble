@@ -179,7 +179,7 @@ impl Brambler {
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .text_color(rgb(0x4b5060))
+                        .text_color(rgb(0x6d7876))
                         .children((screen.offset > 0).then(|| {
                             div()
                                 .id("live")

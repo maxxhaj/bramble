@@ -9,18 +9,18 @@ use crate::doc::{self, Inline, Mark, Md};
 use crate::{Brambler, Conn, View};
 use bramble_proto::VERSION;
 
-pub const BG: u32 = 0x0e0f13;
-pub const FG: u32 = 0xd8dae0;
-const PANEL: u32 = 0x14161c;
-const PANEL_HI: u32 = 0x1c1f27;
-const LINE: u32 = 0x23262f;
-const MUTED: u32 = 0x7d8290;
-const FAINT: u32 = 0x4b5060;
-const PROSE: u32 = 0xdcd7cf; // warm, so long reading doesn't feel clinical
-const ACCENT: u32 = 0xc77dff;
-const GREEN: u32 = 0x7bd88f;
-const AMBER: u32 = 0xf5c46b;
-const RED: u32 = 0xff6b81;
+pub const BG: u32 = 0x0a0f0f;
+pub const FG: u32 = 0xdce8e6;
+const PANEL: u32 = 0x0e1514;
+const PANEL_HI: u32 = 0x192120;
+const LINE: u32 = 0x242e2d;
+const MUTED: u32 = 0xa2adac;
+const FAINT: u32 = 0x6d7876;
+const PROSE: u32 = 0xdce8e6; // warm, so long reading doesn't feel clinical
+const ACCENT: u32 = 0x9bd0cc;
+const GREEN: u32 = 0x34c359;
+const AMBER: u32 = 0xe3e4c5;
+const RED: u32 = 0xfa746f;
 const SERIF: &str = "Charter";
 const MONO: &str = "Menlo";
 const COL: f32 = 720.0; // reading measure
@@ -52,9 +52,9 @@ fn status_color(s: AgentStatus) -> u32 {
 fn styled(i: &Inline) -> StyledText {
     let hl = i.spans.iter().map(|(r, m)| {
         let st = match m {
-            Mark::Bold => HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), color: Some(hs(0xf1ede6)), ..Default::default() },
+            Mark::Bold => HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), color: Some(hs(0xf6faf9)), ..Default::default() },
             Mark::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
-            Mark::Code => HighlightStyle { color: Some(hs(0xe6bdff)), background_color: Some(hs(PANEL_HI)), ..Default::default() },
+            Mark::Code => HighlightStyle { color: Some(hs(0xb8ede9)), background_color: Some(hs(PANEL_HI)), ..Default::default() },
             Mark::Link => HighlightStyle {
                 color: Some(hs(ACCENT)),
                 underline: Some(UnderlineStyle { thickness: px(1.), color: Some(alpha(ACCENT, 0.5)), wavy: false }),
@@ -80,7 +80,7 @@ fn markdown(src: &str) -> Div {
                     2 => (20., 8.),
                     _ => (17., 4.),
                 };
-                div().mt(px(top + 8.)).font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(sz)).text_color(rgb(0xf1ede6)).child(styled(&t))
+                div().mt(px(top + 8.)).font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(sz)).text_color(rgb(0xf6faf9)).child(styled(&t))
             }
             Md::Para(t) => div().mt(px(8.)).font_family(SERIF).text_size(px(16.)).line_height(relative(1.7)).text_color(rgb(PROSE)).child(styled(&t)),
             Md::Item(depth, n, t) => div()
@@ -109,7 +109,7 @@ fn markdown(src: &str) -> Div {
                 .text_color(rgb(MUTED))
                 .child(styled(&t)),
             Md::Code(src) => {
-                let mut b = div().mt(px(8.)).rounded_md().bg(rgb(PANEL)).px_4().py_3().font_family(MONO).text_size(px(12.5)).text_color(rgb(0xc9ccd4)).overflow_hidden();
+                let mut b = div().mt(px(8.)).rounded_md().bg(rgb(PANEL)).px_4().py_3().font_family(MONO).text_size(px(12.5)).text_color(rgb(0xcddcd3)).overflow_hidden();
                 for l in src.lines() {
                     b = b.child(div().h(px(20.)).whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
                 }
@@ -166,7 +166,7 @@ fn uptime(s: u64) -> String {
 
 fn meter(label: &str, frac: f32, text: String) -> Div {
     let f = frac.clamp(0.0, 1.0);
-    let c = if f > 0.9 { RED } else if f > 0.7 { AMBER } else { 0x8a90a0 };
+    let c = if f > 0.9 { RED } else if f > 0.7 { AMBER } else { 0x8e9a98 };
     div()
         .flex()
         .items_center()
@@ -440,7 +440,7 @@ impl Brambler {
                         .gap(px(8.))
                         .child(div().w(px(14.)).flex_none().text_size(px(9.)).text_color(rgb(status_color(it.status))).child("■"))
                         .child(div().w(px(34.)).flex_none().text_color(rgb(FAINT)).child(it.tag.clone()))
-                        .child(div().flex_1().truncate().text_color(rgb(if sel { 0xf1ede6 } else { FG })).child(it.title.clone()))
+                        .child(div().flex_1().truncate().text_color(rgb(if sel { 0xf6faf9 } else { FG })).child(it.title.clone()))
                         .child(div().w(px(160.)).flex_none().truncate().text_color(rgb(if it.status == AgentStatus::NeedsYou { RED } else { AMBER })).child(it.activity.clone()))
                         .child(
                             div().w(px(86.)).flex_none().flex().gap(px(6.)).justify_end().children(it.stats.map(|(a, r, _)| {
@@ -452,7 +452,7 @@ impl Brambler {
             if let Some((idx, Block::Ask { title, options, .. })) = run.and_then(|r| self.pending_ask(r)) {
                 let r = run.unwrap();
                 let mut keys = div().flex().items_center().gap(px(6.)).pl(px(70.)).pb(px(7.));
-                keys = keys.child(div().max_w(px(220.)).truncate().text_color(rgb(0xffa3b0)).child(format!("? {title}")));
+                keys = keys.child(div().max_w(px(220.)).truncate().text_color(rgb(0xff9993)).child(format!("? {title}")));
                 for (k, o) in options.iter().enumerate() {
                     let deny = matches!(o.to_lowercase().as_str(), "deny" | "reject" | "no");
                     keys = keys.child(keycap(ElementId::Name(format!("ak{r}-{k}").into()), o.clone(), (k < 9).then(|| format!("{}", k + 1)), k == 0, deny).on_click(cx.listener(move |this, _, _, cx| {
@@ -490,7 +490,7 @@ impl Brambler {
         for s in alive {
             let id = s.id;
             let sel = self.view == View::Term(id);
-            let c = if s.status == AgentStatus::Unknown { 0x5aa66f } else { status_color(s.status) };
+            let c = if s.status == AgentStatus::Unknown { 0x34c359 } else { status_color(s.status) };
             let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.cwd.replace("/home/herd", "~"));
             pane = pane.child(
                 div()
@@ -512,7 +512,7 @@ impl Brambler {
                     }))
                     .child(div().w(px(14.)).flex_none().text_size(px(9.)).text_color(rgb(c)).child("■"))
                     .child(div().w(px(34.)).flex_none().text_color(rgb(FAINT)).child(format!("s{id}")))
-                    .child(div().w(px(80.)).flex_none().truncate().text_color(rgb(if sel { 0xf1ede6 } else { FG })).child(s.name.clone()))
+                    .child(div().w(px(80.)).flex_none().truncate().text_color(rgb(if sel { 0xf6faf9 } else { FG })).child(s.name.clone()))
                     .child(div().flex_1().truncate().text_color(rgb(MUTED)).child(title))
                     .child(div().w(px(64.)).flex_none().text_color(rgb(FAINT)).flex().justify_end().child(format!("{}×{}", s.cols, s.rows))),
             );
@@ -539,7 +539,7 @@ impl Brambler {
                         cx.notify();
                     }))
                     .child(div().w(px(14.)).flex_none().text_color(rgb(ACCENT)).child(if picked { "▸" } else { "" }))
-                    .child(div().w(px(150.)).flex_none().truncate().text_color(rgb(if picked { 0xf1ede6 } else { FG })).child(r.name.clone()))
+                    .child(div().w(px(150.)).flex_none().truncate().text_color(rgb(if picked { 0xf6faf9 } else { FG })).child(r.name.clone()))
                     .child(div().w(px(96.)).flex_none().truncate().text_color(rgb(MUTED)).child(r.branch.clone()))
                     .child(div().w(px(34.)).flex_none().text_color(rgb(AMBER)).child(if r.dirty > 0 { format!("±{}", r.dirty) } else { String::new() }))
                     .child(div().w(px(46.)).flex_none().text_color(rgb(FAINT)).child(if r.ahead + r.behind > 0 { format!("↑{}↓{}", r.ahead, r.behind) } else { String::new() }))
@@ -629,7 +629,7 @@ impl Brambler {
                     "in_progress" => ("▶", AMBER),
                     _ => ("□", FAINT),
                 };
-                let mut t = div().flex_1().truncate().text_color(rgb(if p.state == "completed" { FAINT } else { 0xb9bcc6 })).child(p.text.clone());
+                let mut t = div().flex_1().truncate().text_color(rgb(if p.state == "completed" { FAINT } else { 0xcddcd3 })).child(p.text.clone());
                 if p.state == "completed" {
                     t = t.line_through();
                 }
@@ -651,7 +651,7 @@ impl Brambler {
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(div().font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(21.)).line_height(relative(1.25)).text_color(rgb(0xf1ede6)).child(title))
+                .child(div().font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(21.)).line_height(relative(1.25)).text_color(rgb(0xf6faf9)).child(title))
                 .child(
                     div()
                         .flex()
@@ -680,7 +680,7 @@ impl Brambler {
                 .font_family(SERIF)
                 .text_size(px(17.))
                 .line_height(relative(1.55))
-                .text_color(rgb(0xf1ede6))
+                .text_color(rgb(0xf6faf9))
                 .child(text.clone())
                 .into_any_element(),
             Block::Text { text } => markdown(text).into_any_element(),
@@ -700,7 +700,7 @@ impl Brambler {
             Block::Tool { kind, title, state, output, diff, .. } => {
                 let (g, c) = match state {
                     ToolState::Running => ("◌", AMBER),
-                    ToolState::Done => ("✓", 0x5aa66f),
+                    ToolState::Done => ("✓", 0x34c359),
                     ToolState::Failed => ("✕", RED),
                 };
                 let default_open = diff.is_some() || *state == ToolState::Failed;
@@ -716,7 +716,7 @@ impl Brambler {
                 let head = head
                     .child(div().w(px(12.)).text_color(rgb(c)).child(g))
                     .child(div().w(px(44.)).text_size(px(10.)).text_color(rgb(FAINT)).child(kind.to_uppercase()))
-                    .child(div().flex_1().truncate().text_color(rgb(0xb9bcc6)).child(title.clone()))
+                    .child(div().flex_1().truncate().text_color(rgb(0xcddcd3)).child(title.clone()))
                     .children(expandable.then(|| div().text_size(px(10.)).text_color(rgb(FAINT)).child(if open { "▾" } else { "▸" })));
                 let mut d = div().flex().flex_col().gap_1().child(head);
                 if open {
@@ -724,7 +724,7 @@ impl Brambler {
                         d = d.child(diff_view(df));
                     }
                     if !output.is_empty() {
-                        let mut o = div().ml(px(24.)).px_3().py_2().rounded_md().bg(rgb(PANEL)).font_family(MONO).text_size(px(11.5)).text_color(rgb(if *state == ToolState::Failed { 0xffa3b0 } else { MUTED })).overflow_hidden();
+                        let mut o = div().ml(px(24.)).px_3().py_2().rounded_md().bg(rgb(PANEL)).font_family(MONO).text_size(px(11.5)).text_color(rgb(if *state == ToolState::Failed { 0xff9993 } else { MUTED })).overflow_hidden();
                         for l in output.lines().take(14) {
                             o = o.child(div().h(px(18.)).whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
                         }
@@ -757,13 +757,13 @@ impl Brambler {
                     .flex_col()
                     .gap_1()
                     .child(small_caps(if answered.is_some() { "Decided" } else { "Needs you" }, if answered.is_some() { FAINT } else { RED }))
-                    .child(div().font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(18.)).text_color(rgb(0xf1ede6)).child(title.clone()))
+                    .child(div().font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(18.)).text_color(rgb(0xf6faf9)).child(title.clone()))
                     .children((!detail.is_empty()).then(|| div().font_family(MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(detail.clone())))
                     .child(btns)
                     .into_any_element()
             }
             Block::Plan { .. } => return None, // pinned above the page instead
-            Block::Notice { text, error } => div().font_family(MONO).text_size(px(12.)).text_color(rgb(if *error { 0xffa3b0 } else { MUTED })).child(text.clone()).into_any_element(),
+            Block::Notice { text, error } => div().font_family(MONO).text_size(px(12.)).text_color(rgb(if *error { 0xff9993 } else { MUTED })).child(text.clone()).into_any_element(),
             Block::TurnEnd { cost_usd, duration_ms } => div()
                 .flex()
                 .items_center()
@@ -794,8 +794,8 @@ fn diff_view(f: &FileDiff) -> Div {
         d = d.child(div().px_3().py(px(3.)).text_color(rgb(FAINT)).child(h.header.clone()));
         for (tag, text) in &h.lines {
             let (bg, fg, mark) = match tag {
-                '+' => (Some(alpha(GREEN, 0.11)), 0xa6e3b5, "+"),
-                '-' => (Some(alpha(RED, 0.12)), 0xffa3b0, "−"),
+                '+' => (Some(alpha(GREEN, 0.11)), 0xb5ccba, "+"),
+                '-' => (Some(alpha(RED, 0.12)), 0xff9993, "−"),
                 _ => (None, MUTED, " "),
             };
             let mut l = div().flex().h(px(19.)).px_3().whitespace_nowrap().text_color(rgb(fg)).child(div().w(px(14.)).flex_none().text_color(rgb(FAINT)).child(mark)).child(if text.is_empty() { " ".to_string() } else { text.clone() });

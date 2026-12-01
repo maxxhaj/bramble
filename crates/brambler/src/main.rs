@@ -48,6 +48,7 @@ struct Brambler {
     sessions: Vec<SessionInfo>,
     screens: HashMap<SessionId, term::Screen>,
     sent_size: Option<(SessionId, u16, u16)>,
+    auto_opened: bool,
     font: String,
     font_size: f32,
     cell: (f32, f32),
@@ -107,6 +108,7 @@ impl Brambler {
             sessions: Vec::new(),
             screens: HashMap::new(),
             sent_size: None,
+            auto_opened: false,
             font: std::env::var("BRAMBLER_FONT").unwrap_or("Menlo".into()),
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.5),
             cell: (8.0, 18.0),
@@ -185,6 +187,14 @@ impl Brambler {
                 }
                 ServerMsg::Sessions(v) => {
                     self.sessions = v;
+                    // Like old bramble: attach to the first live shell on arrival, once.
+                    if !self.auto_opened && self.view == View::Board {
+                        if let Some(s) = self.sessions.iter().find(|s| s.alive) {
+                            self.auto_opened = true;
+                            let id = s.id;
+                            self.go(View::Term(id));
+                        }
+                    }
                     if let View::Term(id) = self.view {
                         if !self.sessions.iter().any(|s| s.id == id && s.alive) {
                             self.go(View::Board);
@@ -394,10 +404,18 @@ impl Brambler {
                         View::Run(r) => Some(r),
                         _ => self.runs.iter().find(|r| r.status == AgentStatus::NeedsYou).map(|r| r.id),
                     };
-                    if let Some(r) = run {
-                        if let Some((idx, Block::Ask { options, .. })) = self.pending_ask(r) {
+                    let ask = run.and_then(|r| self.pending_ask(r).map(|(i, b)| (r, i, b)));
+                    match ask {
+                        Some((r, idx, Block::Ask { options, .. })) => {
                             if (n as usize) < options.len() {
                                 self.answer(r, idx, n);
+                            }
+                        }
+                        // nothing is asking: ⌘1…9 switches shells, as before
+                        _ => {
+                            let alive: Vec<SessionId> = self.sessions.iter().filter(|s| s.alive).map(|s| s.id).collect();
+                            if let Some(id) = alive.get(n as usize) {
+                                self.go(View::Term(*id));
                             }
                         }
                     }
