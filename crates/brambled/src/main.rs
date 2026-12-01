@@ -89,6 +89,13 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        "unpair" => {
+            let Some(id) = std::env::args().nth(2) else {
+                anyhow::bail!("usage: brambled unpair <device-endpoint-id|name>")
+            };
+            println!("removed {}", quic::unpair(&id)?);
+            Ok(())
+        }
         "pair" => {
             let a: Vec<String> = std::env::args().skip(2).collect();
             let Some(id) = a.first() else {
@@ -120,7 +127,66 @@ async fn bridge() -> Result<()> {
     Ok(())
 }
 
+/// Create `p` (and parents) and make it 0700: state dirs hold device ids,
+/// keys and team messages.
+pub fn private_dir(p: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(p)?;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+/// Atomically replace `p` with a 0600 file.
+pub fn write_private(p: &std::path::Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = p.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, p)?;
+    Ok(())
+}
+
+/// Tighten state left by older versions (dirs were 0775, files 0664).
+fn harden_state() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    for d in [
+        home.join(".config/bramble"),
+        home.join(".local/share/bramble"),
+    ] {
+        let Ok(it) = walk(&d) else { continue };
+        for (p, is_dir) in it {
+            let _ = std::fs::set_permissions(
+                &p,
+                std::fs::Permissions::from_mode(if is_dir { 0o700 } else { 0o600 }),
+            );
+        }
+    }
+}
+
+fn walk(d: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, bool)>> {
+    let mut out = vec![(d.to_path_buf(), true)];
+    for e in std::fs::read_dir(d)? {
+        let e = e?;
+        let ft = e.file_type()?;
+        if ft.is_dir() {
+            out.extend(walk(&e.path())?);
+        } else if ft.is_file() {
+            out.push((e.path(), false));
+        }
+    }
+    Ok(out)
+}
+
 async fn serve() -> Result<()> {
+    harden_state();
     let path = socket_path();
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;

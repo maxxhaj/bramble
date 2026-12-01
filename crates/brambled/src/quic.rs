@@ -27,7 +27,7 @@ pub fn load_key(name: &str) -> Result<SecretKey> {
         let b: [u8; 32] = b.as_slice().try_into().context("bad key file")?;
         return Ok(SecretKey::from_bytes(&b));
     }
-    std::fs::create_dir_all(dir())?;
+    crate::private_dir(&dir())?;
     let k = SecretKey::generate();
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -62,14 +62,30 @@ pub fn pair(id: &str, name: &str) -> Result<()> {
     if devices().iter().any(|(d, _)| d == id) {
         return Ok(());
     }
-    std::fs::create_dir_all(dir())?;
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(dir().join("devices"))?;
-    writeln!(f, "{id} {name}")?;
-    Ok(())
+    // One line per device: no control characters may sneak in via the name.
+    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    let mut all = devices();
+    all.push((id.to_string(), name));
+    save_devices(&all)
+}
+
+/// Remove a device; its next connection is refused (live ones too, within 10 s).
+pub fn unpair(id_or_name: &str) -> Result<usize> {
+    let all = devices();
+    let keep: Vec<_> = all
+        .iter()
+        .filter(|(d, n)| d != id_or_name && n != id_or_name)
+        .cloned()
+        .collect();
+    let removed = all.len() - keep.len();
+    save_devices(&keep)?;
+    Ok(removed)
+}
+
+fn save_devices(all: &[(String, String)]) -> Result<()> {
+    crate::private_dir(&dir())?;
+    let body: String = all.iter().map(|(d, n)| format!("{d} {n}\n")).collect();
+    crate::write_private(&dir().join("devices"), body.as_bytes())
 }
 
 pub fn server_id() -> Result<EndpointId> {
@@ -103,8 +119,19 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
             eprintln!("quic: device {id} connected");
             match conn.accept_bi().await {
                 Ok((send, recv)) => {
-                    if let Err(e) = crate::client(hub, events, recv, send).await {
-                        eprintln!("quic client ended: {e:#}");
+                    let revoked = async {
+                        loop {
+                            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                            if !devices().iter().any(|(d, _)| *d == id) {
+                                break;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        r = crate::client(hub, events, recv, send) => if let Err(e) = r {
+                            eprintln!("quic client ended: {e:#}");
+                        },
+                        _ = revoked => eprintln!("quic: device {id} unpaired, dropped"),
                     }
                 }
                 Err(e) => eprintln!("quic: no stream from {id}: {e:#}"),

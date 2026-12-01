@@ -54,15 +54,17 @@ fn log_dir() -> std::path::PathBuf {
 
 fn log(m: &TeamMessage) {
     let dir = log_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    let _ = crate::private_dir(&dir);
     let safe: String = m
         .team
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
         .collect();
+    use std::os::unix::fs::OpenOptionsExt;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
         .open(dir.join(format!("{safe}.jsonl")))
     {
         if let Ok(line) = serde_json::to_string(m) {
