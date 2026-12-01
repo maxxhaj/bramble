@@ -47,14 +47,16 @@ Done since: 1. tunnel (c2e2628); 3. bramble-core (the shared client brain, teste
     - Workspace restore after reconnecting.
     - docker/podman, if you want containers.
 
-## Engines status (2026-12-01 16:27)
+## Engines status (2026-12-01 21:05)
+
+Regression check: `scripts/e2e/sweep.sh` runs every engine against the live server (40 checks, all pass 21:05). `scripts/setup-engines.sh` installs the external engines.
 
 | Engine | Server (vm-claude) | Tested end to end | Mac UI (mac-claude) |
 |---|---|---|---|
 | Terminals / tmux / agents / teams | done | yes | done |
 | Port tunnel | done (c2e2628) | yes | done (preview window) |
 | Artifacts list | done (e4b8e70) | yes | done |
-| LSP (rust, py, ts, go, c) | done (v10) | initialize | not wired |
+| LSP (rust, py, ts, go, c) | done (v10) | initialize, all five (sweep) | not wired |
 | Debugger (DAP: gdb, debugpy) | done (1e8e936) | breakpoint + locals | requested |
 | AI agent panel (ACP: claude, agy) | done (1e8e936) | prompt + streamed reply | requested |
 | File transfer (resumable chunks) | done (v15) | 9 MB up/down byte-identical | requested |

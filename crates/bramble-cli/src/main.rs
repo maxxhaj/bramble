@@ -489,8 +489,9 @@ async fn main() -> Result<()> {
                 match read_msg(&mut r).await? {
                     Some(ServerMsg::LspOut { data, .. }) => {
                         got.push_str(&String::from_utf8_lossy(&data));
-                        if got.contains("\"capabilities\"") {
-                            println!("{}", &got[..got.len().min(300)]);
+                        if let Some(i) = got.find("\"capabilities\"") {
+                            let tail = &got[i..];
+                            println!("{}", &tail[..tail.char_indices().nth(300).map_or(tail.len(), |(j, _)| j)]);
                             return Ok(());
                         }
                     }
