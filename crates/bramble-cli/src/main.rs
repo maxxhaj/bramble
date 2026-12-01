@@ -291,6 +291,63 @@ async fn main() -> Result<()> {
                 _ => {}
             }
         },
+        // git REPO [diff PATH|stage PATH|unstage PATH|commit MSG]   |   search ROOT QUERY [content]
+        "git" | "search" => {
+            use bramble_proto::GitOp;
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let req = if cmd == "search" {
+                ClientMsg::Search { root: a(1), query: a(2), content: a(3) == "content", max: 20 }
+            } else {
+                match a(2).as_str() {
+                    "diff" => ClientMsg::GitDiff { repo: a(1), path: a(3), staged: false },
+                    "stage" => ClientMsg::GitAct { repo: a(1), op: GitOp::Stage(vec![a(3)]) },
+                    "unstage" => ClientMsg::GitAct { repo: a(1), op: GitOp::Unstage(vec![a(3)]) },
+                    "commit" => ClientMsg::GitAct { repo: a(1), op: GitOp::Commit { message: a(3) } },
+                    _ => ClientMsg::GitStatus { repo: a(1) },
+                }
+            };
+            write_msg(&mut w, &req).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Done { what }) => println!("done: {what}"),
+                    Some(ServerMsg::Git(g)) => {
+                        println!("{} on {} ({} ↑{} ↓{})", g.repo, g.branch, g.upstream, g.ahead, g.behind);
+                        for f in g.files {
+                            println!("  {}{} +{:<4} -{:<4} {}", f.staged, f.unstaged, f.added, f.removed, f.path);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::GitDiff { diff, .. }) => {
+                        match diff {
+                            Some(d) => {
+                                println!("{} +{} -{}", d.path, d.added, d.removed);
+                                for h in d.hunks {
+                                    println!("{}", h.header);
+                                    for (k, l) in h.lines {
+                                        println!("{k}{l}");
+                                    }
+                                }
+                            }
+                            None => println!("(no diff)"),
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::SearchResults { root, hits, truncated, .. }) => {
+                        println!("{root}{}", if truncated { " (more…)" } else { "" });
+                        for h in hits {
+                            match h.line {
+                                Some(n) => println!("  {}:{n}: {}", h.path, h.text),
+                                None => println!("  {}", h.path),
+                            }
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "world" => {
             // machine, repos, ports, layout as sent to a new device
             let mut seen = 0;

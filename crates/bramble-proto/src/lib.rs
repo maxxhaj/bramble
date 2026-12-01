@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -191,6 +191,32 @@ pub enum ClientMsg {
         cwd: String,
         cmd: Vec<String>,
     },
+    // ---- v7 (replies go only to the client that asked)
+    /// Working-tree status of one repo, answered with `Git`.
+    GitStatus {
+        repo: String,
+    },
+    /// Diff of one file (`staged` = index vs HEAD, else worktree vs index;
+    /// untracked files diff against nothing). Answered with `GitDiff`.
+    GitDiff {
+        repo: String,
+        path: String,
+        staged: bool,
+    },
+    /// Stage/unstage/commit/push/pull, answered with `Done` + a fresh `Git`,
+    /// or `Error`. Never force-pushes; pull is `--ff-only`.
+    GitAct {
+        repo: String,
+        op: GitOp,
+    },
+    /// File names (and with `content`, matching lines via ripgrep) under
+    /// `root`, honouring .gitignore. Answered with `SearchResults`.
+    Search {
+        root: String,
+        query: String,
+        content: bool,
+        max: u16,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -288,6 +314,20 @@ pub enum ServerMsg {
     /// Every tmux session on the VM (agent-deck, herd, plain shells). Sent on
     /// Hello and whenever the list or an agent status changes. v6+ only.
     Tmux(Vec<TmuxSession>),
+    // ---- v7
+    Git(GitInfo),
+    GitDiff {
+        repo: String,
+        path: String,
+        staged: bool,
+        diff: Option<FileDiff>,
+    },
+    SearchResults {
+        root: String,
+        query: String,
+        hits: Vec<SearchHit>,
+        truncated: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -771,4 +811,48 @@ mod tests {
         let p = encode(&ClientMsg::Ping(5)).unwrap();
         assert_eq!(p[4], 0);
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum GitOp {
+    Stage(Vec<String>),
+    /// Empty = everything.
+    StageAll,
+    Unstage(Vec<String>),
+    Commit {
+        message: String,
+    },
+    Push,
+    Pull,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitInfo {
+    pub repo: String,
+    pub branch: String,
+    /// e.g. "origin/main"; empty when the branch has no upstream.
+    pub upstream: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub files: Vec<GitFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitFile {
+    pub path: String,
+    /// porcelain v1 X and Y: 'M' 'A' 'D' 'R' '?' ' ' ...
+    pub staged: char,
+    pub unstaged: char,
+    /// worktree+index vs HEAD line counts (0/0 for binary)
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchHit {
+    /// relative to `root`
+    pub path: String,
+    /// set for content hits
+    pub line: Option<u32>,
+    pub text: String,
 }

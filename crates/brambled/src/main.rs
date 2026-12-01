@@ -4,6 +4,7 @@
 //! works anywhere ssh does (campus :443 included).
 
 mod agents;
+mod gitops;
 mod objects;
 mod session;
 mod sys;
@@ -254,6 +255,61 @@ where
                             t
                         };
                         tx.send(ServerMsg::Tmux(t)).await?;
+                    }
+                }
+                ClientMsg::GitStatus { repo } => {
+                    match tokio::task::spawn_blocking(move || gitops::status(&repo)).await? {
+                        Ok(g) => tx.send(ServerMsg::Git(g)).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::GitDiff { repo, path, staged } => {
+                    let (r, p) = (repo.clone(), path.clone());
+                    match tokio::task::spawn_blocking(move || gitops::diff(&r, &p, staged)).await? {
+                        Ok(diff) => {
+                            tx.send(ServerMsg::GitDiff {
+                                repo,
+                                path,
+                                staged,
+                                diff,
+                            })
+                            .await?
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::GitAct { repo, op } => {
+                    let r = repo.clone();
+                    let res = tokio::task::spawn_blocking(move || gitops::act(&r, op)).await?;
+                    tx.send(done_or_err(res)).await?;
+                    if let Ok(g) =
+                        tokio::task::spawn_blocking(move || gitops::status(&repo)).await?
+                    {
+                        tx.send(ServerMsg::Git(g)).await?;
+                    }
+                }
+                ClientMsg::Search {
+                    root,
+                    query,
+                    content,
+                    max,
+                } => {
+                    let q = query.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        gitops::search(&root, &q, content, max)
+                    })
+                    .await?
+                    {
+                        Ok((root, hits, truncated)) => {
+                            tx.send(ServerMsg::SearchResults {
+                                root,
+                                query,
+                                hits,
+                                truncated,
+                            })
+                            .await?
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
                     }
                 }
                 ClientMsg::NewTmux { name, cwd, cmd } => {
