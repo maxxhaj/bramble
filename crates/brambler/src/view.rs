@@ -688,7 +688,7 @@ impl Brambler {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child("or open the real CLI in a terminal:  + claude  ·  + agy  (Terminals, left)")
+                        .child("or run the real CLIs live: + claude · + agy · + team (sidebar, bottom left)")
                         .child("⌘P processes   ⌘U services   ⌘O files   ⌘\\ hide the left pane"),
                 );
         };

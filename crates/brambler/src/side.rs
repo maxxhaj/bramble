@@ -306,7 +306,7 @@ impl Brambler {
                                     cx.notify();
                                 }))
                                 .child("+ team")
-                                .child(div().text_color(rgb(MUTED)).child("lead claude · worker claude · shell")),
+                                .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("lead + worker + shell")),
                         ),
                     ),
             )
