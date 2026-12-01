@@ -393,7 +393,6 @@ impl Brambler {
                         this.open_tmux(&name);
                         cx.notify();
                     }))
-                    .child(svg().path("brand/ico/direwolf.svg").absolute().right(px(-6.)).bottom(px(-12.)).size(px(64.)).text_color(alpha(c, 0.10)))
                     .child(div().size(px(9.)).flex_none().rounded_full().bg(alpha(c, glow)))
                     .child(
                         div()

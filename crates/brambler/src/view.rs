@@ -94,29 +94,16 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
     d.child(label)
 }
 
-/// Each screen's own wolf: a large gradient artwork in the corner over a faint
-/// staggered pattern of its glyphs.
+/// One wolf, face on, large in the top right: each screen has its own colour of it.
 pub(crate) fn wallpaper(screen: &'static str, w: f32, h: f32) -> Div {
-    let (first, second) = match screen {
-        "live" => ("direwolf", "beast-eye"),
-        "git" => ("grasping-claws", "fox-head"),
-        "files" => ("cave-entrance", "paw-front"),
-        "procs" => ("paw-print", "claw-slashes"),
-        "units" => ("fangs", "claws"),
-        _ => ("wolf-howl", "direwolf"),
-    };
-    let mut d = div().absolute().top_0().left_0().size_full().overflow_hidden();
-    let side = (h * 1.05).min(w * 0.85);
-    d = d.child(img(SharedString::from(format!("brand/art-{screen}.svg"))).absolute().right(px(-side * 0.18)).bottom(px(-side * 0.16)).size(px(side)));
-    let (sx, sy) = (250.0, 190.0);
-    for r in 0..(h / sy) as usize + 1 {
-        for c in 0..(w / sx) as usize + 2 {
-            let (name, s) = if (r + c) % 2 == 0 { (first, 46.0) } else { (second, 38.0) };
-            let x = c as f32 * sx - if r % 2 == 1 { sx / 2.0 } else { 0.0 } + 28.0;
-            d = d.child(svg().path(SharedString::from(format!("brand/ico/{name}.svg"))).absolute().left(px(x)).top(px(r as f32 * sy + 24.0)).size(px(s)).text_color(alpha(FG, 0.022)));
-        }
-    }
-    d
+    let side = (h * 1.08).min(w * 0.78);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .overflow_hidden()
+        .child(img(SharedString::from(format!("brand/art-{screen}.svg"))).absolute().right(px(-side * 0.14)).top(px(-side * 0.07)).size(px(side)))
 }
 
 pub(crate) fn human_bytes(b: u64) -> String {

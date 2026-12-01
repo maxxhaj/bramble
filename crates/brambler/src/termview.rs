@@ -512,7 +512,6 @@ impl Brambler {
             .items_center()
             .justify_center()
             .gap(px(16.))
-            .child(svg().path("brand/ico/wolf-howl.svg").size(px(84.)).text_color(alpha(FG, 0.85)))
             .child(div().text_size(px(15.)).text_color(rgb(FG)).child("Live: your sessions, side by side"))
             .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(if self.tmux.is_empty() { "nothing is running on the VM yet. start one from the dock." } else { "click one or several to watch them here" }))
             .child(grid)
