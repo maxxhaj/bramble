@@ -136,6 +136,88 @@ async fn main() -> Result<()> {
             }
         }
         "attach" => attach(id_arg()?, r, w).await,
+        // sys procs|units|journal UNIT [N]|dir PATH|cat PATH|signal PID TERM|KILL|STOP|CONT [force]|unit NAME start|stop|restart
+        "sys" => {
+            use bramble_proto::{Sig, UnitOp, UnitScope};
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let scope = if std::env::var("BRAMBLE_SYSTEM").is_ok() { UnitScope::System } else { UnitScope::User };
+            let req = match a(1).as_str() {
+                "procs" => ClientMsg::Watch { procs: true, units: false },
+                "units" => ClientMsg::Watch { procs: false, units: true },
+                "journal" => ClientMsg::GetJournal { unit: a(2), scope, lines: a(3).parse().unwrap_or(20) },
+                "dir" => ClientMsg::ListDir { path: a(2) },
+                "cat" => ClientMsg::ReadFile { path: a(2), max: 4096 },
+                "signal" => ClientMsg::Signal {
+                    pid: a(2).parse()?,
+                    signal: match a(3).as_str() {
+                        "KILL" => Sig::Kill,
+                        "STOP" => Sig::Stop,
+                        "CONT" => Sig::Cont,
+                        "INT" => Sig::Int,
+                        "HUP" => Sig::Hup,
+                        _ => Sig::Term,
+                    },
+                    force: a(4) == "force",
+                },
+                "unit" => ClientMsg::UnitAction {
+                    unit: a(2),
+                    scope,
+                    action: match a(3).as_str() {
+                        "stop" => UnitOp::Stop,
+                        "restart" => UnitOp::Restart,
+                        _ => UnitOp::Start,
+                    },
+                },
+                _ => bail!("sys procs|units|journal UNIT [N]|dir PATH|cat PATH|signal PID SIG [force]|unit NAME start|stop|restart"),
+            };
+            write_msg(&mut w, &req).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Procs(v)) => {
+                        // second sample has cpu rates
+                        if v.iter().all(|p| p.cpu == 0.0) {
+                            continue;
+                        }
+                        for p in v.iter().take(15) {
+                            let flag = if p.locked { "L" } else if p.protected { "P" } else { " " };
+                            println!("{:>7} {flag} {:<8} {:>5.1}% {:>7}M {}  {}", p.pid, p.user, p.cpu * 100.0, p.mem >> 20, p.state, p.command.chars().take(70).collect::<String>());
+                        }
+                        println!("({} procs)", v.len());
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Units(v)) => {
+                        for u in v.iter().filter(|u| u.active != "inactive") {
+                            println!("{:?} {} {:<40} {}/{}  {}", u.scope, if u.controllable { "rw" } else { "ro" }, u.name, u.active, u.sub, u.description);
+                        }
+                        println!("({} units)", v.len());
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Journal { lines, .. }) => {
+                        lines.iter().for_each(|l| println!("{l}"));
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Dir { path, entries }) => {
+                        println!("{path}");
+                        for e in entries {
+                            println!("  {:?} {:o} {:>10} {}", e.kind, e.mode, e.size, e.name);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::File { path, data, size, truncated, .. }) => {
+                        println!("{path} ({size} bytes{})", if truncated { ", truncated" } else { "" });
+                        print!("{}", String::from_utf8_lossy(&data));
+                        return Ok(());
+                    }
+                    Some(m @ (ServerMsg::Done { .. } | ServerMsg::Wrote { .. })) => {
+                        println!("{m:?}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "world" => {
             // machine, repos, ports, layout as sent to a new device
             let mut seen = 0;

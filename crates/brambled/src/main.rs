@@ -6,6 +6,7 @@
 mod agents;
 mod objects;
 mod session;
+mod sys;
 mod tasks;
 
 use std::collections::{HashMap, HashSet};
@@ -14,7 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId, VERSION};
+use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId, MIN_VERSION, VERSION};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use parking_lot::Mutex;
 use session::Session;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -32,6 +34,9 @@ pub struct Hub {
     next_id: Mutex<SessionId>,
     pub runs: agents::Runs,
     pub tasks: tasks::Tasks,
+    /// Who sets each terminal's size: (client id, device name). See TakeSize.
+    pub size_owner: Mutex<HashMap<SessionId, (u64, String)>>,
+    next_client: AtomicU64,
 }
 
 impl Hub {
@@ -94,6 +99,8 @@ async fn serve() -> Result<()> {
         next_id: Default::default(),
         runs: Default::default(),
         tasks: tasks::Tasks::load(),
+        size_owner: Default::default(),
+        next_client: AtomicU64::new(1),
     });
     // Streaming agent text sends many small events; keep room for bursts.
     let (events, _) = broadcast::channel::<ServerMsg>(1024);
@@ -148,6 +155,12 @@ where
     // Runs this client has open: only their blocks are forwarded.
     let open: Arc<Mutex<HashSet<u32>>> = Default::default();
     let open_fwd = open.clone();
+    let me = hub.next_client.fetch_add(1, Ordering::Relaxed);
+    // v5 messages only go to clients that said Hello with version >= 5.
+    let v5 = Arc::new(AtomicBool::new(false));
+    let v5_fwd = v5.clone();
+    let mut device = String::from("?");
+    let mut watcher: Option<JoinHandle<()>> = None;
     let event_fwd = tokio::spawn(async move {
         loop {
             let m = match ev.recv().await {
@@ -160,6 +173,18 @@ where
                     continue;
                 }
             }
+            // Broadcast carries the new owner's id in `device` as "id\tname";
+            // each client gets its own `you`.
+            let m = match m {
+                ServerMsg::SizeOwner { session, device, .. } => {
+                    if !v5_fwd.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let (id, name) = device.split_once('\t').unwrap_or(("0", &device));
+                    ServerMsg::SizeOwner { session, you: id.parse::<u64>().ok() == Some(me), device: name.to_string() }
+                }
+                m => m,
+            };
             if etx.send(m).await.is_err() {
                 break;
             }
@@ -170,11 +195,13 @@ where
     let result = async {
         while let Some(msg) = read_msg::<_, ClientMsg>(&mut r).await? {
             match msg {
-                ClientMsg::Hello { version, .. } => {
+                ClientMsg::Hello { version, device: d, .. } => {
                     tx.send(ServerMsg::Welcome { version: VERSION, server: hostname() }).await?;
-                    if version != VERSION {
-                        tx.send(ServerMsg::Error(format!("protocol {version} != {VERSION}"))).await?;
+                    if !(MIN_VERSION..=VERSION).contains(&version) {
+                        tx.send(ServerMsg::Error(format!("protocol {version} not in {MIN_VERSION}..={VERSION}"))).await?;
                     }
+                    v5.store(version >= 5, Ordering::Relaxed);
+                    device = d;
                     tx.send(ServerMsg::Sessions(hub.list())).await?;
                     for m in hub.world.snapshot() {
                         tx.send(m).await?;
@@ -312,7 +339,73 @@ where
                 }
                 ClientMsg::Resize { session, cols, rows } => {
                     if let Some(s) = hub.get(session) {
-                        s.resize(cols, rows);
+                        // Size-owner rule: the first client to size a terminal
+                        // owns it until it leaves or another one sends TakeSize.
+                        // Everyone else gets frames at the owner's size.
+                        let claimed = {
+                            let mut o = hub.size_owner.lock();
+                            match o.get(&session) {
+                                Some((id, _)) if *id != me => None,
+                                Some(_) => Some(false),
+                                None => {
+                                    o.insert(session, (me, device.clone()));
+                                    Some(true)
+                                }
+                            }
+                        };
+                        if let Some(new) = claimed {
+                            s.resize(cols, rows);
+                            if new {
+                                let _ = events.send(ServerMsg::SizeOwner { session, you: false, device: format!("{me}\t{device}") });
+                            }
+                        }
+                    }
+                }
+                ClientMsg::TakeSize { session } => {
+                    if hub.get(session).is_some() {
+                        hub.size_owner.lock().insert(session, (me, device.clone()));
+                        let _ = events.send(ServerMsg::SizeOwner { session, you: false, device: format!("{me}\t{device}") });
+                    }
+                }
+                ClientMsg::Watch { procs, units } => {
+                    if let Some(h) = watcher.take() {
+                        h.abort();
+                    }
+                    if procs || units {
+                        watcher = Some(tokio::spawn(watch_sys(tx.clone(), procs, units)));
+                    }
+                }
+                ClientMsg::Signal { pid, signal, force } => {
+                    let r = tokio::task::spawn_blocking(move || sys::signal(pid, signal, force)).await?;
+                    tx.send(done_or_err(r)).await?;
+                }
+                ClientMsg::UnitAction { unit, scope, action } => {
+                    let r = tokio::task::spawn_blocking(move || sys::unit_action(&unit, scope, action)).await?;
+                    let ok = r.is_ok();
+                    tx.send(done_or_err(r)).await?;
+                    if ok {
+                        tx.send(ServerMsg::Units(tokio::task::spawn_blocking(sys::units).await?)).await?;
+                    }
+                }
+                ClientMsg::GetJournal { unit, scope, lines } => {
+                    let u = unit.clone();
+                    match tokio::task::spawn_blocking(move || sys::journal(&u, scope, lines)).await? {
+                        Ok(lines) => tx.send(ServerMsg::Journal { unit, scope, lines }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::ListDir { path } => match tokio::task::spawn_blocking(move || sys::list_dir(&path)).await? {
+                    Ok((path, entries)) => tx.send(ServerMsg::Dir { path, entries }).await?,
+                    Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                },
+                ClientMsg::ReadFile { path, max } => match tokio::task::spawn_blocking(move || sys::read_file(&path, max)).await? {
+                    Ok((path, data, size, mtime, truncated)) => tx.send(ServerMsg::File { path, data, size, mtime, truncated }).await?,
+                    Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                },
+                ClientMsg::WriteFile { path, data, expect_mtime } => {
+                    match tokio::task::spawn_blocking(move || sys::write_file(&path, &data, expect_mtime)).await? {
+                        Ok((path, mtime)) => tx.send(ServerMsg::Wrote { path, mtime }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
                     }
                 }
                 ClientMsg::Scroll { session, offset } => {
@@ -334,10 +427,46 @@ where
     for (_, (h, _)) in subs {
         h.abort();
     }
+    if let Some(h) = watcher {
+        h.abort();
+    }
+    // Leaving gives up every terminal size this client owned.
+    hub.size_owner.lock().retain(|_, (id, _)| *id != me);
     event_fwd.abort();
     drop(tx);
     let _ = writer.await;
     result
+}
+
+fn done_or_err(r: Result<String>) -> ServerMsg {
+    match r {
+        Ok(what) => ServerMsg::Done { what },
+        Err(e) => ServerMsg::Error(format!("{e:#}")),
+    }
+}
+
+/// Per-client live lists: processes every 2 s, units every 5-6 s.
+async fn watch_sys(tx: mpsc::Sender<ServerMsg>, procs: bool, units: bool) {
+    let sampler = Arc::new(Mutex::new(sys::ProcSampler::default()));
+    let mut tick = 0u32;
+    loop {
+        if procs {
+            let s = sampler.clone();
+            let Ok(v) = tokio::task::spawn_blocking(move || s.lock().sample()).await else { break };
+            // The first sample has no cpu rates yet; send it anyway so the list fills at once.
+            if tx.send(ServerMsg::Procs(v)).await.is_err() {
+                break;
+            }
+        }
+        if units && tick % (if procs { 3 } else { 5 }) == 0 {
+            let Ok(v) = tokio::task::spawn_blocking(sys::units).await else { break };
+            if tx.send(ServerMsg::Units(v)).await.is_err() {
+                break;
+            }
+        }
+        tick += 1;
+        tokio::time::sleep(Duration::from_secs(if procs { 2 } else { 1 })).await;
+    }
 }
 
 fn watch_exit(s: Arc<Session>, events: broadcast::Sender<ServerMsg>) {

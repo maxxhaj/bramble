@@ -9,7 +9,10 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
+/// Oldest client version the server still talks to. v5 only appended
+/// variants, and v5 server messages go only to clients that ask for them.
+pub const MIN_VERSION: u16 = 4;
 pub const MAX_FRAME: usize = 16 << 20;
 const COMPRESS_OVER: usize = 512;
 
@@ -64,6 +67,30 @@ pub enum ClientMsg {
     /// Feedback on exact lines, sent to the task's lead as one message.
     Review { task: TaskId, notes: Vec<LineNote> },
     TaskAction { task: TaskId, action: TaskAction },
+
+    // ---- v5: low-level control of the machine ----
+    /// Opt in/out of the live lists. `Procs` comes every ~2 s and `Units`
+    /// every ~5 s, only while on, and only to this client.
+    Watch { procs: bool, units: bool },
+    /// Signal a process. Refused for other users' processes, pid 1 and the
+    /// server itself; protected names (sshd, tailscaled, herdr, brambled…)
+    /// need `force`. Answered with `Done` or `Error`.
+    Signal { pid: u32, signal: Sig, force: bool },
+    /// Start/stop/restart a unit. User units only; system units are read-only
+    /// (answered with `Error`). Answered with `Done`.
+    UnitAction { unit: String, scope: UnitScope, action: UnitOp },
+    /// Last `lines` journal lines of a unit; answered with `Journal`.
+    GetJournal { unit: String, scope: UnitScope, lines: u16 },
+    /// Answered with `Dir`.
+    ListDir { path: String },
+    /// Answered with `File`. Reads at most `max` bytes (server caps at 8 MiB).
+    ReadFile { path: String, max: u32 },
+    /// Write a whole file (atomic: temp file + rename). Only under $HOME, never
+    /// ~/.ssh. If `expect_mtime` is set and the file changed since, it's
+    /// refused so you don't clobber someone else's edit. Answered with `Wrote`.
+    WriteFile { path: String, data: Vec<u8>, expect_mtime: Option<i64> },
+    /// Make this client the size owner of a session (see `SizeOwner`).
+    TakeSize { session: SessionId },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -98,6 +125,22 @@ pub enum ServerMsg {
     TaskDiff { task: TaskId, files: Vec<FileDiff> },
     /// A run started because this device asked (so it can open it).
     RunStarted { run: RunId },
+
+    // ---- v5 (only sent to clients that sent the matching v5 request) ----
+    Procs(Vec<Proc>),
+    Units(Vec<Unit>),
+    Journal { unit: String, scope: UnitScope, lines: Vec<String> },
+    Dir { path: String, entries: Vec<DirEntry> },
+    /// `size` is the whole file; `truncated` when `data` is shorter.
+    File { path: String, data: Vec<u8>, size: u64, mtime: i64, truncated: bool },
+    Wrote { path: String, mtime: i64 },
+    /// A v5 action finished (`what` says which, e.g. "TERM 1234").
+    Done { what: String },
+    /// Who sets a session's size. Only the owner's `Resize` applies; others
+    /// see the owner's size in `Frame` and scale or scroll it. The owner is
+    /// the last client that typed into the session or sent `TakeSize`.
+    /// Sent to v5 clients subscribed to the session whenever it changes.
+    SizeOwner { session: SessionId, you: bool, device: String },
 }
 
 pub type RunId = u32;
@@ -235,6 +278,85 @@ pub enum TaskAction {
     Merge,
     /// Remove the worktree and branch.
     Discard,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sig {
+    Term,
+    Kill,
+    Stop,
+    Cont,
+    Int,
+    Hup,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitScope {
+    User,
+    System,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitOp {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Proc {
+    pub pid: u32,
+    pub ppid: u32,
+    pub user: String,
+    /// share of ONE core since the last sample (2.0 = two cores busy)
+    pub cpu: f32,
+    /// resident bytes
+    pub mem: u64,
+    /// R running, S sleeping, D disk, T stopped, Z zombie
+    pub state: char,
+    /// unix seconds
+    pub started_at: i64,
+    /// full command line (argv joined by spaces), or [comm] for kernel threads
+    pub command: String,
+    /// empty when not readable (other users)
+    pub cwd: String,
+    /// true when the server refuses to signal it (other user, pid 1, itself)
+    pub locked: bool,
+    /// true when a signal needs `force` (sshd, tailscaled, herdr, brambled…)
+    pub protected: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Unit {
+    pub name: String,
+    pub scope: UnitScope,
+    pub description: String,
+    /// loaded / not-found / masked
+    pub load: String,
+    /// active / inactive / failed / activating / deactivating
+    pub active: String,
+    /// running / exited / dead / auto-restart …
+    pub sub: String,
+    /// false for system units (read-only from bramble)
+    pub controllable: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Dir,
+    Link,
+    Other,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub mtime: i64,
+    /// unix permission bits, e.g. 0o644
+    pub mode: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

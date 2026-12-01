@@ -48,7 +48,7 @@ brambled records every session's frames, which costs little because it only stor
 - Each agent card has a mini timeline of tool calls you can jump into.
 
 ## Feel
-- Near-black `#0e0f13`, one berry accent `#c77dff`, and status colours used only for state.
+- **Caelestia** dark (caelestia-dots/cli `schemes/caelestia/default/dark.txt`): background `#0a0f0f`, panels `#0e1514` / `#192120`, text `#dce8e6`, one teal accent `#9bd0cc`. Status colours only for state: error `#fa746f`, positive `#34c359`. No purple anywhere.
 - Motion is physical and quick: a spring camera, 120 ms fades, and nothing bouncy.
 - No chrome. There is no menu bar, no tabs and no permanent sidebar. The Field *is* the UI, and the Line is the only control.
 - Every interaction reacts within one frame. The server sends state, so the client never waits to draw.
