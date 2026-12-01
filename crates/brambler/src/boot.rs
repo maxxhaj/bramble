@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
-use crate::view::{alpha, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, RED};
+use crate::view::{STEEL, alpha, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, RED};
 use crate::Brambler;
 
 pub struct Boot {
@@ -148,7 +148,7 @@ impl Brambler {
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .child(div().w_full().h(px(2.)).bg(rgb(LINE)).child(div().h_full().w(relative(frac)).bg(rgb(ACCENT))))
+                            .child(div().w_full().h(px(2.)).bg(rgb(LINE)).child(div().h_full().w(relative(frac)).bg(rgb(STEEL))))
                             .child(div().flex().justify_between().child(crate::view::label(&format!("vm link {}/{}", b.steps, TOTAL_STEPS), FAINT)).child(crate::view::label(if b.done_at.is_some() { "ready" } else { "booting" }, if b.done_at.is_some() { GREEN } else { AMBER }))),
                     )
                     .child(div().min_h(px(190.)).child(log))

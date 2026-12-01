@@ -5,7 +5,7 @@
 use bramble_proto::{ClientMsg, FileDiff, GitInfo, GitOp, TaskAction, TaskId, TaskState};
 use gpui_kit::*;
 
-use crate::view::{alpha, icon, keycap, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
+use crate::view::{STEEL, alpha, icon, keycap, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
 use crate::Brambler;
 
 #[derive(Default)]
@@ -205,7 +205,7 @@ impl Brambler {
             let (c, st) = match t.state {
                 TaskState::NeedsYou => (RED, "needs you"),
                 TaskState::Working => (AMBER, "working"),
-                _ => (ACCENT, "review"),
+                _ => (STEEL, "review"),
             };
             tasks = tasks.child(
                 div()
@@ -248,7 +248,7 @@ impl Brambler {
             .border_r_1()
             .border_color(rgb(LINE))
             .child(chips)
-            .child(div().flex().items_center().gap(px(8.)).child(icon("git-branch", 14., ACCENT)).child(div().text_size(px(12.)).text_color(rgb(FG)).child(branch)))
+            .child(div().flex().items_center().gap(px(8.)).child(icon("git-branch", 14., STEEL)).child(div().text_size(px(12.)).text_color(rgb(FG)).child(branch)))
             .child(actions)
             .child(label("CHANGES"))
             .child(files)

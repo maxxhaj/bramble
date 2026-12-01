@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use crate::launch::{valid_name, Place, Who};
 use crate::termview::Ask;
-use crate::view::{alpha, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, RED, UI};
+use crate::view::{STEEL, alpha, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, RED, UI};
 use crate::{Brambler, View};
 
 pub const SIDE: f32 = 300.0;
@@ -363,7 +363,7 @@ impl Brambler {
                     }))
                     .child(icon(if expanded { "chevron-down" } else { "chevron-right" }, 11., FAINT))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FG)).child(r.name.clone()))
-                    .children((running > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(ACCENT)).child(running.to_string())))
+                    .children((running > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(STEEL)).child(running.to_string())))
                     .children((r.dirty > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(AMBER)).child(format!("±{}", r.dirty))))
                     .child(tool(format!("sp-pw{i}"), "plus", false, format!("gp{i}")).on_click(cx.listener(move |this, _, _, cx| {
                         let i = this.repos.iter().position(|r| r.path == p2);

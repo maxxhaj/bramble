@@ -11,7 +11,7 @@ use gpui_kit::*;
 use gpui_webview::WebView;
 
 use crate::sys::Mode;
-use crate::view::{alpha, icon, keycap, ACCENT, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, UI};
+use crate::view::{STEEL, alpha, icon, keycap, ACCENT, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, UI};
 use crate::Brambler;
 
 pub struct Web {
@@ -214,7 +214,7 @@ impl Brambler {
                                     .child(div().min_w_0().truncate().text_color(rgb(FAINT)).child(format!("{}  ·  {}  ·  {ago}", a.kind, a.project)))
                                     .children((a.kind == "notebook").then(|| {
                                         let full = format!("~/work/{}", a.rel);
-                                        div().id(ElementId::Name(format!("w-j{i}").into())).flex_none().text_color(rgb(ACCENT)).child("jupyter").on_click(cx.listener(move |this, _, _, cx| {
+                                        div().id(ElementId::Name(format!("w-j{i}").into())).flex_none().text_color(rgb(STEEL)).child("jupyter").on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.open_jupyter(full.clone());
                                             cx.notify();

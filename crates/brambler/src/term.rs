@@ -41,16 +41,16 @@ impl Screen {
 
 /// Theme: moonlit steel.
 pub mod theme {
-    pub const BG: u32 = 0x0c0808;
-    pub const FG: u32 = 0xe3d6ca;
-    pub const MUTED: u32 = 0xad968c;
+    pub const BG: u32 = 0x070707;
+    pub const FG: u32 = 0xdcd6d0;
+    pub const MUTED: u32 = 0x9a938e;
     pub const ACCENT: u32 = 0xc8443d;
 }
 
 // Moonlit steel: red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x2a1a1a, 0xe0605a, 0x8fb67a, 0xd9a441, 0xc98f5f, 0xd48a8a, 0xb5a98a, 0xcdbfb3, //
-    0x6e5651, 0xff8a80, 0xa9d494, 0xf0c26a, 0xe0a878, 0xe6a3a3, 0xd8c9a3, 0xf4eae0,
+    0x2a2a2a, 0xe0605a, 0x8fb67a, 0xd9a441, 0xc98f5f, 0xd48a8a, 0xb5a98a, 0xcdbfb3, //
+    0x5e5955, 0xff8a80, 0xa9d494, 0xf0c26a, 0xe0a878, 0xe6a3a3, 0xd8c9a3, 0xf4eae0,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {

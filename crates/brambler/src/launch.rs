@@ -9,7 +9,7 @@ use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 
 use crate::termview::Ask;
-use crate::view::{alpha, icon, keycap, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
+use crate::view::{STEEL, alpha, icon, keycap, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
 use crate::Brambler;
 
 const MODELS: [&str; 4] = ["default", "opus", "sonnet", "haiku"];
@@ -137,6 +137,7 @@ impl Brambler {
                 self.launch.place = Place::At(cwd);
             }
         }
+        self.anim_gen += 1;
         self.new_menu = true;
         self.ask_worktrees();
     }
@@ -392,7 +393,7 @@ impl Brambler {
                         this.launch.worktrees.clear();
                         cx.notify();
                     }))
-                    .child(icon("plus", 13., ACCENT))
+                    .child(icon("plus", 13., STEEL))
                     .child(div().min_w_0().truncate().text_size(px(11.5)).text_color(rgb(FG)).child(match &clone {
                         Some(c) => format!("clone into ~/work/{c}"),
                         None => format!("new project ~/work/{filter}"),
@@ -621,7 +622,8 @@ impl Brambler {
                     .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(existing)
-                    .child(div().flex_1().min_h_0().flex().child(left).child(right)),
+                    .child(div().flex_1().min_h_0().flex().child(left).child(right))
+                    .with_animation(crate::fx::id("launch", self.anim_gen), crate::fx::ms(300, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px(TOPBAR + 30.0 + (1.0 - e) * 34.0))),
             )
     }
 }

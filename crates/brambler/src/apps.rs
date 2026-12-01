@@ -12,7 +12,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 
 use crate::sys::Mode;
-use crate::view::{alpha, icon, keycap, ACCENT, AMBER, BG, FAINT, FG, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
+use crate::view::{STEEL, alpha, icon, keycap, ACCENT, AMBER, BG, FAINT, FG, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
 use crate::Brambler;
 
 /// Bytes per transfer piece.
@@ -249,7 +249,7 @@ impl Brambler {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(icon(if t.up { "arrow-up" } else { "arrow-down" }, 13., ACCENT))
+                        .child(icon(if t.up { "arrow-up" } else { "arrow-down" }, 13., STEEL))
                         .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(rgb(FG)).child(name_of(&t.remote).to_string()))
                         .child(div().text_size(px(10.5)).text_color(rgb(MUTED)).child(format!("{:.0}%", part * 100.0)))
                         .child(div().id("xfer-cancel").cursor_pointer().child(icon("x", 12., MUTED)).on_click(cx.listener(|this, _, _, cx| {
@@ -257,7 +257,7 @@ impl Brambler {
                             cx.notify();
                         }))),
                 )
-                .child(div().h(px(3.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().w(relative(part)).bg(rgb(ACCENT))))
+                .child(div().h(px(3.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().w(relative(part)).bg(rgb(STEEL))))
                 .children((more > 0).then(|| div().text_size(px(9.5)).text_color(rgb(FAINT)).child(format!("{more} more waiting")))),
         )
     }

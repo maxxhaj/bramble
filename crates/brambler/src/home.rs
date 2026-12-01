@@ -9,7 +9,7 @@ use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
 use crate::sys::Mode;
-use crate::view::{alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, SLATE, TOPBAR, UI};
+use crate::view::{STEEL, alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, SLATE, TOPBAR, UI};
 use crate::Brambler;
 
 pub const HIST: usize = 90;
@@ -158,7 +158,7 @@ fn pulse(cpu: Vec<f32>, net: Vec<f32>, slide: f32) -> impl IntoElement {
                     window.paint_quad(fill(Bounds::new(point(b.origin.x, y), size(b.size.width, px(1.))), alpha(LINE, 0.5)));
                 }
                 let step = w / (HIST - 2) as f32;
-                for (data, color) in [(&net, AMBER), (&cpu, ACCENT)] {
+                for (data, color) in [(&net, AMBER), (&cpu, STEEL)] {
                     if data.len() < 2 {
                         continue;
                     }
@@ -254,7 +254,7 @@ impl Brambler {
         agents.sort_by_key(|t| (t.status != AgentStatus::NeedsYou, t.status != AgentStatus::Working, t.name.clone()));
         let need = agents.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
         let working = agents.iter().filter(|t| t.status == AgentStatus::Working).count();
-        let mood = if need > 0 { RED } else if working > 0 { AMBER } else { ACCENT };
+        let mood = if need > 0 { RED } else if working > 0 { AMBER } else { STEEL };
         let state = match (&self.conn, need, working) {
             (crate::Conn::Online, n, _) if n > 0 => format!("{n} agent{} waiting on you", if n == 1 { "" } else { "s" }),
             (crate::Conn::Online, _, w) if w > 0 => format!("{w} agent{} hunting", if w == 1 { "" } else { "s" }),
@@ -270,7 +270,7 @@ impl Brambler {
         } else {
             (((center_w - 18.0) / 2.0).min(180.0), 220.0)
         };
-        let cpu_gauge = dial(dial_size, a.cpu, if a.cpu > 0.9 { RED } else { ACCENT }, format!("{:.0}%", a.cpu * 100.0), "CPU", m.map_or("no data".into(), |m| format!("{} cores", m.cores)));
+        let cpu_gauge = dial(dial_size, a.cpu, if a.cpu > 0.9 { RED } else { STEEL }, format!("{:.0}%", a.cpu * 100.0), "CPU", m.map_or("no data".into(), |m| format!("{} cores", m.cores)));
         let mem_gauge = dial(dial_size, a.mem, if a.mem > 0.9 { RED } else { SLATE }, format!("{:.0}%", a.mem * 100.0), "MEMORY", m.map_or("no data".into(), |m| format!("{} of {}", human_bytes(m.mem_used), human_bytes(m.mem_total))));
         let to_procs = |id: &'static str, gauge: Div| -> Div {
             div().child(div().id(id).rounded_full().cursor_pointer().hover(|d| d.bg(alpha(ACCENT, 0.04))).child(gauge))
@@ -317,7 +317,7 @@ impl Brambler {
                     .font_family(MONO)
                     .text_size(px(11.))
                     .child(div().flex_1().min_w_0().truncate().text_color(rgb(MUTED)).child(exe))
-                    .child(div().w(px(52.)).h(px(3.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().w(relative(p.cpu.clamp(0.0, 1.0))).bg(rgb(ACCENT))))
+                    .child(div().w(px(52.)).h(px(3.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().w(relative(p.cpu.clamp(0.0, 1.0))).bg(rgb(STEEL))))
                     .child(div().w(px(36.)).flex().justify_end().text_color(rgb(FAINT)).child(format!("{:.0}%", p.cpu * 100.0))),
             );
         }
@@ -365,7 +365,7 @@ impl Brambler {
                     .items_center()
                     .gap(px(14.))
                     .child(heading("PULSE"))
-                    .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(ACCENT))).child("cpu"))
+                    .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(STEEL))).child("cpu"))
                     .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(AMBER))).child("network")),
             )
             .child(div().flex_1().min_h(px(48.)).child(pulse(series(&self.cpu_hist), series(&self.net_hist), slide)));
@@ -442,7 +442,7 @@ impl Brambler {
                     this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Claude)), None);
                     cx.notify();
                 }))
-                .child(icon("plus", 13., ACCENT))
+                .child(icon("plus", 13., STEEL))
                 .child("New"),
         );
 
@@ -464,7 +464,7 @@ impl Brambler {
             .bg(rgb(PANEL))
             .border_1()
             .border_color(if self.draft.is_empty() { alpha(LINE, 1.0) } else { alpha(ACCENT, 0.8) })
-            .child(svg().path("brand/ico/direwolf.svg").size(px(18.)).flex_none().text_color(rgb(ACCENT)))
+            .child(svg().path("brand/ico/direwolf.svg").size(px(18.)).flex_none().text_color(rgb(STEEL)))
             .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(rgb(FG)).child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)))
             .child(chip("k-kind", kind.to_string()).on_click(cx.listener(|this, _, _, cx| {
                 this.new_kind = if this.new_kind == AgentKind::Agy { AgentKind::Claude } else { AgentKind::Agy };
@@ -643,7 +643,7 @@ impl Brambler {
                     .bg(rgb(BG))
                     .border_1()
                     .border_color(rgb(LINE))
-                    .child(div().text_size(px(11.)).text_color(rgb(ACCENT)).child("$"))
+                    .child(div().text_size(px(11.)).text_color(rgb(STEEL)).child("$"))
                     .child(div().flex_1().min_w_0().text_size(px(11.)).child(gpui_kit::component::input::Input::new(&self.runner).appearance(false))),
             )
             .child(out);

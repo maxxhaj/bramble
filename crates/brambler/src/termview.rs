@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use crate::term::theme;
 use crate::termrender::{self, Painter};
-use crate::view::{alpha, hs, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, RED, TOPBAR, UI};
+use crate::view::{STEEL, alpha, hs, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, RED, TOPBAR, UI};
 use crate::{Brambler, Conn, View};
 
 const HEAD: f32 = 26.0;
@@ -673,7 +673,7 @@ impl Brambler {
                             this.send(ClientMsg::Scroll { session: id, offset: 0 });
                             cx.notify();
                         }))
-                        .child(icon("arrow-down", 11., ACCENT))
+                        .child(icon("arrow-down", 11., STEEL))
                         .child("back to live"),
                 );
             }

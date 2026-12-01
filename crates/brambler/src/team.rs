@@ -5,7 +5,7 @@
 use bramble_proto::{ClientMsg, TeamMessage};
 use gpui_kit::*;
 
-use crate::view::{alpha, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, TOPBAR, UI};
+use crate::view::{STEEL, alpha, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, TOPBAR, UI};
 use crate::{Brambler, View};
 
 pub const TEAM_W: f32 = 300.0;
@@ -161,7 +161,7 @@ impl Brambler {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().flex().items_center().gap(px(7.)).child(icon("users", 14., ACCENT)).child(div().text_size(px(12.)).text_color(rgb(FG)).child(format!("team {team}"))))
+                            .child(div().flex().items_center().gap(px(7.)).child(icon("users", 14., STEEL)).child(div().text_size(px(12.)).text_color(rgb(FG)).child(format!("team {team}"))))
                             .child(div().id("tm-hide").cursor_pointer().child(icon("x", 12., MUTED)).on_click(cx.listener(|this, _, _, cx| {
                                 this.team_hidden = true;
                                 cx.notify();

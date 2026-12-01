@@ -7,7 +7,7 @@ use bramble_proto::ClientMsg;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 
-use crate::view::{alpha, keycap, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
+use crate::view::{STEEL, alpha, keycap, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
 use crate::Brambler;
 
 const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
@@ -252,7 +252,7 @@ impl Brambler {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(PANEL_HI)))
                     .text_size(px(10.5))
-                    .child(div().w(px(46.)).flex_none().text_color(rgb(ACCENT)).child(METHODS[m]))
+                    .child(div().w(px(46.)).flex_none().text_color(rgb(STEEL)).child(METHODS[m]))
                     .child(div().min_w_0().truncate().text_color(rgb(MUTED)).child(url.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.client.method = m;
@@ -269,7 +269,7 @@ impl Brambler {
             Some(r) => {
                 let col = match r.status {
                     200..=299 => GREEN,
-                    300..=399 => ACCENT,
+                    300..=399 => STEEL,
                     400..=499 => AMBER,
                     _ => RED,
                 };

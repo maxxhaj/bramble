@@ -6,7 +6,7 @@ use bramble_proto::{ClientMsg, DirEntry, EntryKind, Proc, Sig, Unit, UnitOp, Uni
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::*;
 
-use crate::view::{alpha, hs, keycap, small_caps, th, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
+use crate::view::{STEEL, alpha, hs, keycap, small_caps, th, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
 use crate::Brambler;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -688,11 +688,11 @@ impl Brambler {
                         }
                         cx.notify();
                     }))
-                    .child(crate::view::icon(glyph, 13., if is_dir { ACCENT } else { FAINT }))
-                    .child(div().flex_1().truncate().text_color(rgb(if is_dir { ACCENT } else { FG })).child(name.clone()))
+                    .child(crate::view::icon(glyph, 13., if is_dir { STEEL } else { FAINT }))
+                    .child(div().flex_1().truncate().text_color(rgb(if is_dir { STEEL } else { FG })).child(name.clone()))
                     .child(div().w(px(56.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if is_dir || i == 0 { String::new() } else { size(*sz) }))
                     .child(div().w(px(36.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if i == 0 { String::new() } else { age(*mt) }))
-                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x6e5651)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x5e5955)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
             );
         }
 
@@ -766,7 +766,7 @@ impl Brambler {
                                 .flex()
                                 .h(px(19.))
                                 .whitespace_nowrap()
-                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x4a3633)).child(format!("{}", n + 1)))
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x3a3633)).child(format!("{}", n + 1)))
                                 .child(div().text_color(rgb(0xcdbfb3)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
                         );
                     }

@@ -27,15 +27,15 @@ EYE = "26,46 39,51 31,53"
 NOSE = "43,77 50,75 50,84 45,82"
 
 # three tones per screen, dark to light
-SCREENS = {
-    "home": ("#7a1d22", "#a8302f", "#d4594a"),
-    "live": ("#5e1619", "#86262a", "#b84a42"),
-    "git": ("#6e5226", "#9c7838", "#d0a95e"),
-    "files": ("#6e5226", "#9c7838", "#d0a95e"),
-    "procs": ("#8a3418", "#c05626", "#ee8a4e"),
-    "units": ("#6a1a1a", "#a02c28", "#d4584a"),
-    "web": ("#7a4a2a", "#a86e40", "#d99c68"),
-    "boot": ("#8a2a2a", "#c55a4e", "#f0cdbd"),
+SCREENS = {  # all neutral: the art is only a watermark
+    "home": ("#2c2c2c", "#444444", "#6a6a6a"),
+    "live": ("#262626", "#3a3a3a", "#585858"),
+    "git": ("#2c2c2c", "#444444", "#6a6a6a"),
+    "files": ("#2c2c2c", "#444444", "#6a6a6a"),
+    "procs": ("#2c2c2c", "#444444", "#6a6a6a"),
+    "units": ("#2c2c2c", "#444444", "#6a6a6a"),
+    "web": ("#2c2c2c", "#444444", "#6a6a6a"),
+    "boot": ("#3a3a3a", "#666666", "#aaaaaa"),
 }
 STRENGTH = {"live": 0.07, "boot": 0.40}  # terminals sit on Live; boot is the hero
 DEFAULT_STRENGTH = 0.13
@@ -43,7 +43,7 @@ DEFAULT_STRENGTH = 0.13
 
 def face(tones, strength, background=""):
     half = "".join(f'<polygon points="{p}" fill="{tones[t]}"/>' for t, p in FACETS)
-    half += "".join(f'<polygon points="{p}" fill="#0c0808"/>' for p in (EYE, NOSE))
+    half += "".join(f'<polygon points="{p}" fill="#070707"/>' for p in (EYE, NOSE))
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="800" height="800">'
         f'{background}<g opacity="{strength}">{half}<g transform="matrix(-1 0 0 1 100 0)">{half}</g></g></svg>\n'
@@ -52,7 +52,7 @@ def face(tones, strength, background=""):
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        open(sys.argv[1], "w").write(face(SCREENS["procs"], 1.0, '<rect width="100" height="100" fill="#0c0808"/>'))
+        open(sys.argv[1], "w").write(face(SCREENS["procs"], 1.0, '<rect width="100" height="100" fill="#070707"/>'))
     else:
         for name, tones in SCREENS.items():
             open(f"art-{name}.svg", "w").write(face(tones, STRENGTH.get(name, DEFAULT_STRENGTH)))

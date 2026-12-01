@@ -14,7 +14,7 @@ fn status_of(s: AgentStatus, agent: bool) -> (u32, &'static str) {
         (AgentStatus::Working, _) => (AMBER, "working"),
         (AgentStatus::Idle, true) => (GREEN, "idle"),
         (_, true) => (GREEN, "ready"),
-        _ => (0x6e5651, "shell"),
+        _ => (0x5e5955, "shell"),
     }
 }
 

@@ -13,6 +13,7 @@ mod launch;
 mod palette;
 mod radial;
 mod doc;
+mod fx;
 mod git;
 mod side;
 mod spaces;
@@ -110,6 +111,12 @@ struct Brambler {
     new_menu: bool,
     mouse: (f32, f32),
     radial: Option<radial::Radial>,
+    /// Bumped on every opening of a ring, launcher or palette so their motion plays again.
+    anim_gen: u32,
+    /// Bumped when the screen changes, and what the last one was.
+    screen_gen: u32,
+    last_screen: (sys::Mode, bool),
+    notice_n: u32,
     palette: Option<palette::Palette>,
     git: git::Git,
     commit_input: Entity<gpui_kit::component::input::InputState>,
@@ -367,6 +374,10 @@ impl Brambler {
             new_menu: false,
             mouse: (0.0, 0.0),
             radial: None,
+            anim_gen: 0,
+            screen_gen: 0,
+            last_screen: (sys::Mode::Work, false),
+            notice_n: 0,
             palette: None,
             git: git::Git::default(),
             commit_input,
@@ -481,6 +492,7 @@ impl Brambler {
 
     pub(crate) fn say(&mut self, err: bool, text: String) {
         self.notice = Some((err, text));
+        self.notice_n += 1;
         self.notice_at = std::time::Instant::now();
     }
 
@@ -1182,6 +1194,11 @@ impl Render for Brambler {
         if matches!(self.view, View::Term(_)) {
             self.fit_panes(window);
         }
+        let screen = (self.mode, self.mode == sys::Mode::Work && self.view == View::Board);
+        if screen != self.last_screen {
+            self.last_screen = screen;
+            self.screen_gen += 1;
+        }
         self.sync_team();
         if std::mem::take(&mut self.launch.focus) {
             self.launch.filter.update(cx, |s, cx| s.focus(window, cx));
@@ -1238,18 +1255,18 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xe9ddd1).into();
+    let mut sel: Hsla = rgb(0xe6e1dc).into();
     sel.a = 0.28;
-    t.colors.background = c(0x150d0d);
-    t.colors.foreground = c(0xe9ddd1);
-    t.colors.caret = c(0xe9ddd1);
+    t.colors.background = c(0x0e0e0e);
+    t.colors.foreground = c(0xe6e1dc);
+    t.colors.caret = c(0xe6e1dc);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x6e5651);
-    t.colors.input = c(0x351d1d);
-    t.colors.border = c(0x351d1d);
-    t.colors.ring = c(0xe9ddd1);
-    t.colors.primary = c(0xe9ddd1);
-    t.colors.accent = c(0x211313);
+    t.colors.muted_foreground = c(0x5e5955);
+    t.colors.input = c(0x262626);
+    t.colors.border = c(0x262626);
+    t.colors.ring = c(0xe6e1dc);
+    t.colors.primary = c(0xe6e1dc);
+    t.colors.accent = c(0x181818);
 }
 
 fn main() {

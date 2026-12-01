@@ -10,20 +10,23 @@ use crate::{Brambler, Conn, View};
 
 // Hades: near-black with a red cast, bone text, crimson as the one accent, bronze and gold
 // for ornament, laurel green for "fine". No blue, no purple.
-pub const BG: u32 = 0x0c0808;
-pub const FG: u32 = 0xe9ddd1;
-pub(crate) const PANEL: u32 = 0x150d0d;
-pub(crate) const PANEL_HI: u32 = 0x211313;
-pub(crate) const LINE: u32 = 0x351d1d;
-pub(crate) const MUTED: u32 = 0xad968c;
-pub(crate) const FAINT: u32 = 0x6e5651;
+pub const BG: u32 = 0x070707;
+pub const FG: u32 = 0xe6e1dc;
+pub(crate) const PANEL: u32 = 0x0e0e0e;
+pub(crate) const PANEL_HI: u32 = 0x181818;
+pub(crate) const LINE: u32 = 0x262626;
+pub(crate) const MUTED: u32 = 0x9a938e;
+pub(crate) const FAINT: u32 = 0x5e5955;
 pub(crate) const ACCENT: u32 = 0xc8443d; // crimson: focus, selection, primary action
 pub(crate) const GREEN: u32 = 0x8fb67a; // idle / live (laurel)
 pub(crate) const AMBER: u32 = 0xd9a441; // working (gold)
 pub(crate) const RED: u32 = 0xff6b3d; // needs you, errors (flame, so it stands out from the accent)
 pub(crate) const SLATE: u32 = 0xc98f5f; // memory (copper)
+/// Neutral bone-grey for things that are not focused: red is for focus only.
+pub(crate) const STEEL: u32 = 0xb9b2ac;
+#[allow(dead_code)]
 pub(crate) const GOLD: u32 = 0xc9a15b;
-pub(crate) const BRONZE: u32 = 0x6e5a36;
+pub(crate) const BRONZE: u32 = 0x3d3834;
 /// One nerdy face everywhere: Monaspace Krypton with Nerd Font icons (bundled, OFL).
 pub(crate) const MONO: &str = "Monaspace Krypton NF";
 pub(crate) const UI: &str = "Monaspace Krypton NF";
@@ -194,7 +197,9 @@ impl Brambler {
                         self.win_w,
                         self.win_h,
                     ))
-                    .child(div().absolute().top_0().left_0().size_full().child(body)),
+                    .child(div().absolute().top_0().left_0().size_full().child(body))
+                    // a new screen rises into place
+                    .with_animation(crate::fx::id("screen", self.screen_gen), crate::fx::ms(340, crate::fx::out_quint), |el, e| el.opacity(0.25 + 0.75 * e).top(px(TOPBAR + (1.0 - e) * 18.0))),
             )
             .child(self.topbar(cx));
         if self.side_w() > 0.0 {
@@ -256,7 +261,9 @@ impl Brambler {
                         this.notice = None;
                         cx.notify();
                     }))
-                    .child(text),
+                    .child(text)
+                    // slides in from the right edge with a little overshoot
+                    .with_animation(crate::fx::id("toast", self.notice_n), crate::fx::ms(320, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).right(px(14.0 - (1.0 - e) * 60.0))),
             );
         }
         if let Some(strip) = self.transfer_strip(cx) {
@@ -358,7 +365,7 @@ impl Brambler {
                                 }
                                 cx.notify();
                             }))
-                            .child(icon("plus", 12., ACCENT))
+                            .child(icon("plus", 12., STEEL))
                             .child("New"),
                     ),
             )

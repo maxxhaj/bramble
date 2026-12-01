@@ -7,7 +7,7 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::*;
 
 use crate::doc::{self, Inline, Mark, Md};
-use crate::view::{alpha, hs, ACCENT, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, RED};
+use crate::view::{STEEL, alpha, hs, ACCENT, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, RED};
 use crate::{Brambler, Conn, View};
 
 const SIZE: f32 = 13.0;
@@ -48,7 +48,7 @@ fn inline(i: &Inline) -> StyledText {
                 Mark::Bold => HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
                 Mark::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
                 Mark::Code => HighlightStyle { color: Some(hs(CODE)), ..Default::default() },
-                Mark::Link => HighlightStyle { color: Some(hs(ACCENT)), underline: Some(UnderlineStyle { thickness: px(1.), color: Some(alpha(ACCENT, 0.6)), wavy: false }), ..Default::default() },
+                Mark::Link => HighlightStyle { color: Some(hs(STEEL)), underline: Some(UnderlineStyle { thickness: px(1.), color: Some(alpha(ACCENT, 0.6)), wavy: false }), ..Default::default() },
             },
         )
     });
@@ -177,7 +177,7 @@ impl Brambler {
                 .flex()
                 .px(px(6.))
                 .py(px(2.))
-                .bg(rgb(0x1a1111))
+                .bg(rgb(0x121212))
                 .text_color(rgb(MUTED))
                 .child(div().w(px(16.)).flex_none().child(">"))
                 .child(div().flex_1().min_w_0().text_color(rgb(FG)).child(text.clone()))
@@ -289,7 +289,7 @@ impl Brambler {
             Block::TurnEnd { cost_usd, duration_ms } => mono()
                 .pl(px(22.))
                 .text_size(px(11.5))
-                .text_color(rgb(0x4a3633))
+                .text_color(rgb(0x3a3633))
                 .child(format!("done in {:.1}s · ${:.3}", *duration_ms as f32 / 1000.0, cost_usd))
                 .into_any_element(),
         })

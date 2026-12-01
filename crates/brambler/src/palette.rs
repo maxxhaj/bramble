@@ -5,7 +5,7 @@ use bramble_proto::{ClientMsg, SearchHit};
 use gpui_kit::*;
 
 use crate::sys::Mode;
-use crate::view::{alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, TOPBAR, UI};
+use crate::view::{STEEL, alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, TOPBAR, UI};
 use crate::{Brambler, View};
 
 #[derive(Default)]
@@ -54,6 +54,7 @@ pub fn fuzzy(q: &str, text: &str) -> Option<usize> {
 impl Brambler {
     pub(crate) fn open_palette(&mut self) {
         let root = self.repos.get(self.repo_pick).map(|r| r.path.clone()).unwrap_or_else(|| "~".into());
+        self.anim_gen += 1;
         self.palette = Some(Palette { root, ..Default::default() });
         self.drawer_open = false;
         self.new_menu = false;
@@ -285,11 +286,12 @@ impl Brambler {
                             .gap(px(10.))
                             .border_b_1()
                             .border_color(rgb(LINE))
-                            .child(icon("search", 17., ACCENT))
+                            .child(icon("search", 17., STEEL))
                             .child(div().text_size(px(13.)).text_color(rgb(if empty { FAINT } else { FG })).child(if empty { "go anywhere · ?text searches files · > runs a command".to_string() } else { p.query.clone() }))
                             .children((!empty).then(|| div().w(px(2.)).h(px(16.)).bg(rgb(ACCENT)))),
                     )
-                    .child(list),
+                    .child(list)
+                    .with_animation(crate::fx::id("pal", self.anim_gen), crate::fx::ms(280, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px(TOPBAR + 50.0 + (1.0 - e) * 30.0))),
             )
     }
 }
