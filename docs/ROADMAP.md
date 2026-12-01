@@ -19,7 +19,7 @@ Written 2026-12-01. One ordered path. Each step ships something usable before th
 
 **Not done:**
 - **There is no real code editor yet.** The Mac app has text inputs and tree-sitter colouring, but not Zed's editor, and the client doesn't use the LSP bridge yet.
-- Android app v0.1.6 (android/, CI .github/workflows/android.yml, GitHub release APK): rebuilt on the Mac design pack (docs/design/SPEC.md), phone/fold/tablet layouts, every Mac screen except the editor; screenshot tests from live VM data (android-shots workflow). Not yet device-tested.
+- Android app v0.1.9 (android/, CI .github/workflows/android.yml, GitHub release APK): Mac design pack (docs/design/SPEC.md), phone/fold/tablet layouts, every Mac screen except the editor, plus launcher (worktree/clone/team/model), workspace tree with long-press actions, cross-device restore (ws.last), file edit/save/blame/live reload/clipboard/chunked upload+download, Jupyter, project tasks, RTT. Screenshot tests from live VM data (android-shots). Not yet device-tested.
 - No browser, artifact viewer, debugger, port forwarding or extensions.
 
 ## The path
