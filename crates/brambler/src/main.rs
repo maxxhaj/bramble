@@ -1238,18 +1238,18 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xdbe2ea).into();
+    let mut sel: Hsla = rgb(0xe9ddd1).into();
     sel.a = 0.28;
-    t.colors.background = c(0x12161c);
-    t.colors.foreground = c(0xdbe2ea);
-    t.colors.caret = c(0xdbe2ea);
+    t.colors.background = c(0x150d0d);
+    t.colors.foreground = c(0xe9ddd1);
+    t.colors.caret = c(0xe9ddd1);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x5a6675);
-    t.colors.input = c(0x222a35);
-    t.colors.border = c(0x222a35);
-    t.colors.ring = c(0xdbe2ea);
-    t.colors.primary = c(0xdbe2ea);
-    t.colors.accent = c(0x1a2029);
+    t.colors.muted_foreground = c(0x6e5651);
+    t.colors.input = c(0x351d1d);
+    t.colors.border = c(0x351d1d);
+    t.colors.ring = c(0xe9ddd1);
+    t.colors.primary = c(0xe9ddd1);
+    t.colors.accent = c(0x211313);
 }
 
 fn main() {

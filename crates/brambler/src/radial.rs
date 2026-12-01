@@ -7,13 +7,11 @@ use gpui_kit::*;
 
 use crate::launch::Who;
 use crate::sys::Mode;
-use crate::view::{alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
+use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FAINT, FG, GOLD, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
 use crate::{Brambler, View};
 
 pub const RAIL: f32 = 62.0;
-const GOLD: u32 = 0xc9a15b;
-const BRONZE: u32 = 0x6e5a36;
-const ASH: u32 = 0x13110f;
+const ASH: u32 = 0x120a0a;
 const RING: f32 = 104.0;
 const SLOT: f32 = 58.0;
 
@@ -188,7 +186,7 @@ impl Brambler {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .bg(rgb(if on { 0x2a2013 } else { ASH }))
+                    .bg(rgb(if on { 0x2e1812 } else { ASH }))
                     .border_2()
                     .border_color(rgb(if on { GOLD } else { BRONZE }))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -202,7 +200,7 @@ impl Brambler {
                         this.radial_run(act, window, cx);
                         cx.notify();
                     }))
-                    .child(icon(ic, 24., if on { GOLD } else { 0xdbe2ea }))
+                    .child(icon(ic, 24., if on { GOLD } else { 0xe9ddd1 }))
                     .child(div().absolute().top(px(-4.)).left(px(-4.)).size(px(16.)).rounded_full().flex().items_center().justify_center().bg(rgb(ASH)).border_1().border_color(rgb(BRONZE)).text_size(px(9.)).text_color(rgb(GOLD)).child((i + 1).to_string()))
                     .children(busy.then(|| div().absolute().top(px(-3.)).right(px(-3.)).size(px(11.)).rounded_full().bg(rgb(RED)))),
             );
@@ -249,7 +247,7 @@ impl Brambler {
             .bg(rgb(ASH))
             .border_2()
             .border_color(rgb(GOLD))
-            .hover(|d| d.bg(rgb(0x2a2013)))
+            .hover(|d| d.bg(rgb(0x2e1812)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open_radial(Kind::Start);
@@ -269,7 +267,7 @@ impl Brambler {
             .pb(px(8.))
             .bg(alpha(PANEL, 0.97))
             .border_l_1()
-            .border_color(rgb(LINE))
+            .border_color(alpha(BRONZE, 0.6))
             .font_family(UI)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(plus)

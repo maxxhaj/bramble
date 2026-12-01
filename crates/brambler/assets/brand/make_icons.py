@@ -98,7 +98,7 @@ def svg(body):
 
 def sheet():
     tint = {"claude": "#d97757", "agy": "#5a9cf8"}
-    out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" width="900" height="900"><rect width="900" height="900" fill="#0b0d11"/>']
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" width="900" height="900"><rect width="900" height="900" fill="#0c0808"/>']
     for i, (name, body) in enumerate(ICONS.items()):
         x, y = 40 + (i % 4) * 215, 25 + (i // 4) * 190
         body = body.replace('"#fff"', f'"{tint.get(name, "#dbe2ea")}"')

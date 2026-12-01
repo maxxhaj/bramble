@@ -8,19 +8,22 @@ use gpui_kit::*;
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 
-// Moonlit steel: deep slate, silver text, one ice-blue accent; warm colours only for status.
-pub const BG: u32 = 0x0b0d11;
-pub const FG: u32 = 0xdbe2ea;
-pub(crate) const PANEL: u32 = 0x12161c;
-pub(crate) const PANEL_HI: u32 = 0x1a2029;
-pub(crate) const LINE: u32 = 0x222a35;
-pub(crate) const MUTED: u32 = 0x93a1b1;
-pub(crate) const FAINT: u32 = 0x5a6675;
-pub(crate) const ACCENT: u32 = 0x6fc3e8; // ice: focus, selection, primary action
-pub(crate) const GREEN: u32 = 0x74cfa0; // idle / live
-pub(crate) const AMBER: u32 = 0xe3b062; // working
-pub(crate) const RED: u32 = 0xee6f6a; // needs you, errors
-pub(crate) const SLATE: u32 = 0x7ea6f0; // memory
+// Hades: near-black with a red cast, bone text, crimson as the one accent, bronze and gold
+// for ornament, laurel green for "fine". No blue, no purple.
+pub const BG: u32 = 0x0c0808;
+pub const FG: u32 = 0xe9ddd1;
+pub(crate) const PANEL: u32 = 0x150d0d;
+pub(crate) const PANEL_HI: u32 = 0x211313;
+pub(crate) const LINE: u32 = 0x351d1d;
+pub(crate) const MUTED: u32 = 0xad968c;
+pub(crate) const FAINT: u32 = 0x6e5651;
+pub(crate) const ACCENT: u32 = 0xc8443d; // crimson: focus, selection, primary action
+pub(crate) const GREEN: u32 = 0x8fb67a; // idle / live (laurel)
+pub(crate) const AMBER: u32 = 0xd9a441; // working (gold)
+pub(crate) const RED: u32 = 0xff6b3d; // needs you, errors (flame, so it stands out from the accent)
+pub(crate) const SLATE: u32 = 0xc98f5f; // memory (copper)
+pub(crate) const GOLD: u32 = 0xc9a15b;
+pub(crate) const BRONZE: u32 = 0x6e5a36;
 /// One nerdy face everywhere: Monaspace Krypton with Nerd Font icons (bundled, OFL).
 pub(crate) const MONO: &str = "Monaspace Krypton NF";
 pub(crate) const UI: &str = "Monaspace Krypton NF";
@@ -314,7 +317,7 @@ impl Brambler {
             .font_family(UI)
             .bg(rgb(BG))
             .border_b_1()
-            .border_color(rgb(LINE))
+            .border_color(alpha(BRONZE, 0.6))
             .child(
                 div()
                     .flex()

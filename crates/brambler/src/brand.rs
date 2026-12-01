@@ -70,7 +70,7 @@ pub fn wolf_for(name: &str) -> Option<&'static str> {
 pub fn own_color(name: &str) -> Option<u32> {
     match name {
         "bot" => Some(0xd97757),
-        "sparkles" => Some(0x5a9cf8),
+        "sparkles" => Some(0xf0d9a0),
         _ => None,
     }
 }

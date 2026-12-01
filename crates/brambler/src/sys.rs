@@ -602,7 +602,7 @@ impl Brambler {
             Some((_, l)) if l.is_empty() => journal = journal.child(div().text_color(rgb(FAINT)).child("loading...")),
             Some((_, lines)) => {
                 for l in lines.iter().rev().take(300).rev() {
-                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xf58c88 } else { MUTED };
+                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xff8a80 } else { MUTED };
                     journal = journal.child(div().whitespace_nowrap().text_color(rgb(c)).child(l.clone()));
                 }
             }
@@ -692,7 +692,7 @@ impl Brambler {
                     .child(div().flex_1().truncate().text_color(rgb(if is_dir { ACCENT } else { FG })).child(name.clone()))
                     .child(div().w(px(56.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if is_dir || i == 0 { String::new() } else { size(*sz) }))
                     .child(div().w(px(36.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if i == 0 { String::new() } else { age(*mt) }))
-                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x5a6675)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x6e5651)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
             );
         }
 
@@ -766,8 +766,8 @@ impl Brambler {
                                 .flex()
                                 .h(px(19.))
                                 .whitespace_nowrap()
-                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x3b4553)).child(format!("{}", n + 1)))
-                                .child(div().text_color(rgb(0xc3ccd6)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x4a3633)).child(format!("{}", n + 1)))
+                                .child(div().text_color(rgb(0xcdbfb3)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
                         );
                     }
                     if f.truncated {
