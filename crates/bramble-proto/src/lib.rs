@@ -11,6 +11,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// ALPN for the QUIC (iroh) transport. The stream carries the same frames as the unix socket.
 pub const ALPN: &[u8] = b"bramble/1";
+/// Port tunnel (paired devices only): every bi stream starts with the VM
+/// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
+pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
 pub const VERSION: u16 = 13;
 /// Oldest client version the server still talks to. v5/v6 only appended

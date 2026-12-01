@@ -153,7 +153,7 @@ pub fn server_id() -> Result<EndpointId> {
 pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<()> {
     let ep = Endpoint::builder(presets::N0)
         .secret_key(load_key("server.key")?)
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(vec![ALPN.to_vec(), bramble_proto::ALPN_FWD.to_vec()])
         .bind()
         .await
         .context("bind iroh endpoint")?;
@@ -166,6 +166,9 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
                 Err(e) => return eprintln!("quic: handshake failed: {e:#}"),
             };
             let id = conn.remote_id().to_string();
+            if conn.alpn() == bramble_proto::ALPN_FWD {
+                return forward(conn, id).await;
+            }
             let paired = devices().iter().any(|(d, _)| *d == id);
             match conn.accept_bi().await {
                 Ok((send, mut recv)) => {
@@ -211,4 +214,35 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
         });
     }
     Ok(())
+}
+
+/// Port tunnel: each bi stream is one TCP connection to a VM loopback port.
+async fn forward(conn: iroh::endpoint::Connection, id: String) {
+    if !devices().iter().any(|(d, _)| *d == id) {
+        conn.close(1u32.into(), b"not paired");
+        return;
+    }
+    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+        tokio::spawn(async move {
+            let mut p = [0u8; 2];
+            if recv.read_exact(&mut p).await.is_err() {
+                return;
+            }
+            let port = u16::from_be_bytes(p);
+            let Ok(tcp) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+                let _ = send.reset(2u32.into());
+                return;
+            };
+            let (mut tr, mut tw) = tcp.into_split();
+            let up = async {
+                let _ = tokio::io::copy(&mut recv, &mut tw).await;
+                let _ = tokio::io::AsyncWriteExt::shutdown(&mut tw).await;
+            };
+            let down = async {
+                let _ = tokio::io::copy(&mut tr, &mut send).await;
+                let _ = send.finish();
+            };
+            tokio::join!(up, down);
+        });
+    }
 }

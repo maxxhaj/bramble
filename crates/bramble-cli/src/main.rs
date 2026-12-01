@@ -121,6 +121,11 @@ async fn main() -> Result<()> {
         println!("{}", device_key()?.public());
         return Ok(());
     }
+    // forward VMPORT [LOCALPORT]: open the VM's 127.0.0.1:VMPORT here on
+    // 127.0.0.1:LOCALPORT (default same) over QUIC (needs BRAMBLE_QUIC).
+    if args.first().map(|s| s.as_str()) == Some("forward") {
+        return forward(&args[1..]).await;
+    }
     let (mut r, mut w, _child) = connect(ssh.as_deref()).await?;
     write_msg(
         &mut w,
@@ -874,4 +879,44 @@ fn draw_row(out: &mut impl Write, y: u16, row: &Row) -> Result<()> {
     }
     queue!(out, SetAttribute(Attribute::Reset))?;
     Ok(())
+}
+
+async fn forward(args: &[String]) -> Result<()> {
+    let vm: u16 = args.first().context("usage: bramble forward VMPORT [LOCALPORT]")?.parse()?;
+    let local: u16 = match args.get(1) {
+        Some(p) => p.parse()?,
+        None => vm,
+    };
+    let server: iroh::EndpointId = std::env::var("BRAMBLE_QUIC")
+        .context("forward needs BRAMBLE_QUIC=<server id>")?
+        .parse()
+        .context("BRAMBLE_QUIC")?;
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+        .secret_key(device_key()?)
+        .bind()
+        .await?;
+    let conn = ep.connect(server, bramble_proto::ALPN_FWD).await.context("quic connect")?;
+    let l = tokio::net::TcpListener::bind(("127.0.0.1", local)).await.with_context(|| format!("bind 127.0.0.1:{local}"))?;
+    eprintln!("forwarding http://127.0.0.1:{local} -> VM 127.0.0.1:{vm}");
+    loop {
+        let (tcp, _) = l.accept().await?;
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            let Ok((mut send, mut recv)) = conn.open_bi().await else { return };
+            use tokio::io::AsyncWriteExt;
+            if send.write_all(&vm.to_be_bytes()).await.is_err() {
+                return;
+            }
+            let (mut tr, mut tw) = tcp.into_split();
+            let up = async {
+                let _ = tokio::io::copy(&mut tr, &mut send).await;
+                let _ = send.finish();
+            };
+            let down = async {
+                let _ = tokio::io::copy(&mut recv, &mut tw).await;
+                let _ = tw.shutdown().await;
+            };
+            tokio::join!(up, down);
+        });
+    }
 }
