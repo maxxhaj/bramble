@@ -84,6 +84,8 @@ private fun Dial(compact: Boolean) {
 /** 270° ring like the Mac's, value in the middle. */
 @Composable
 private fun Gauge(pct: Float, label: String, sub: String, size: Dp, color: androidx.compose.ui.graphics.Color) {
+  // the detail line sits under the ring: inside it, "3.8 G of 23.4 G" ran into the arc on narrow phones
+  Column(horizontalAlignment = Alignment.CenterHorizontally) {
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val sw = size.toPx() * .035f
@@ -106,9 +108,10 @@ private fun Gauge(pct: Float, label: String, sub: String, size: Dp, color: andro
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             T("${pct.toInt()}%", H.FG, (size.value / 5.5f).sp, FontWeight.Light)
             T(label.uppercase(), if (label == "memory") H.COPPER else H.STEEL, 9.5.sp, FontWeight.SemiBold)
-            T(sub, H.FAINT, 9.sp)
         }
     }
+    T(sub, H.FAINT, 10.sp, modifier = Modifier.widthIn(max = size + 24.dp), maxLines = 1)
+  }
 }
 
 @Composable
