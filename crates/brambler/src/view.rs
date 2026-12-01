@@ -297,7 +297,6 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(svg().path("brand/ico/wolf-howl.svg").size(px(17.)).text_color(rgb(ACCENT)))
                     .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FG)).child("bramble"))
                     .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("/ {place}"))),
             )

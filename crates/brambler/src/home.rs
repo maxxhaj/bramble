@@ -13,6 +13,10 @@ use crate::view::{alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG
 use crate::Brambler;
 
 pub const HIST: usize = 90;
+const PAD: f32 = 14.0;
+const GAP: f32 = 10.0;
+/// Space the floating dock covers at the bottom.
+const DOCK_ROOM: f32 = 76.0;
 
 /// Displayed values chase the real ones, so dials sweep instead of snapping.
 #[derive(Default)]
@@ -205,6 +209,11 @@ pub fn rate(bps: u64) -> String {
     }
 }
 
+/// A quiet framed block; the layout decides how big it is.
+fn panel() -> Div {
+    div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(10.)).bg(alpha(PANEL, 0.82)).border_1().border_color(rgb(LINE)).overflow_hidden()
+}
+
 fn heading(text: &'static str) -> Div {
     div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FAINT)).child(text)
 }
@@ -212,7 +221,7 @@ fn heading(text: &'static str) -> Div {
 fn stat(name: &'static str, value: String, sub: String) -> Div {
     div()
         .flex_1()
-        .min_w(px(110.))
+        .min_w(px(78.))
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -231,8 +240,11 @@ impl Brambler {
 
     pub(crate) fn home(&self, cx: &mut Context<Self>) -> Div {
         let t = self.started.elapsed().as_secs_f32();
-        let narrow = self.win_w < 1060.0;
-        let tall = self.win_h - TOPBAR;
+        // wide: three columns that fill the window; otherwise one scrolling stack
+        let avail = self.win_h - TOPBAR - 12.0 - DOCK_ROOM;
+        let wide = self.win_w >= 1120.0 && avail >= 560.0;
+        let side_w = (self.win_w * 0.24).clamp(280.0, 380.0);
+        let center_w = if wide { self.win_w - 2.0 * PAD - 2.0 * side_w - 2.0 * GAP } else { self.win_w - 2.0 * PAD };
         let host = if self.server.is_empty() { self.host.clone() } else { self.server.clone() };
 
         let mut agents: Vec<_> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
@@ -249,8 +261,12 @@ impl Brambler {
 
         let m = self.machine.as_ref();
         let a = &self.anim;
-        let dial_size = if narrow { ((self.win_w - 90.0) / 2.0).min(180.0) } else { ((tall - 470.0) * 0.8).clamp(150.0, 200.0) };
-        let core_size = if narrow { 220.0 } else { (tall - 480.0).clamp(220.0, 300.0) };
+        let (dial_size, core_size) = if wide {
+            let core = (avail * 0.34).clamp(190.0, 300.0);
+            (((center_w - core - 24.0) / 2.0).clamp(110.0, core * 0.68), core)
+        } else {
+            (((center_w - 18.0) / 2.0).min(180.0), 220.0)
+        };
         let cpu_gauge = dial(dial_size, a.cpu, if a.cpu > 0.9 { RED } else { ACCENT }, format!("{:.0}%", a.cpu * 100.0), "CPU", m.map_or("no data".into(), |m| format!("{} cores", m.cores)));
         let mem_gauge = dial(dial_size, a.mem, if a.mem > 0.9 { RED } else { SLATE }, format!("{:.0}%", a.mem * 100.0), "MEMORY", m.map_or("no data".into(), |m| format!("{} of {}", human_bytes(m.mem_used), human_bytes(m.mem_total))));
         let to_procs = |id: &'static str, gauge: Div| -> Div {
@@ -278,7 +294,7 @@ impl Brambler {
         // ── left and right wings
         let mut top: Vec<_> = self.sys.procs.iter().collect();
         top.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
-        let mut procs = div().w_full().max_w(px(270.)).flex().flex_col().gap(px(3.)).child(heading("BUSIEST PROCESSES"));
+        let mut procs = panel().child(heading("BUSIEST PROCESSES"));
         for p in top.iter().take(4) {
             let pid = p.pid;
             let exe = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
@@ -302,8 +318,8 @@ impl Brambler {
                     .child(div().w(px(36.)).flex().justify_end().text_color(rgb(FAINT)).child(format!("{:.0}%", p.cpu * 100.0))),
             );
         }
-        let mut feed = div().w_full().max_w(px(270.)).flex().flex_col().gap(px(3.)).child(heading("RECENT"));
-        for (k, (when, color, text)) in self.events.iter().take(4).enumerate() {
+        let mut feed = panel().child(heading("RECENT"));
+        for (k, (when, color, text)) in self.events.iter().take(3).enumerate() {
             let ago = (t - when).max(0.0) as u64;
             let ago = if ago < 60 { format!("{ago}s") } else { format!("{}m", ago / 60) };
             feed = feed.child(
@@ -318,20 +334,14 @@ impl Brambler {
                     .child(div().flex_none().text_color(rgb(FAINT)).child(ago)),
             );
         }
-        let wing = |dial: Div, list: Div| div().flex_1().min_w_0().flex().flex_col().items_center().justify_center().gap(px(18.)).child(dial).child(list);
-        let hero = if narrow {
-            div().flex().flex_col().items_center().gap(px(14.)).child(heart).child(div().flex().gap(px(18.)).child(cpu_dial).child(mem_dial))
-        } else {
-            div().flex().items_center().gap(px(10.)).child(wing(cpu_dial, procs)).child(heart).child(wing(mem_dial, feed))
-        };
-
         // ── numbers strip
         let (rx, tx) = self.net_rate.unwrap_or((0, 0));
         let strip = div()
             .flex()
+            .flex_none()
             .flex_wrap()
-            .gap(px(18.))
-            .py(px(10.))
+            .gap(px(12.))
+            .py(px(8.))
             .border_t_1()
             .border_b_1()
             .border_color(rgb(LINE))
@@ -344,10 +354,8 @@ impl Brambler {
         // ── pulse
         let slide = self.sampled.map_or(1.0, |s| (s.elapsed().as_secs_f32() / 2.0).min(1.0));
         let series = |q: &VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
-        let graph = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
+        let graph = panel()
+            .gap(px(6.))
             .child(
                 div()
                     .flex()
@@ -357,10 +365,12 @@ impl Brambler {
                     .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(ACCENT))).child("cpu"))
                     .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(AMBER))).child("network")),
             )
-            .child(div().h(px(92.)).child(pulse(series(&self.cpu_hist), series(&self.net_hist), slide)));
+            .child(div().flex_1().min_h(px(48.)).child(pulse(series(&self.cpu_hist), series(&self.net_hist), slide)));
 
         // ── the pack
-        let mut pack = div().flex().flex_wrap().gap(px(10.));
+        let cols = ((center_w + 8.0) / 208.0).floor().max(1.0);
+        let cell = ((center_w - (cols - 1.0) * 8.0) / cols).floor();
+        let mut pack = div().id("h-pack").flex().flex_none().flex_wrap().gap(px(8.)).max_h(px(3.0 * 52.0 + 2.0 * 8.0)).overflow_y_scroll();
         for (i, ag) in agents.iter().enumerate() {
             let (c, st) = match ag.status {
                 AgentStatus::NeedsYou => (RED, "needs you"),
@@ -376,8 +386,9 @@ impl Brambler {
                 div()
                     .id(ElementId::Name(format!("ha{i}").into()))
                     .relative()
-                    .w(px(230.))
-                    .h(px(60.))
+                    .flex_none()
+                    .w(px(cell))
+                    .h(px(52.))
                     .px(px(12.))
                     .flex()
                     .items_center()
@@ -408,10 +419,12 @@ impl Brambler {
         pack = pack.child(
             div()
                 .id("ha-new")
-                .h(px(60.))
-                .px(px(18.))
+                .flex_none()
+                .w(px(cell))
+                .h(px(52.))
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(8.))
                 .rounded(px(10.))
                 .border_1()
@@ -438,6 +451,7 @@ impl Brambler {
         };
         let bar = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(10.))
             .pl(px(12.))
@@ -460,20 +474,9 @@ impl Brambler {
 
         // ── tools: projects, ports, a command console
         let card = |title: &'static str, note: String| -> Div {
-            div()
-                .flex_1()
-                .min_w(px(300.))
-                .h(px(238.))
-                .p(px(12.))
-                .flex()
-                .flex_col()
+            panel()
                 .gap(px(6.))
-                .rounded(px(12.))
-                .bg(alpha(PANEL, 0.88))
-                .border_1()
-                .border_color(rgb(LINE))
-                .overflow_hidden()
-                .child(div().flex().justify_between().child(heading(title)).child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(note)))
+                .child(div().flex().flex_none().justify_between().gap(px(8.)).child(heading(title)).child(div().min_w_0().truncate().text_size(px(10.)).text_color(rgb(FAINT)).child(note)))
         };
         let small = |id: String, ic: &'static str, on: bool| -> Stateful<Div> {
             div()
@@ -591,12 +594,14 @@ impl Brambler {
             let hint = if self.running.is_some() { "running..." } else if self.run_title.is_empty() { "output appears here" } else { "(no output)" };
             out = out.child(div().text_color(rgb(FAINT)).child(hint));
         }
-        let skip = self.run_out.len().saturating_sub(8);
+        let ports_h = (avail * 0.40).clamp(180.0, 320.0);
+        let console_rows = if wide { ((avail - ports_h - GAP - 140.0) / 15.0).max(4.0) as usize } else { 6 };
+        let skip = self.run_out.len().saturating_sub(console_rows);
         for row in self.run_out.iter().skip(skip) {
             out = out.child(div().flex_none().h(px(15.)).whitespace_nowrap().text_color(rgb(MUTED)).child(row.text()));
         }
         let mut chips = div().flex().flex_wrap().gap(px(5.));
-        for (i, cmd) in ["git status -sb", "git log --oneline -8", "df -h /", "free -h"].into_iter().enumerate() {
+        for (i, (label, cmd)) in [("status", "git status -sb"), ("log", "git log --oneline -8"), ("disk", "df -h /"), ("memory", "free -h")].into_iter().enumerate() {
             chips = chips.child(
                 div()
                     .id(ElementId::Name(format!("chip{i}").into()))
@@ -614,7 +619,7 @@ impl Brambler {
                         this.run_command(cmd.to_string());
                         cx.notify();
                     }))
-                    .child(cmd),
+                    .child(label),
             );
         }
         let repo_name = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
@@ -641,28 +646,46 @@ impl Brambler {
                 cx.notify();
             })).child("stop"));
         }
-        let tools = div().flex().flex_wrap().gap(px(12.)).child(projects).child(ports).child(console);
-
-        div().size_full().font_family(UI).child(
-            div().id("home").size_full().overflow_y_scroll().child(
-                div()
-                    .w_full()
-                    .max_w(px(1240.))
-                    .mx_auto()
-                    .px(px(if narrow { 16. } else { 28. }))
-                    .pt(px(12.))
-                    .pb(px(86.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(hero)
-                    .child(pack)
-                    .child(bar)
-                    .child(tools)
-                    .child(strip)
-                    .child(graph),
-            ),
-        )
+        // ── the layout
+        let dials = |left: Div, mid: Div, right: Div| div().flex().flex_none().items_center().justify_between().child(left).child(mid).child(right);
+        let body = if wide {
+            let column = || div().flex().flex_col().gap(px(GAP)).h_full().min_h_0();
+            let left = column().w(px(side_w)).flex_none().child(projects.flex_1().min_h_0()).child(procs.flex_none()).child(feed.flex_none());
+            let center = column()
+                .flex_1()
+                .min_w_0()
+                .child(dials(cpu_dial, heart, mem_dial))
+                .child(strip)
+                .child(pack)
+                .child(bar)
+                .child(graph.flex_1().min_h_0());
+            let right = column().w(px(side_w)).flex_none().child(console.flex_1().min_h_0()).child(ports.h(px(ports_h)).flex_none());
+            div().size_full().flex().gap(px(GAP)).px(px(PAD)).pt(px(12.)).pb(px(DOCK_ROOM)).child(left).child(center).child(right).into_any_element()
+        } else {
+            let tool = |d: Div| d.flex_1().min_w(px(280.)).h(px(238.));
+            div()
+                .id("home")
+                .size_full()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(GAP))
+                        .px(px(PAD))
+                        .pt(px(12.))
+                        .pb(px(DOCK_ROOM + 10.0))
+                        .child(div().flex().justify_center().child(heart))
+                        .child(div().flex().justify_center().gap(px(18.)).child(cpu_dial).child(mem_dial))
+                        .child(strip)
+                        .child(pack)
+                        .child(bar)
+                        .child(div().flex().flex_wrap().gap(px(GAP)).child(tool(projects)).child(tool(console)).child(tool(ports)).child(tool(procs)).child(tool(feed)))
+                        .child(graph.h(px(140.))),
+                )
+                .into_any_element()
+        };
+        div().size_full().font_family(UI).child(body)
     }
 
     /// Redraw at ~30 fps while Home is on screen (and ease the dials).
