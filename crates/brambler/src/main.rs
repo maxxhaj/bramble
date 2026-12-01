@@ -4,6 +4,7 @@
 
 mod cc;
 mod demo;
+mod home;
 mod doc;
 mod side;
 mod sys;
@@ -469,7 +470,7 @@ impl Brambler {
                     Some(repo) => {
                         let title: String = text.lines().next().unwrap_or("").chars().take(70).collect();
                         self.send(ClientMsg::NewTask { repo, title, prompt: text, kind: self.new_kind });
-                        self.say(false, format!("starting a {} task…", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }));
+                        self.say(false, format!("starting a {} task...", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }));
                     }
                     None => {
                         self.say(true, "No repository known yet. Waiting for the server's repo list.".into());
@@ -695,10 +696,10 @@ impl Render for Brambler {
         self.win_w = f32::from(window.viewport_size().width);
         self.win_h = f32::from(window.viewport_size().height);
         let ph = match self.view {
-            View::Run(r) if self.pending_ask(r).is_some() => "↑↓ choose · ↵ or 1–9 answers · or type what to do instead".to_string(),
+            View::Run(r) if self.pending_ask(r).is_some() => "up/down choose · enter or 1-9 answers · or type what to do instead".to_string(),
             View::Run(r) if self.runs.iter().any(|x| x.id == r && x.status == AgentStatus::Working) => "type to queue a message · esc interrupts".to_string(),
-            View::Run(_) => "Reply…  (↵ send · ⇧↵ newline)".to_string(),
-            _ => format!("Describe the work for {}…  (↵ starts it in its own worktree)", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }),
+            View::Run(_) => "Reply...  (enter send · shift+enter newline)".to_string(),
+            _ => format!("Describe the work for {}...  (enter starts it in its own worktree)", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }),
         };
         if ph != self.placeholder {
             self.placeholder = ph.clone();
@@ -763,24 +764,26 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0x41f7d0).into();
+    let mut sel: Hsla = rgb(0xff4f8b).into();
     sel.a = 0.28;
-    t.colors.background = c(0x0e1514);
-    t.colors.foreground = c(0xdce8e6);
-    t.colors.caret = c(0x41f7d0);
+    t.colors.background = c(0x161214);
+    t.colors.foreground = c(0xf7eef0);
+    t.colors.caret = c(0xff4f8b);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x6d7876);
-    t.colors.input = c(0x242e2d);
-    t.colors.border = c(0x242e2d);
-    t.colors.ring = c(0x41f7d0);
-    t.colors.primary = c(0x41f7d0);
-    t.colors.accent = c(0x192120);
+    t.colors.muted_foreground = c(0x806d72);
+    t.colors.input = c(0x2b2326);
+    t.colors.border = c(0x2b2326);
+    t.colors.ring = c(0xff4f8b);
+    t.colors.primary = c(0xff4f8b);
+    t.colors.accent = c(0x221a1d);
 }
 
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
+        // the pixel display font ships inside the app (OFL, see assets/fonts)
+        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/DepartureMono-Regular.otf").as_slice())]);
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

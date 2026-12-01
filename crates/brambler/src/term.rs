@@ -72,24 +72,19 @@ impl Screen {
     }
 }
 
-/// Theme: Caelestia (default, dark).
+/// Theme: Sakura Arcade.
 pub mod theme {
-    pub const BG: u32 = 0x070b0b;
-    pub const PANEL: u32 = 0x0e1514;
-    pub const PANEL_HI: u32 = 0x192120;
-    pub const LINE: u32 = 0x242e2d;
-    pub const FG: u32 = 0xdce8e6;
-    pub const MUTED: u32 = 0xa2adac;
-    pub const ACCENT: u32 = 0x41f7d0; // Caelestia neon
-    pub const GREEN: u32 = 0x34c359;
-    pub const AMBER: u32 = 0xe3e4c5;
-    pub const RED: u32 = 0xfa746f;
+    pub const BG: u32 = 0x0d0b0c;
+    pub const FG: u32 = 0xf2e8ea;
+    pub const MUTED: u32 = 0xbfaeb3;
+    pub const LINE: u32 = 0x2b2326;
+    pub const ACCENT: u32 = 0xff4f8b;
 }
 
-// Caelestia dark: teal-tinted greys, soft blues. Red/green/yellow keep their hue so diffs and errors stay readable.
+// Sakura Arcade: red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x343434, 0xfa746f, 0x56e2c0, 0xe3e4c5, 0x57cdda, 0x7aaee9, 0x83d8c9, 0xcddcd3, //
-    0x6d7876, 0xff9993, 0x41f7d0, 0xf1f3e5, 0xa3c8c3, 0xa2c0f7, 0x8bedd9, 0xffffff,
+    0x2b2326, 0xff6b4a, 0x4ff0c1, 0xffd84d, 0x5cc8ff, 0xff4f8b, 0x7ef9ff, 0xe9dde0, //
+    0x806d72, 0xff8f73, 0x8bffd9, 0xffe68a, 0x8fdbff, 0xff86b0, 0xb0fbff, 0xffffff,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {

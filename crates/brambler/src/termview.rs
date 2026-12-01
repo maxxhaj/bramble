@@ -7,7 +7,7 @@ use bramble_proto::{AgentStatus, ClientMsg, SessionId, Style};
 use gpui_kit::*;
 
 use crate::term::{self, theme};
-use crate::view::{alpha, hs, ACCENT, DISPLAY, FAINT, LINE, MONO, MUTED, PAD, RED, STATUS, TOPBAR};
+use crate::view::{alpha, hs, ACCENT, AMBER, DISPLAY, FAINT, LINE, MONO, MUTED, PAD, RED, STATUS, TOPBAR};
 use crate::{Brambler, Conn, View};
 
 const HEAD: f32 = 26.0;
@@ -237,8 +237,8 @@ impl Brambler {
     fn pane_body(&self, id: SessionId, focused: bool) -> Div {
         let Some(screen) = self.screens.get(&id) else {
             return div().p(px(PAD)).font_family(MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(match &self.conn {
-                Conn::Online => "attaching…".to_string(),
-                _ => format!("waiting for {}…", self.host),
+                Conn::Online => "attaching...".to_string(),
+                _ => format!("waiting for {}...", self.host),
             });
         };
         let (cw, lh) = self.cell;
@@ -294,21 +294,21 @@ impl Brambler {
             _ => None,
         };
         let (ox, oy) = (self.left_w(), TOPBAR);
-        let mut root = div().flex_1().min_w_0().h_full().relative().bg(rgb(0x070b0b));
+        let mut root = div().flex_1().min_w_0().h_full().relative().bg(rgb(0x0d0b0c));
         for (n, (id, x, y, w, h)) in self.pane_rects().into_iter().enumerate() {
             let focused = focus == Some(id);
             let (name, cwd, status, agent) = self.pane_meta(id);
             let border = match status {
                 Some(AgentStatus::NeedsYou) => hs(RED),
-                Some(AgentStatus::Working) if !focused => alpha(ACCENT, 0.55),
+                Some(AgentStatus::Working) if !focused => alpha(AMBER, 0.6),
                 _ if focused => hs(ACCENT),
                 _ => hs(LINE),
             };
             let (dot, st) = match status {
                 Some(AgentStatus::NeedsYou) => (RED, "needs you"),
-                Some(AgentStatus::Working) => (ACCENT, "working"),
-                Some(AgentStatus::Idle) if agent => (0x34c359, "idle"),
-                _ => (0x6d7876, if agent { "ready" } else { "shell" }),
+                Some(AgentStatus::Working) => (AMBER, "working"),
+                Some(AgentStatus::Idle) if agent => (0x4ff0c1, "idle"),
+                _ => (0x806d72, if agent { "ready" } else { "shell" }),
             };
             let size = self.screens.get(&id).map(|s| format!("{}×{}", s.cols, s.rows)).unwrap_or_default();
             let lead = n == 0 && self.panes.len() > 1 && !self.zoom;
@@ -319,7 +319,7 @@ impl Brambler {
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(if focused { hs(0x111a19) } else { hs(0x0b1010) })
+                .bg(if focused { hs(0x1c1517) } else { hs(0x110e0f) })
                 .border_b_1()
                 .border_color(rgb(LINE))
                 .font_family(MONO)
@@ -331,10 +331,10 @@ impl Brambler {
                         .gap(px(8.))
                         .min_w_0()
                         .child(div().size(px(7.)).bg(rgb(dot)))
-                        .child(div().truncate().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(15.)).text_color(rgb(if focused { 0xffffff } else { 0xb9c4c2 })).child(name.to_uppercase()))
-                        .children(lead.then(|| div().px(px(4.)).bg(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(0x041210)).child("LEAD")))
+                        .child(div().truncate().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(15.)).text_color(rgb(if focused { 0xffffff } else { 0xd9cbcf })).child(name.to_uppercase()))
+                        .children(lead.then(|| div().px(px(4.)).bg(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(0x1a0610)).child("LEAD")))
                         .child(div().text_color(rgb(if status == Some(AgentStatus::NeedsYou) { RED } else { FAINT })).child(st))
-                        .child(div().truncate().text_color(rgb(0x4a5453)).child(cwd)),
+                        .child(div().truncate().text_color(rgb(0x5e4f53)).child(cwd)),
                 )
                 .child(
                     div()
@@ -342,32 +342,31 @@ impl Brambler {
                         .items_center()
                         .gap(px(10.))
                         .text_color(rgb(FAINT))
-                        .children((n < 9).then(|| div().child(format!("⌘{}", n + 1))))
+                        .children((n < 9).then(|| div().child(format!("cmd+{}", n + 1))))
                         .child(div().child(size))
                         .child(
                             div()
                                 .id(ElementId::Name(format!("zoom{id}").into()))
                                 .cursor_pointer()
-                                .hover(|d| d.text_color(rgb(0xf6faf9)))
+                                .hover(|d| d.text_color(rgb(0xffffff)))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.view = View::Term(id);
                                     this.zoom = !this.zoom;
                                     cx.notify();
                                 }))
-                                .child(if self.zoom { "⤡" } else { "⤢" }),
+                                .child(crate::view::icon(if self.zoom { "minimize-2" } else { "maximize-2" }, 13., FAINT)),
                         )
                         .child(
                             div()
                                 .id(ElementId::Name(format!("close{id}").into()))
                                 .cursor_pointer()
-                                .hover(|d| d.text_color(rgb(RED)))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.close_pane(id);
                                     cx.notify();
                                 }))
-                                .child("×"),
+                                .child(crate::view::icon("x", 14., FAINT)),
                         ),
                 );
             root = root.child(
@@ -404,19 +403,19 @@ impl Brambler {
                         .top(px(y - oy + h - 34.))
                         .px(px(8.))
                         .py(px(3.))
-                        .bg(rgb(0x192120))
+                        .bg(rgb(0x221a1d))
                         .border_1()
                         .border_color(rgb(ACCENT))
                         .font_family(MONO)
                         .text_size(px(11.))
-                        .text_color(rgb(0xf6faf9))
+                        .text_color(rgb(0xffffff))
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.send(ClientMsg::Scroll { session: id, offset: 0 });
                             cx.notify();
                         }))
-                        .child(format!("↓ live  −{off}")),
+                        .child(format!("down live  -{off}")),
                 );
             }
         }

@@ -104,7 +104,7 @@ pub fn fill(s: &mut Brambler) {
                 text: "I'll start with where a subscription learns that **new lines arrived**.\n\n- the offset is counted from the live bottom\n- so while you read history, every added line must raise it by the same amount\n\nThe change belongs in `Subscription::on_output`.".into(),
             },
             Block::Tool { id: "t1".into(), kind: "search".into(), title: "Search on_output".into(), detail: "crates/brambled".into(), state: ToolState::Done, output: "crates/brambled/src/session.rs:121\ncrates/brambled/src/main.rs:204".into(), diff: None },
-            Block::Tool { id: "t2".into(), kind: "read".into(), title: "Read session.rs".into(), detail: "lines 100–160".into(), state: ToolState::Done, output: String::new(), diff: None },
+            Block::Tool { id: "t2".into(), kind: "read".into(), title: "Read session.rs".into(), detail: "lines 100-160".into(), state: ToolState::Done, output: String::new(), diff: None },
             Block::Plan {
                 items: vec![
                     PlanItem { text: "Find where output reaches a subscription".into(), state: "completed".into() },
@@ -112,7 +112,7 @@ pub fn fill(s: &mut Brambler) {
                     PlanItem { text: "Add a test for the anchored case".into(), state: "pending".into() },
                 ],
             },
-            Block::Tool { id: "t3".into(), kind: "edit".into(), title: "Edit crates/brambled/src/session.rs".into(), detail: "+6 −2".into(), state: ToolState::Done, output: String::new(), diff: Some(diff) },
+            Block::Tool { id: "t3".into(), kind: "edit".into(), title: "Edit crates/brambled/src/session.rs".into(), detail: "+6 -2".into(), state: ToolState::Done, output: String::new(), diff: Some(diff) },
             Block::Tool { id: "t4".into(), kind: "bash".into(), title: "Run cargo test -p brambled".into(), detail: "cargo test -p brambled".into(), state: ToolState::Failed, output: "error[E0599]: no method named `history` found for struct `Subscription`\n  --> crates/brambled/src/session.rs:124:41".into(), diff: None },
             Block::Notice { text: "The build failed once; retrying after fixing the field name.".into(), error: true },
             Block::Ask {

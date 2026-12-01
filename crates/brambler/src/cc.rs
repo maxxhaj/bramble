@@ -13,7 +13,7 @@ use crate::{Brambler, Conn, View};
 const SIZE: f32 = 13.0;
 const LH: f32 = 20.0;
 const ORANGE: u32 = 0xd77757; // Claude's spinner colour
-const CODE: u32 = 0xb6e3fe; // inline code, Caelestia tertiary
+const CODE: u32 = 0x8fdbff; // inline code, Caelestia tertiary
 const ADD_BG: u32 = 0x1f4d2a;
 const DEL_BG: u32 = 0x5c2430;
 
@@ -22,13 +22,22 @@ fn mono() -> Div {
 }
 
 /// "⏺ " gutter + content, the shape of every Claude Code entry.
-fn entry(dot: &str, dot_color: u32, body: impl IntoElement) -> Div {
-    mono().flex().child(div().w(px(22.)).flex_none().text_color(rgb(dot_color)).child(dot.to_string())).child(div().flex_1().min_w_0().child(body))
+fn entry(mark: &str, color: u32, body: impl IntoElement) -> Div {
+    // drawn marks, never text glyphs: a dot for messages/tools, a star for thinking
+    let m: AnyElement = match mark {
+        "star" => crate::view::icon("asterisk", 13., color).into_any_element(),
+        _ => div().size(px(8.)).rounded_full().bg(rgb(color)).into_any_element(),
+    };
+    mono().flex().child(div().w(px(22.)).h(px(LH)).flex_none().flex().items_center().child(m)).child(div().flex_1().min_w_0().child(body))
 }
 
 /// "  ⎿  " result line(s) under a tool.
 fn result(body: impl IntoElement) -> Div {
-    mono().flex().pl(px(22.)).child(div().w(px(36.)).flex_none().text_color(rgb(FAINT)).child("⎿")).child(div().flex_1().min_w_0().child(body))
+    mono()
+        .flex()
+        .pl(px(22.))
+        .child(div().w(px(36.)).flex_none().pl(px(4.)).child(div().mt(px(3.)).w(px(10.)).h(px(9.)).border_l_1().border_b_1().border_color(rgb(FAINT))))
+        .child(div().flex_1().min_w_0().child(body))
 }
 
 fn inline(i: &Inline) -> StyledText {
@@ -66,13 +75,13 @@ fn md(src: &str) -> Div {
                 .child(div().flex_1().min_w_0().child(inline(&t))),
             Md::Quote(t) => div().mt(px(gap)).pl(px(12.)).border_l_2().border_color(rgb(LINE)).text_color(rgb(MUTED)).italic().child(inline(&t)),
             Md::Code(s) => {
-                let mut b = div().mt(px(gap)).pl(px(12.)).flex().flex_col().text_color(rgb(0xcddcd3));
+                let mut b = div().mt(px(gap)).pl(px(12.)).flex().flex_col().text_color(rgb(0xe9dde0));
                 for l in s.lines() {
                     b = b.child(div().whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
                 }
                 b
             }
-            Md::Rule => div().mt(px(gap)).text_color(rgb(LINE)).child("─".repeat(40)),
+            Md::Rule => div().mt(px(gap)).h(px(1.)).bg(rgb(LINE)),
         });
     }
     col
@@ -140,12 +149,13 @@ fn diff(f: &FileDiff) -> Div {
 fn todos(items: &[PlanItem]) -> Div {
     let mut d = div().flex().flex_col();
     for p in items {
-        let (g, c, strike, bold) = match p.state.as_str() {
-            "completed" => ("☒", FAINT, true, false),
-            "in_progress" => ("☐", FG, false, true),
-            _ => ("☐", MUTED, false, false),
+        let (done, c, strike, bold) = match p.state.as_str() {
+            "completed" => (true, FAINT, true, false),
+            "in_progress" => (false, FG, false, true),
+            _ => (false, MUTED, false, false),
         };
-        let mut t = div().flex().gap(px(8.)).text_color(rgb(c)).child(g.to_string());
+        let boxm = div().mt(px(4.)).size(px(11.)).flex_none().flex().items_center().justify_center().border_1().border_color(rgb(c)).children(done.then(|| crate::view::icon("check", 9., c)));
+        let mut t = div().flex().gap(px(8.)).text_color(rgb(c)).child(boxm);
         let mut txt = div().child(p.text.clone());
         if strike {
             txt = txt.line_through();
@@ -167,19 +177,19 @@ impl Brambler {
                 .flex()
                 .px(px(6.))
                 .py(px(2.))
-                .bg(rgb(0x131b1a))
+                .bg(rgb(0x1a1416))
                 .text_color(rgb(MUTED))
                 .child(div().w(px(16.)).flex_none().child(">"))
                 .child(div().flex_1().min_w_0().text_color(rgb(FG)).child(text.clone()))
                 .into_any_element(),
-            Block::Text { text } => entry("⏺", FG, md(text)).into_any_element(),
+            Block::Text { text } => entry("dot", FG, md(text)).into_any_element(),
             Block::Thinking { text } => {
                 let open = self.expanded.contains(&(run, i));
                 let mut d = div().id(key("th")).cursor_pointer().flex().flex_col().on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle(run, i);
                     cx.notify();
                 }));
-                d = d.child(entry("✻", FAINT, div().italic().text_color(rgb(FAINT)).child(if open { "Thinking…" } else { "Thinking… (click to expand)" })));
+                d = d.child(entry("star", FAINT, div().italic().text_color(rgb(FAINT)).child(if open { "Thinking..." } else { "Thinking... (click to expand)" })));
                 if open {
                     d = d.child(mono().pl(px(22.)).italic().text_color(rgb(FAINT)).child(text.clone()));
                 }
@@ -193,7 +203,7 @@ impl Brambler {
                     ToolState::Failed => RED,
                 };
                 let head = div().flex().child(div().font_weight(FontWeight::BOLD).child(name)).children((!arg.is_empty()).then(|| div().text_color(rgb(FG)).child(format!("({arg})"))));
-                let mut d = div().flex().flex_col().child(entry("⏺", dot, head));
+                let mut d = div().flex().flex_col().child(entry("dot", dot, head));
                 let open = self.expanded.contains(&(run, i));
                 let lines: Vec<&str> = output.lines().collect();
                 if let Some(f) = df {
@@ -207,13 +217,13 @@ impl Brambler {
                     ))));
                     d = d.child(diff(f));
                 } else if *state == ToolState::Running {
-                    d = d.child(result(div().text_color(rgb(FAINT)).child("Running…")));
+                    d = d.child(result(div().text_color(rgb(FAINT)).child("Running...")));
                 } else if kind == "read" && !lines.is_empty() {
                     d = d.child(result(div().text_color(rgb(MUTED)).child(format!("Read {} lines", lines.len()))));
                 } else if !lines.is_empty() {
                     let fail = *state == ToolState::Failed;
                     let show = if open || fail { lines.len().min(200) } else { lines.len().min(4) };
-                    let mut o = div().flex().flex_col().text_color(rgb(if fail { 0xff9993 } else { MUTED }));
+                    let mut o = div().flex().flex_col().text_color(rgb(if fail { 0xff8f73 } else { MUTED }));
                     for l in &lines[..show] {
                         o = o.child(div().whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
                     }
@@ -228,7 +238,7 @@ impl Brambler {
                                     this.toggle(run, i);
                                     cx.notify();
                                 }))
-                                .child(format!("… +{} lines (click to expand)", lines.len() - show)),
+                                .child(format!("... +{} lines (click to expand)", lines.len() - show)),
                         );
                     }
                     d = d.child(result(o));
@@ -238,7 +248,7 @@ impl Brambler {
             Block::Ask { title, detail, options, answered } => {
                 if let Some(a) = answered {
                     return Some(
-                        result(div().text_color(rgb(FAINT)).child(format!("{} → {}", title, options.get(*a as usize).cloned().unwrap_or_default()))).into_any_element(),
+                        result(div().text_color(rgb(FAINT)).child(format!("{} -> {}", title, options.get(*a as usize).cloned().unwrap_or_default()))).into_any_element(),
                     );
                 }
                 let live = pending == Some(i);
@@ -256,7 +266,7 @@ impl Brambler {
                                 this.answer(run, i, k as u8);
                                 cx.notify();
                             }))
-                            .child(div().w(px(18.)).flex_none().child(if sel { "❯" } else { " " }))
+                            .child(div().w(px(18.)).flex_none().flex().items_center().h(px(LH)).children(sel.then(|| crate::view::icon("chevron-right", 13., ACCENT))))
                             .child(format!("{}. {}", k + 1, o)),
                     );
                 }
@@ -274,12 +284,12 @@ impl Brambler {
                     .child(opts)
                     .into_any_element()
             }
-            Block::Plan { items } => div().flex().flex_col().child(entry("⏺", GREEN, div().font_weight(FontWeight::BOLD).child("Update Todos"))).child(result(todos(items))).into_any_element(),
+            Block::Plan { items } => div().flex().flex_col().child(entry("dot", GREEN, div().font_weight(FontWeight::BOLD).child("Update Todos"))).child(result(todos(items))).into_any_element(),
             Block::Notice { text, error } => result(div().text_color(rgb(if *error { RED } else { MUTED })).child(text.clone())).into_any_element(),
             Block::TurnEnd { cost_usd, duration_ms } => mono()
                 .pl(px(22.))
                 .text_size(px(11.5))
-                .text_color(rgb(0x434b4a))
+                .text_color(rgb(0x5e4f53))
                 .child(format!("done in {:.1}s · ${:.3}", *duration_ms as f32 / 1000.0, cost_usd))
                 .into_any_element(),
         })
@@ -305,13 +315,13 @@ impl Brambler {
                 .mb(px(6.))
                 .border_1()
                 .rounded(px(5.))
-                .border_color(rgb(if agy { 0x57cdda } else { ORANGE }))
-                .child(div().flex().gap(px(8.)).child(div().text_color(rgb(if agy { 0x57cdda } else { ORANGE })).child("✻")).child(div().font_weight(FontWeight::BOLD).text_color(rgb(FG)).child(if agy { "agy" } else { "Claude Code" })).child(div().text_color(rgb(FAINT)).child(format!("· run r{id} on {}", self.host))))
+                .border_color(rgb(if agy { 0x5cc8ff } else { ORANGE }))
+                .child(div().flex().gap(px(8.)).child(crate::view::icon("asterisk", 14., if agy { 0x5cc8ff } else { ORANGE })).child(div().font_weight(FontWeight::BOLD).text_color(rgb(FG)).child(if agy { "agy" } else { "Claude Code" })).child(div().text_color(rgb(FAINT)).child(format!("· run r{id} on {}", self.host))))
                 .child(div().pl(px(22.)).text_color(rgb(MUTED)).child(format!("cwd: {cwd}")))
                 .children((!model.is_empty()).then(|| div().pl(px(22.)).text_color(rgb(MUTED)).child(format!("model: {model}")))),
         );
         match blocks {
-            None => flow = flow.child(mono().text_color(rgb(FAINT)).child(if self.conn == Conn::Online { "opening transcript…" } else { "waiting for the server…" })),
+            None => flow = flow.child(mono().text_color(rgb(FAINT)).child(if self.conn == Conn::Online { "opening transcript..." } else { "waiting for the server..." })),
             Some(v) => {
                 for (i, b) in v.iter().enumerate() {
                     if let Some(e) = self.cc_block(id, i as u32, b, pending, cx) {
@@ -341,8 +351,8 @@ impl Brambler {
                 mono()
                     .flex()
                     .gap(px(8.))
-                    .child(div().text_color(rgb(ORANGE)).child("✻"))
-                    .child(div().text_color(rgb(ORANGE)).child(format!("{activity}…")))
+                    .child(crate::view::icon("asterisk", 14., ORANGE))
+                    .child(div().text_color(rgb(ORANGE)).child(format!("{activity}...")))
                     .child(div().text_color(rgb(FAINT)).child(format!("({}s · esc to interrupt)", elapsed.unwrap_or(0))))
             }))
             .child(
@@ -366,8 +376,8 @@ impl Brambler {
                     .text_color(rgb(FAINT))
                     .child(match status {
                         AgentStatus::NeedsYou => "needs your answer above".to_string(),
-                        AgentStatus::Working => "⌘. or esc interrupt".to_string(),
-                        _ => "↵ send · ⇧↵ newline · esc back".to_string(),
+                        AgentStatus::Working => "cmd+. or esc interrupt".to_string(),
+                        _ => "enter send · shift+enter newline · esc back".to_string(),
                     })
                     .child(format!("{}{}", info.map(|r| format!("${:.2}", r.cost_usd)).unwrap_or_default(), if model.is_empty() { String::new() } else { format!(" · {model}") })),
             );

@@ -199,7 +199,7 @@ impl Brambler {
             _ => "TERM",
         };
         self.confirm = Some(if p.protected {
-            Confirm { text: format!("{what} {pid} {name}: this is protected and can cut your access to the VM. Press ⇧Y to do it anyway."), danger: true, action: Pending::Signal { pid, sig, force: true } }
+            Confirm { text: format!("{what} {pid} {name}: this is protected and can cut your access to the VM. Press shift+Y to do it anyway."), danger: true, action: Pending::Signal { pid, sig, force: true } }
         } else {
             Confirm { text: format!("{what} {pid} {name}?"), danger: sig == Sig::Kill, action: Pending::Signal { pid, sig, force: false } }
         });
@@ -232,7 +232,7 @@ impl Brambler {
             }
             Pending::Unit { unit, scope, op } => self.send(ClientMsg::UnitAction { unit, scope, action: op }),
         }
-        self.say(false, "sent…".into());
+        self.say(false, "sent...".into());
     }
 
     fn open_entry(&mut self) {
@@ -274,7 +274,7 @@ impl Brambler {
         let (Some(ed), Some(f)) = (&self.sys.editor, &self.sys.file) else { return };
         let data = ed.read(cx).value().to_string().into_bytes();
         self.send(ClientMsg::WriteFile { path: f.path.clone(), data, expect_mtime: Some(f.mtime) });
-        self.say(false, format!("saving {}…", f.path));
+        self.say(false, format!("saving {}...", f.path));
     }
 
     /// Keys for the system modes. Returns false when the key isn't ours.
@@ -385,7 +385,7 @@ impl Brambler {
     fn filter_chip(&self) -> Div {
         let f = &self.sys.filter;
         if self.sys.filtering {
-            div().px(px(6.)).h(px(20.)).flex().items_center().border_1().border_color(rgb(ACCENT)).text_color(rgb(FG)).child(format!("/{f}▏"))
+            div().px(px(6.)).h(px(20.)).flex().items_center().border_1().border_color(rgb(ACCENT)).text_color(rgb(FG)).child(format!("/{f}")).child(div().ml(px(1.)).w(px(2.)).h(px(13.)).bg(rgb(ACCENT)))
         } else if !f.is_empty() {
             div().px(px(6.)).h(px(20.)).flex().items_center().border_1().border_color(rgb(LINE)).text_color(rgb(FG)).child(format!("/{f}  esc clears"))
         } else {
@@ -400,7 +400,7 @@ impl Brambler {
         let mine = self.sys.procs.iter().filter(|p| !p.locked).count();
         let mark = |s: SortBy, t: &str| -> Div {
             let on = s == sort;
-            div().text_size(px(10.)).text_color(rgb(if on { ACCENT } else { FAINT })).child(if on { format!("{}▾", t.to_uppercase()) } else { t.to_uppercase() })
+            div().text_size(px(10.)).text_color(rgb(if on { ACCENT } else { FAINT })).child(if on { format!("{} v", t.to_uppercase()) } else { t.to_uppercase() })
         };
         let header = div()
             .flex_none()
@@ -421,9 +421,9 @@ impl Brambler {
             .child(mark(SortBy::Name, "command").flex_1());
         let mut rows = div().flex().flex_col();
         if self.sys.procs.is_empty() {
-            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("waiting for the process list… (it refreshes every 2 s)"));
+            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("waiting for the process list... (it refreshes every 2 s)"));
         } else if v.is_empty() {
-            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child(format!("no process matches “{}”", self.sys.filter)));
+            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child(format!("no process matches \"{}\"", self.sys.filter)));
         }
         for p in &v {
             let pid = p.pid;
@@ -474,8 +474,8 @@ impl Brambler {
                             .min_w_0()
                             .flex()
                             .gap(px(8.))
-                            .children(p.protected.then(|| div().flex_none().text_color(rgb(AMBER)).child("◆")))
-                            .child(div().flex_none().text_color(rgb(if p.locked { FAINT } else { 0xf6faf9 })).child(exe))
+                            .children(p.protected.then(|| crate::view::icon("shield", 12., AMBER)))
+                            .child(div().flex_none().text_color(rgb(if p.locked { FAINT } else { 0xffffff })).child(exe))
                             .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(args)),
                     ),
             );
@@ -494,7 +494,7 @@ impl Brambler {
                     .child(small_caps("Processes", MUTED))
                     .child(div().text_color(rgb(FAINT)).child(format!("{} total · {} yours · {:.1} cores busy", self.sys.procs.len(), mine, total_cpu)))
                     .child(self.filter_chip()),
-                "↑↓ select   k TERM   ⇧K KILL   c m p n sort   ◆ protected",
+                "up/down select   k TERM   shift+K KILL   c m p n sort   shield = protected",
             ))
             .child(header)
             .child(div().id("procs").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.sys.list_scroll).child(rows))
@@ -504,7 +504,7 @@ impl Brambler {
         let v = self.shown_units();
         let mut rows = div().flex().flex_col();
         if self.sys.units.is_empty() {
-            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("waiting for the unit list…"));
+            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("waiting for the unit list..."));
         }
         let mut last_sys: Option<bool> = None;
         for u in &v {
@@ -539,7 +539,7 @@ impl Brambler {
                         this.load_journal();
                         cx.notify();
                     }))
-                    .child(div().w(px(8.)).flex_none().text_size(px(8.)).text_color(rgb(c)).child("■"))
+                    .child(crate::view::pip(8., c))
                     .child(div().w(px(220.)).flex_none().truncate().text_color(rgb(if sys { MUTED } else { FG })).child(u.name.clone()))
                     .child(div().w(px(150.)).flex_none().whitespace_nowrap().truncate().text_color(rgb(c)).child(format!("{} · {}", u.active, u.sub)))
                     .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(u.description.clone())),
@@ -548,10 +548,10 @@ impl Brambler {
         let mut journal = div().flex().flex_col().px(px(16.)).py(px(10.)).font_family(MONO).text_size(px(11.5));
         match &self.sys.journal {
             None => journal = journal.child(div().text_color(rgb(FAINT)).child("select a unit to read its journal")),
-            Some((_, l)) if l.is_empty() => journal = journal.child(div().text_color(rgb(FAINT)).child("loading…")),
+            Some((_, l)) if l.is_empty() => journal = journal.child(div().text_color(rgb(FAINT)).child("loading...")),
             Some((_, lines)) => {
                 for l in lines.iter().rev().take(300).rev() {
-                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xff9993 } else { MUTED };
+                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xff8f73 } else { MUTED };
                     journal = journal.child(div().whitespace_nowrap().text_color(rgb(c)).child(l.clone()));
                 }
             }
@@ -571,7 +571,7 @@ impl Brambler {
                     .child(small_caps("Services", MUTED))
                     .child(div().text_color(rgb(FAINT)).child(format!("{} units · {} failed", self.sys.units.len(), self.sys.units.iter().filter(|u| u.active == "failed").count())))
                     .child(self.filter_chip()),
-                "↑↓ select   s start   x stop   r restart   ↵ journal",
+                "up/down select   s start   x stop   r restart   enter journal",
             ))
             .child(
                 div()
@@ -601,16 +601,16 @@ impl Brambler {
         let mut all: Vec<(String, EntryKind, u64, i64, u32)> = vec![("..".into(), EntryKind::Dir, 0, 0, 0)];
         all.extend(entries.iter().map(|e| (e.name.clone(), e.kind, e.size, e.mtime, e.mode)));
         if self.sys.dir.is_none() {
-            list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("listing ~ …"));
+            list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("listing ~ ..."));
         }
         for (i, (name, kind, sz, mt, mode)) in all.iter().enumerate().take(if self.sys.dir.is_some() { usize::MAX } else { 0 }) {
             let sel = self.sys.file_sel == i;
             let is_dir = matches!(kind, EntryKind::Dir);
             let glyph = match kind {
-                EntryKind::Dir => "▸",
-                EntryKind::Link => "↪",
-                EntryKind::Other => "·",
-                EntryKind::File => " ",
+                EntryKind::Dir => "folder",
+                EntryKind::Link => "link",
+                EntryKind::Other => "circle-dot",
+                EntryKind::File => "file",
             };
             list = list.child(
                 div()
@@ -632,11 +632,11 @@ impl Brambler {
                         }
                         cx.notify();
                     }))
-                    .child(div().w(px(12.)).flex_none().text_color(rgb(ACCENT)).child(glyph))
+                    .child(crate::view::icon(glyph, 13., if is_dir { ACCENT } else { FAINT }))
                     .child(div().flex_1().truncate().text_color(rgb(if is_dir { ACCENT } else { FG })).child(name.clone()))
                     .child(div().w(px(56.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if is_dir || i == 0 { String::new() } else { size(*sz) }))
                     .child(div().w(px(36.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if i == 0 { String::new() } else { age(*mt) }))
-                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x5f6967)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x6e5d62)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
             );
         }
 
@@ -644,7 +644,7 @@ impl Brambler {
         let mut right = div().flex_1().min_w_0().h_full().flex().flex_col();
         match (&self.sys.file, &self.sys.editor) {
             (None, _) => {
-                right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child("↵ or double-click opens a file · e edits it · ⌘S saves"));
+                right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child("enter or double-click opens a file · e edits it · cmd+S saves"));
             }
             (Some(f), ed) => {
                 let editing = ed.is_some();
@@ -663,7 +663,7 @@ impl Brambler {
                             div()
                                 .flex()
                                 .gap(px(8.))
-                                .child(keycap("save", "save".into(), Some("⌘S".into()), true, false).on_click(cx.listener(|this, _, _, cx| {
+                                .child(keycap("save", "save".into(), Some("cmd+S".into()), true, false).on_click(cx.listener(|this, _, _, cx| {
                                     this.save(cx);
                                     cx.notify();
                                 })))
@@ -691,12 +691,12 @@ impl Brambler {
                                 .flex()
                                 .h(px(19.))
                                 .whitespace_nowrap()
-                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x434b4a)).child(format!("{}", n + 1)))
-                                .child(div().text_color(rgb(0xcddcd3)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x5e4f53)).child(format!("{}", n + 1)))
+                                .child(div().text_color(rgb(0xe9dde0)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
                         );
                     }
                     if f.truncated {
-                        body = body.child(div().px(px(64.)).py(px(8.)).text_color(rgb(AMBER)).child("… truncated; the file is larger than what was loaded"));
+                        body = body.child(div().px(px(64.)).py(px(8.)).text_color(rgb(AMBER)).child("... truncated; the file is larger than what was loaded"));
                     }
                     right = right.child(div().id("viewer").flex_1().min_h_0().overflow_scroll().child(body));
                 }
@@ -709,7 +709,7 @@ impl Brambler {
             .flex_col()
             .font_family(MONO)
             .text_size(px(12.))
-            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "↑↓ select   ↵/→ open   ⌫/← up   ~ home   e edit"))
+            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "up/down select   enter/-> open   bksp/left up   ~ home   e edit"))
             .child(
                 div()
                     .flex_1()
@@ -737,7 +737,7 @@ impl Brambler {
                 .font_family(MONO)
                 .text_size(px(12.))
                 .child(div().text_color(rgb(FG)).child(c.text.clone()))
-                .child(div().text_color(rgb(MUTED)).child(if forced { "⇧Y do it   any other key cancels" } else { "y / ↵ confirm   any other key cancels" })),
+                .child(div().text_color(rgb(MUTED)).child(if forced { "shift+Y do it   any other key cancels" } else { "y / enter confirm   any other key cancels" })),
         )
     }
 }
