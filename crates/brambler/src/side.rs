@@ -17,7 +17,7 @@ fn status_of(s: AgentStatus, agent: bool) -> (u32, &'static str) {
         (AgentStatus::Working, _) => (AMBER, "working"),
         (AgentStatus::Idle, true) => (GREEN, "idle"),
         (_, true) => (GREEN, "ready"),
-        _ => (0x806d72, "shell"),
+        _ => (0x8f897c, "shell"),
     }
 }
 
@@ -33,77 +33,6 @@ pub fn pretty(t: &TmuxSession) -> String {
 }
 
 impl Brambler {
-    /// Far-left icon rail (Opera GX style): one square per surface, neon when active.
-    pub(crate) fn rail(&self, cx: &mut Context<Self>) -> Div {
-        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count() + self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).count();
-        let mut col = div().w(px(RAIL)).flex_none().h_full().flex().flex_col().items_center().pt(px(6.)).gap(px(2.)).bg(rgb(0x090708)).border_r_1().border_color(rgb(LINE));
-        let home_on = self.mode == Mode::Work && self.view == View::Board;
-        col = col.child(
-            div()
-                .id("rail-home")
-                .relative()
-                .w(px(RAIL))
-                .h(px(58.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .cursor_pointer()
-                .bg(if home_on { alpha(ACCENT, 0.08) } else { alpha(BG, 0.0) })
-                .hover(|d| d.bg(alpha(ACCENT, 0.12)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.set_mode(Mode::Work);
-                    this.view = View::Board;
-                    this.want_focus = Some(false);
-                    cx.notify();
-                }))
-                .children(home_on.then(|| div().absolute().left_0().top(px(10.)).w(px(3.)).h(px(38.)).bg(rgb(ACCENT))))
-                .child(svg().path("icons/layout-grid.svg").size(px(21.)).text_color(rgb(if home_on { ACCENT } else { 0x8a777c })))
-                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.5)).text_color(rgb(if home_on { ACCENT } else { 0x8a777c })).child("HOME")),
-        );
-        for (m, icon, label, _key) in [
-            (Mode::Work, "icons/square-terminal.svg", "SESSIONS", "J"),
-            (Mode::Procs, "icons/cpu.svg", "PROCS", "P"),
-            (Mode::Units, "icons/server-cog.svg", "SERVICES", "U"),
-            (Mode::Files, "icons/folder-open.svg", "FILES", "O"),
-        ] {
-            let on = self.mode == m && !(m == Mode::Work && self.view == View::Board);
-            let c = if on { ACCENT } else { 0x8a777c };
-            col = col.child(
-                div()
-                    .id(label)
-                    .relative()
-                    .w(px(RAIL))
-                    .h(px(58.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(4.))
-                    .cursor_pointer()
-                    .bg(if on { alpha(ACCENT, 0.08) } else { alpha(BG, 0.0) })
-                    .hover(|d| d.bg(alpha(ACCENT, 0.12)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_mode(m);
-                        if m == Mode::Work {
-                            if let Some(p) = this.panes.first().copied() {
-                                this.view = View::Term(p);
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .children(on.then(|| div().absolute().left_0().top(px(10.)).w(px(3.)).h(px(38.)).bg(rgb(ACCENT))))
-                    .child(svg().path(icon).size(px(21.)).text_color(rgb(c)))
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.5)).text_color(rgb(c)).child(label))
-                    .children((m == Mode::Work && need > 0).then(|| {
-                        div().absolute().top(px(6.)).right(px(8.)).min_w(px(16.)).h(px(16.)).px(px(3.)).flex().items_center().justify_center().bg(rgb(RED)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(0x0d0b0c)).child(need.to_string())
-                    })),
-            );
-        }
-        col
-    }
-
     /// Sidebar order, also used by ⌘1…9 and ⌘↑↓.
     pub(crate) fn side_items(&self) -> Vec<(String, Option<SessionId>)> {
         let mut v: Vec<&TmuxSession> = self.tmux.iter().collect();
@@ -184,7 +113,7 @@ impl Brambler {
                     .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if sel { 0xffffff } else { FG })).child(name))
                     .child(div().truncate().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(sub)),
             )
-            .children(live.then(|| div().flex_none().px(px(4.)).border_1().border_color(rgb(GREEN)).font_family(DISPLAY).text_size(px(11.)).text_color(rgb(GREEN)).child("LIVE")))
+            .children(live.then(|| div().flex_none().px(px(4.)).border_1().border_color(rgb(GREEN)).font_family(DISPLAY).text_size(px(8.0)).text_color(rgb(GREEN)).child("LIVE")))
     }
 
     pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> Div {
@@ -199,7 +128,7 @@ impl Brambler {
                 let Some(s) = self.sessions.iter().find(|s| s.id == *id) else { continue };
                 let id = *id;
                 let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.cwd.replace("/home/herd", "~"));
-                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x806d72, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
+                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x8f897c, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
                 continue;
             }
             let Some(t) = self.tmux.iter().find(|t| &t.name == name) else { continue };
@@ -259,7 +188,7 @@ impl Brambler {
                     }))
                     .flex()
                     .flex_col()
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(RED)).child("NEEDS YOU"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(8.5)).text_color(rgb(RED)).child("NEEDS YOU"))
                     .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(label)),
             );
         }
@@ -336,7 +265,7 @@ impl Brambler {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x0f0c0d))
+            .bg(rgb(0x0e1319))
             .border_r_1()
             .border_color(rgb(LINE))
             .child(div().pt(px(12.)).child(banner))
@@ -371,15 +300,15 @@ impl Brambler {
                                 .font_family(DISPLAY)
                                 .font_weight(FontWeight::BOLD)
                                 .text_size(px(16.))
-                                .text_color(rgb(0x1a0610))
+                                .text_color(rgb(0x0b0f14))
                                 .cursor_pointer()
-                                .hover(|d| d.bg(rgb(0xff7aa8)))
+                                .hover(|d| d.bg(rgb(0xffffff)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.new_team();
                                     cx.notify();
                                 }))
                                 .child("+ TEAM")
-                                .child(div().text_size(px(12.)).text_color(rgb(0x5c0f2e)).child("LEAD · WORKER · SHELL")),
+                                .child(div().text_size(px(12.)).text_color(rgb(0x3a3126)).child("LEAD · WORKER · SHELL")),
                         ),
                     ),
             )

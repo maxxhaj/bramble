@@ -72,19 +72,19 @@ impl Screen {
     }
 }
 
-/// Theme: Sakura Arcade.
+/// Theme: editorial dark, after a16z.
 pub mod theme {
-    pub const BG: u32 = 0x0d0b0c;
-    pub const FG: u32 = 0xf2e8ea;
-    pub const MUTED: u32 = 0xbfaeb3;
-    pub const LINE: u32 = 0x2b2326;
-    pub const ACCENT: u32 = 0xff4f8b;
+    pub const BG: u32 = 0x0b0f14;
+    pub const FG: u32 = 0xeee6e2;
+    pub const MUTED: u32 = 0xc7bda9;
+    pub const LINE: u32 = 0x252d38;
+    pub const ACCENT: u32 = 0xf7eeeb;
 }
 
-// Sakura Arcade: red/green/yellow keep their hue so diffs and errors stay readable.
+// Editorial dark (a16z): red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x2b2326, 0xff6b4a, 0x4ff0c1, 0xffd84d, 0x5cc8ff, 0xff4f8b, 0x7ef9ff, 0xe9dde0, //
-    0x806d72, 0xff8f73, 0x8bffd9, 0xffe68a, 0x8fdbff, 0xff86b0, 0xb0fbff, 0xffffff,
+    0x252d38, 0xf5564e, 0x8fb35a, 0xc69344, 0x5a91a3, 0xc98b6b, 0x6fb1a8, 0xe1d9c7, //
+    0x727069, 0xff7a6f, 0xaacd76, 0xe0b366, 0x7fb1c4, 0xe0a589, 0x8fd0c6, 0xf7eeeb,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {

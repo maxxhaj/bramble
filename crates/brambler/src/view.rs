@@ -8,31 +8,30 @@ use gpui_kit::*;
 use crate::doc::{self, Inline, Mark, Md};
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
-use bramble_proto::VERSION;
 
-pub const BG: u32 = 0x0d0b0c; // "Sakura Arcade": warm ink
-pub const FG: u32 = 0xf7eef0; // milk
-pub(crate) const PANEL: u32 = 0x161214;
-pub(crate) const PANEL_HI: u32 = 0x221a1d;
-pub(crate) const LINE: u32 = 0x2b2326;
-pub(crate) const MUTED: u32 = 0xbfaeb3;
-pub(crate) const FAINT: u32 = 0x806d72;
-const PROSE: u32 = 0xdce8e6; // warm, so long reading doesn't feel clinical
-pub(crate) const ACCENT: u32 = 0xff4f8b; // hot sakura pink (pink, never purple)
-pub(crate) const MINT: u32 = 0x4ff0c1; // live / working
-pub(crate) const GREEN: u32 = 0x4ff0c1;
-pub(crate) const AMBER: u32 = 0xffd84d; // lemon
-pub(crate) const RED: u32 = 0xff6b4a; // coral: needs you, errors
-const SERIF: &str = "Charter";
+// Editorial dark, after a16z's own CSS: ink + cream, taupe rules, earthy status colours.
+pub const BG: u32 = 0x0b0f14; // ink
+pub const FG: u32 = 0xf7eeeb; // cream
+pub(crate) const PANEL: u32 = 0x121821; // raised
+pub(crate) const PANEL_HI: u32 = 0x1a222d;
+pub(crate) const LINE: u32 = 0x252d38;
+pub(crate) const MUTED: u32 = 0xc7bda9; // taupe
+pub(crate) const FAINT: u32 = 0x8f897c;
+pub(crate) const ACCENT: u32 = 0xf7eeeb; // focus is cream: quiet, editorial
+pub(crate) const MINT: u32 = 0x8fb35a; // olive: idle / live
+pub(crate) const GREEN: u32 = 0x8fb35a;
+pub(crate) const AMBER: u32 = 0xc69344; // ochre: working
+pub(crate) const RED: u32 = 0xf5564e; // coral: needs you, errors
+pub(crate) const SLATE: u32 = 0x5a91a3; // info
 pub(crate) const MONO: &str = "Menlo";
-/// Headings, labels, numbers: condensed and loud, like Opera GX.
-pub(crate) const DISPLAY: &str = "Departure Mono"; // bundled pixel font, crisp at 11px multiples
-/// Everything else readable.
-pub(crate) const UI: &str = "Departure Mono";
-pub const RAIL: f32 = 60.0;
-const COL: f32 = 720.0; // reading measure
-pub const TOPBAR: f32 = 40.0;
-pub const STATUS: f32 = 22.0;
+/// Small uppercase labels: wide geometric (Michroma, bundled, OFL) like a16z's Termina tags.
+pub(crate) const DISPLAY: &str = "Michroma";
+/// Big editorial display.
+pub(crate) const SERIF_D: &str = "Didot";
+pub(crate) const UI: &str = "Helvetica Neue";
+pub const RAIL: f32 = 0.0; // no fixed rail: chrome floats
+pub const TOPBAR: f32 = 30.0; // drag strip under the traffic lights
+pub const STATUS: f32 = 62.0; // room for the floating dock
 pub const TERM_HEAD: f32 = 44.0;
 pub const PAD: f32 = 12.0;
 
@@ -66,8 +65,13 @@ fn status_color(s: AgentStatus) -> u32 {
     }
 }
 
+/// The a16z-style tag: wide, small, uppercase.
+pub(crate) fn label(text: &str, color: u32) -> Div {
+    div().font_family(DISPLAY).text_size(px(8.0)).text_color(rgb(color)).child(text.to_uppercase())
+}
+
 pub(crate) fn small_caps(text: &str, color: u32) -> Div {
-    div().font_family(DISPLAY).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(rgb(color)).child(text.to_uppercase())
+    label(text, color)
 }
 
 /// A small square key, not a pill: the number you can press, then what it does.
@@ -111,7 +115,8 @@ pub(crate) fn th(w: Option<f32>, text: &str) -> Div {
 impl Brambler {
     /// Left pane width: scales with the window, hidden with ⌘\.
     pub(crate) fn left_w(&self) -> f32 {
-        RAIL + if self.left_hidden || self.mode != Mode::Work { 0.0 } else { crate::side::SIDE }
+        // the drawer floats over the panes, so nothing is reserved on the left
+        RAIL
     }
 
     pub(crate) fn toggle(&mut self, run: RunId, i: u32) {
@@ -156,93 +161,77 @@ impl Brambler {
 
     // ───────────────────────── workbench ─────────────────────────
 
+    /// The frame: content runs edge to edge; chrome floats over it as islands
+    /// (a slim top strip, a bottom dock, a drawer that slides in and out).
     pub(crate) fn workbench(&self, cx: &mut Context<Self>) -> AnyElement {
         let body: AnyElement = match self.mode {
-            Mode::Work => div().size_full().flex().children((!self.left_hidden).then(|| self.sidebar(cx))).child(self.right(cx)).into_any_element(),
+            Mode::Work => self.right(cx).into_any_element(),
             Mode::Procs => self.procs_view(cx).into_any_element(),
             Mode::Units => self.units_view(cx).into_any_element(),
             Mode::Files => self.files_view(cx).into_any_element(),
         };
-        let hint = match (self.mode, self.view) {
-            (Mode::Work, View::Term(_)) => "every key goes to the shell   cmd+up/down switch   cmd+T shell   cmd+N task   cmd+C/cmd+V copy·paste   wheel scrolls history",
-            (Mode::Work, _) => "up/down select   enter send   1-9 answer   cmd+. interrupt   cmd+T shell   cmd+N task",
-            _ => "esc back to work   / filter",
-        };
-        let notice = self.notice.clone();
-        div()
+        let mut root = div()
             .size_full()
-            .flex()
-            .flex_col()
-            .child(self.topbar())
-            .child(div().flex_1().min_h_0().flex().child(self.rail(cx)).child(div().flex_1().min_w_0().h_full().child(body)))
-            .children(self.confirm_bar())
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(STATUS))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .font_family(MONO)
-                    .text_size(px(10.5))
-                    .text_color(rgb(FAINT))
-                    .child(div().flex_none().child(hint))
-                    .child(match notice {
-                        Some((err, t)) => div()
-                            .id("notice")
-                            .min_w_0()
-                            .truncate()
-                            .cursor_pointer()
-                            .text_color(rgb(if err { RED } else { GREEN }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.notice = None;
-                                cx.notify();
-                            }))
-                            .child(t),
-                        None => div().id("notice").child(format!("proto v{}", VERSION)),
-                    }),
-            )
-            .into_any_element()
+            .relative()
+            .bg(rgb(BG))
+            .child(div().absolute().top(px(TOPBAR)).left_0().right_0().bottom(px(STATUS)).child(body))
+            .child(self.topstrip());
+        if self.drawer_open {
+            root = root
+                .child(
+                    div()
+                        .id("scrim")
+                        .absolute()
+                        .top(px(TOPBAR))
+                        .bottom(px(STATUS))
+                        .left(px(crate::side::SIDE))
+                        .right_0()
+                        .bg(alpha(BG, 0.35))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.drawer_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(TOPBAR))
+                        .bottom(px(STATUS))
+                        .left_0()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.sidebar(cx)),
+                );
+        }
+        if let Some(c) = self.confirm_bar() {
+            root = root.child(div().absolute().left_0().right_0().bottom(px(STATUS)).child(c));
+        }
+        root = root.child(self.dock(cx));
+        if self.boot.is_some() {
+            root = root.child(self.boot_view());
+        }
+        root.into_any_element()
     }
 
-    /// GX-style top bar: wordmark, link state, segmented vitals.
-    fn topbar(&self) -> Div {
+    /// Slim strip under the window buttons: wordmark, link, last message, vitals.
+    fn topstrip(&self) -> Div {
         let (dot, line) = self.conn_line();
-        let seg = |label: &str, frac: f32, val: String| -> Div {
-            let f = frac.clamp(0.0, 1.0);
-            let lit = (f * 12.0).ceil() as usize;
-            let c = if f > 0.9 { RED } else if f > 0.75 { AMBER } else { ACCENT };
-            let mut bar = div().flex().gap(px(2.)).items_center();
-            for i in 0..12 {
-                bar = bar.child(div().w(px(5.)).h(px(12.)).bg(if i < lit { hs(c) } else { hs(LINE) }));
-            }
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(FAINT)).child(label.to_string()))
-                .child(bar)
-                .child(div().flex_none().whitespace_nowrap().font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FG)).child(val))
-        };
-        let mut v = div().flex().items_center().gap(px(18.));
-        match &self.machine {
-            Some(m) => {
-                let mem = m.mem_used as f32 / m.mem_total.max(1) as f32;
-                let disk = m.disk_used as f32 / m.disk_total.max(1) as f32;
-                v = v
-                    .child(seg("CPU", m.cpu, format!("{:.0}%", m.cpu * 100.0)))
-                    .child(seg("RAM", mem, format!("{}/{}", human_bytes(m.mem_used), human_bytes(m.mem_total))))
-                    .children((self.win_w > 1250.0).then(|| seg("DSK", disk, format!("{:.0}%", disk * 100.0))))
-                    .children((self.win_w > 1100.0).then(|| div().font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FAINT)).child(format!("LOAD {:.2}  ·  UP {}", m.load1, uptime(m.uptime_s).to_uppercase()))));
-            }
-            None => v = v.child(div().font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FAINT)).child("NO VITALS YET")),
-        }
+        let vit = self.machine.as_ref().map(|m| {
+            format!(
+                "cpu {:.0}%   ram {}/{}   load {:.2}   up {}",
+                m.cpu * 100.0,
+                human_bytes(m.mem_used),
+                human_bytes(m.mem_total),
+                m.load1,
+                uptime(m.uptime_s)
+            )
+        });
         div()
-            .flex_none()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TOPBAR))
             .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
                 if ev.click_count == 2 {
                     window.zoom_window();
@@ -250,25 +239,114 @@ impl Brambler {
                     window.start_window_move();
                 }
             })
-            .h(px(TOPBAR))
-            .pl(px(86.))
-            .pr(px(16.))
+            .pl(px(84.))
+            .pr(px(14.))
             .flex()
             .items_center()
             .justify_between()
-            .bg(rgb(0x090708))
+            .bg(rgb(0x080b0f))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(14.))
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(22.)).text_color(rgb(ACCENT)).child("BRAMBLE"))
-                    .child(div().w(px(1.)).h(px(16.)).bg(rgb(LINE)))
-                    .child(div().flex().items_center().gap(px(7.)).font_family(DISPLAY).text_size(px(14.)).text_color(rgb(MUTED)).child(div().size(px(7.)).bg(rgb(dot))).child(line.to_uppercase())),
+                    .gap(px(12.))
+                    .child(div().font_family(SERIF_D).text_size(px(19.)).text_color(rgb(FG)).child("bramble"))
+                    .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(label(&line, MUTED))),
             )
-            .child(v)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(18.))
+                    .children(self.notice.as_ref().map(|(err, t)| div().max_w(px(420.)).truncate().font_family(MONO).text_size(px(11.)).text_color(rgb(if *err { RED } else { GREEN })).child(t.clone())))
+                    .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(vit.unwrap_or_else(|| "no vitals yet".into()))),
+            )
+    }
+
+    /// The floating dock: drawer, surfaces, launchers.
+    fn dock(&self, cx: &mut Context<Self>) -> Div {
+        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count() + self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).count();
+        let home_on = self.mode == Mode::Work && self.view == View::Board;
+        let grid_on = self.mode == Mode::Work && matches!(self.view, View::Term(_) | View::Run(_));
+        let btn = |id: &'static str, ic: &'static str, tag: &'static str, on: bool| -> Stateful<Div> {
+            div()
+                .id(id)
+                .relative()
+                .w(px(58.))
+                .h(px(44.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(PANEL_HI)))
+                .child(icon(ic, 17., if on { FG } else { FAINT }))
+                .child(div().font_family(DISPLAY).text_size(px(6.5)).text_color(rgb(if on { FG } else { FAINT })).child(tag))
+                .children(on.then(|| div().absolute().bottom_0().left(px(18.)).w(px(22.)).h(px(2.)).bg(rgb(FG))))
+        };
+        let sep = || div().w(px(1.)).h(px(26.)).mx(px(6.)).bg(rgb(LINE));
+        let island = div()
+            .flex()
+            .items_center()
+            .px(px(6.))
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(rgb(LINE))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(btn("d-drawer", if self.drawer_open { "panel-left-close" } else { "panel-left" }, "SESSIONS", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
+                this.drawer_open = !this.drawer_open;
+                cx.notify();
+            })))
+            .child(sep())
+            .child(btn("d-home", "layout-grid", "HOME", home_on).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Work);
+                this.view = View::Board;
+                this.want_focus = Some(false);
+                cx.notify();
+            })))
+            .child(btn("d-grid", "square-terminal", "LIVE", grid_on).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Work);
+                if let Some(p) = this.panes.first().copied() {
+                    this.view = View::Term(p);
+                }
+                cx.notify();
+            })))
+            .child(btn("d-procs", "cpu", "PROCS", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Procs);
+                cx.notify();
+            })))
+            .child(btn("d-units", "server-cog", "SERVICES", self.mode == Mode::Units).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Units);
+                cx.notify();
+            })))
+            .child(btn("d-files", "folder-open", "FILES", self.mode == Mode::Files).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Files);
+                cx.notify();
+            })))
+            .child(sep())
+            .child(btn("d-claude", "bot", "+CLAUDE", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_session(Some(AgentKind::Claude));
+                cx.notify();
+            })))
+            .child(btn("d-agy", "sparkles", "+AGY", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_session(Some(AgentKind::Agy));
+                cx.notify();
+            })))
+            .child(btn("d-shell", "terminal", "+SHELL", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_session(None);
+                cx.notify();
+            })))
+            .child(btn("d-team", "users", "+TEAM", false).on_click(cx.listener(|this, _, _, cx| {
+                this.new_team();
+                cx.notify();
+            })))
+            .children((need > 0).then(|| {
+                div().ml(px(6.)).px(px(8.)).h(px(26.)).flex().items_center().bg(rgb(RED)).font_family(DISPLAY).text_size(px(8.)).text_color(rgb(BG)).child(format!("{need} NEED YOU"))
+            }));
+        div().absolute().left_0().right_0().bottom(px(9.)).flex().justify_center().child(island)
     }
 
     fn right(&self, cx: &mut Context<Self>) -> Div {

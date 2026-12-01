@@ -5,7 +5,7 @@
 use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
-use crate::view::{alpha, human_bytes, icon, pip, uptime, ACCENT, AMBER, BG, DISPLAY, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED};
+use crate::view::{SERIF_D, alpha, human_bytes, icon, pip, uptime, ACCENT, AMBER, BG, DISPLAY, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED};
 use crate::{sys::Mode, Brambler};
 
 /// A HUD panel: numbered title strip, neon corner, hard edges.
@@ -14,7 +14,7 @@ fn panel(n: &str, title: &str, note: String, body: impl IntoElement) -> Div {
         .relative()
         .flex()
         .flex_col()
-        .bg(rgb(0x120f10))
+        .bg(rgb(0x0f141b))
         .border_1()
         .border_color(rgb(LINE))
         .child(div().absolute().top(px(-1.)).left(px(-1.)).w(px(18.)).h(px(2.)).bg(rgb(ACCENT)))
@@ -35,7 +35,7 @@ fn panel(n: &str, title: &str, note: String, body: impl IntoElement) -> Div {
                         .items_baseline()
                         .gap(px(10.))
                         .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(ACCENT)).child(n.to_string()))
-                        .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(17.)).text_color(rgb(FG)).child(title.to_uppercase())),
+                        .child(div().font_family(SERIF_D).text_size(px(22.)).text_color(rgb(FG)).child(title.to_string())),
                 )
                 .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(note)),
         )
@@ -68,7 +68,7 @@ impl Brambler {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(rgb(if hot { ACCENT } else { FG })).child(title))
+                    .child(div().font_family(SERIF_D).text_size(px(24.)).text_color(rgb(FG)).child(title))
                     .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(MUTED)).child(sub)),
             )
     }
@@ -102,7 +102,7 @@ impl Brambler {
                         cx.notify();
                     }))
                     .child(pip(8., c))
-                    .child(div().w(px(84.)).flex_none().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(14.)).text_color(rgb(c)).child(st))
+                    .child(div().w(px(84.)).flex_none().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(9.0)).text_color(rgb(c)).child(st))
                     .child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.5)).text_color(rgb(FG)).child(format!("{} / {kind}", crate::side::pretty(t))))
                     .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).truncate().child(t.cwd.replace("/home/herd", "~"))),
             );
@@ -118,10 +118,10 @@ impl Brambler {
             .flex()
             .flex_wrap()
             .gap(px(10.))
-            .child(self.launch_tile("hl-claude", "bot", "NEW CLAUDE", "claude code, live", "cmd+T", true, |t| t.new_session(Some(AgentKind::Claude)), cx))
-            .child(self.launch_tile("hl-agy", "sparkles", "NEW AGY", "antigravity, live", "", false, |t| t.new_session(Some(AgentKind::Agy)), cx))
-            .child(self.launch_tile("hl-team", "users", "NEW TEAM", "lead + worker + shell", "", false, |t| t.new_team(), cx))
-            .child(self.launch_tile("hl-shell", "square-terminal", "NEW SHELL", "bash in the project", "", false, |t| t.new_session(None), cx));
+            .child(self.launch_tile("hl-claude", "bot", "Claude", "claude code, live in a pane", "cmd+T", true, |t| t.new_session(Some(AgentKind::Claude)), cx))
+            .child(self.launch_tile("hl-agy", "sparkles", "agy", "antigravity, live in a pane", "", false, |t| t.new_session(Some(AgentKind::Agy)), cx))
+            .child(self.launch_tile("hl-team", "users", "Team", "lead, worker and a shell", "", false, |t| t.new_team(), cx))
+            .child(self.launch_tile("hl-shell", "square-terminal", "Shell", "bash in the project", "", false, |t| t.new_session(None), cx));
 
         // ── 03 projects
         let mut projects = div().id("hp").flex().flex_col().py(px(6.)).max_h(px(300.)).overflow_y_scroll();
@@ -149,7 +149,7 @@ impl Brambler {
                     .child(div().w(px(150.)).flex_none().truncate().font_family(MONO).text_size(px(12.5)).text_color(rgb(if on { 0xffffff } else { FG })).child(r.name.clone()))
                     .child(div().w(px(90.)).flex_none().truncate().font_family(MONO).text_size(px(11.)).text_color(rgb(MUTED)).child(r.branch.clone()))
                     .child(div().w(px(40.)).flex_none().font_family(MONO).text_size(px(11.)).text_color(rgb(if r.dirty > 0 { AMBER } else { FAINT })).child(if r.dirty > 0 { format!("±{}", r.dirty) } else { "clean".into() }))
-                    .children((live > 0).then(|| div().px(px(4.)).border_1().border_color(rgb(GREEN)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(GREEN)).child(format!("{live} LIVE"))))
+                    .children((live > 0).then(|| div().px(px(4.)).border_1().border_color(rgb(GREEN)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(8.0)).text_color(rgb(GREEN)).child(format!("{live} LIVE"))))
                     .child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(r.last_commit.clone())),
             );
         }
@@ -164,8 +164,8 @@ impl Brambler {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(FAINT)).child(label.to_string()))
-                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(34.)).text_color(rgb(c)).child(big))
+                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(8.5)).text_color(rgb(FAINT)).child(label.to_string()))
+                .child(div().font_family(SERIF_D).text_size(px(46.)).line_height(px(48.)).text_color(rgb(c)).child(big))
                 .child(div().h(px(4.)).bg(rgb(LINE)).child(div().h_full().w(relative(f)).bg(rgb(c))))
                 .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(MUTED)).child(sub))
         };
@@ -241,14 +241,14 @@ impl Brambler {
                             .flex()
                             .flex_col()
                             .child(div().font_family(MONO).text_size(px(12.)).text_color(rgb(FAINT)).child(format!("herd@{host}:~$ bramble --home")))
-                            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(44.)).text_color(rgb(FG)).child(format!("{} // CONTROL", host.to_uppercase()))),
+                            .child(div().font_family(SERIF_D).text_size(px(64.)).line_height(px(66.)).text_color(rgb(FG)).child(format!("{host}, at your command."))),
                     )
                     .child(
                         div()
                             .flex()
                             .gap(px(10.))
-                            .children((need > 0).then(|| div().px(px(10.)).py(px(4.)).bg(rgb(RED)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(16.)).text_color(rgb(0x0d0b0c)).child(format!("{need} NEED YOU"))))
-                            .child(div().px(px(10.)).py(px(4.)).border_1().border_color(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(16.)).text_color(rgb(ACCENT)).child(format!("{} AGENTS · {} SESSIONS", list.len(), self.tmux.len()))),
+                            .children((need > 0).then(|| div().px(px(10.)).py(px(4.)).bg(rgb(RED)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.5)).text_color(rgb(0x0b0f14)).child(format!("{need} NEED YOU"))))
+                            .child(div().px(px(10.)).py(px(4.)).border_1().border_color(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.5)).text_color(rgb(ACCENT)).child(format!("{} AGENTS · {} SESSIONS", list.len(), self.tmux.len()))),
                     ),
             )
             .child(div().flex().gap(px(16.)).child(panel("01", "Agents", format!("{} live", list.len()), agents).flex_1()).child(panel("02", "Launch", "in ".to_string() + &repo, launch).flex_1()))

@@ -2,6 +2,7 @@
 //! (brambled); this app draws the runs and tasks it is sent, natively, and
 //! sends your words and decisions back.
 
+mod boot;
 mod cc;
 mod demo;
 mod home;
@@ -68,6 +69,9 @@ struct Brambler {
     ask_sel: usize,
     win_w: f32,
     left_hidden: bool,
+    drawer_open: bool,
+    boot: Option<boot::Boot>,
+    _boot_tick: Option<Task<()>>,
     font: String,
     font_size: f32,
     cell: (f32, f32),
@@ -173,6 +177,9 @@ impl Brambler {
             ask_sel: 0,
             win_w: 1360.0,
             left_hidden: false,
+            drawer_open: false,
+            boot: None,
+            _boot_tick: None,
             font: std::env::var("BRAMBLER_FONT").unwrap_or("Menlo".into()),
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.5),
             cell: (8.0, 18.0),
@@ -202,6 +209,9 @@ impl Brambler {
         };
         if demo {
             demo::fill(&mut s);
+        } else if !std::env::args().any(|a| a == "--no-boot") {
+            s.boot = Some(boot::Boot::new(&s.host));
+            s._boot_tick = Some(Self::boot_ticker(cx));
         }
         // BRAMBLER_MODE=procs|units|files opens that tab (used to check screens)
         match std::env::args().find_map(|a| a.strip_prefix("--mode=").map(String::from)).or_else(|| std::env::var("BRAMBLER_MODE").ok()).as_deref() {
@@ -239,6 +249,18 @@ impl Brambler {
                 Event::Msg(m) => format!("{:?}", m).chars().take(if std::env::var("BRAMBLER_LOG").as_deref() == Ok("full") { 4000 } else { 60 }).collect(),
             };
             eprintln!("[brambler] {what}");
+        }
+        if let Some(b) = self.boot.as_mut() {
+            match &ev {
+                Event::Connecting => b.step(0, format!("dialing {} over ssh", self.host)),
+                Event::Connected => b.step(1, "link up / brambled answered".into()),
+                Event::Lost(e) => b.log(format!("link lost: {e} (retrying)"), 2),
+                Event::Msg(ServerMsg::Welcome { server, version }) => b.step(2, format!("handshake ok / {server} speaks v{version}")),
+                Event::Msg(ServerMsg::Machine(m)) => b.step(3, format!("vitals / {} cores, {} ram, load {:.2}", m.cores, crate::view::human_bytes(m.mem_total), m.load1)),
+                Event::Msg(ServerMsg::Tmux(v)) => b.step(4, format!("{} sessions on the wire / {} agents", v.len(), v.iter().filter(|t| t.agent.is_some()).count())),
+                Event::Msg(ServerMsg::Repos(v)) => b.step(5, format!("{} projects indexed", v.len())),
+                _ => {}
+            }
         }
         match ev {
             Event::Connecting => {
@@ -523,6 +545,10 @@ impl Brambler {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.boot.take().is_some() {
+            cx.notify();
+            return;
+        }
         let k = &ev.keystroke;
         let m = &k.modifiers;
         if m.platform && !m.shift {
@@ -597,7 +623,7 @@ impl Brambler {
         }
         if m.platform {
             match k.key.as_str() {
-                "\\" => self.left_hidden = !self.left_hidden,
+                "\\" => self.drawer_open = !self.drawer_open,
                 "[" | "]" if !self.panes.is_empty() => {
                     let i = match self.view {
                         View::Term(id) => self.panes.iter().position(|p| *p == id).unwrap_or(0),
@@ -764,26 +790,26 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xff4f8b).into();
+    let mut sel: Hsla = rgb(0xf7eeeb).into();
     sel.a = 0.28;
-    t.colors.background = c(0x161214);
-    t.colors.foreground = c(0xf7eef0);
-    t.colors.caret = c(0xff4f8b);
+    t.colors.background = c(0x121821);
+    t.colors.foreground = c(0xf7eeeb);
+    t.colors.caret = c(0xf7eeeb);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x806d72);
-    t.colors.input = c(0x2b2326);
-    t.colors.border = c(0x2b2326);
-    t.colors.ring = c(0xff4f8b);
-    t.colors.primary = c(0xff4f8b);
-    t.colors.accent = c(0x221a1d);
+    t.colors.muted_foreground = c(0x8f897c);
+    t.colors.input = c(0x252d38);
+    t.colors.border = c(0x252d38);
+    t.colors.ring = c(0xf7eeeb);
+    t.colors.primary = c(0xf7eeeb);
+    t.colors.accent = c(0x1a222d);
 }
 
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
-        // the pixel display font ships inside the app (OFL, see assets/fonts)
-        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/DepartureMono-Regular.otf").as_slice())]);
+        // the label font ships inside the app (Michroma, OFL, see assets/fonts)
+        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Michroma-Regular.ttf").as_slice())]);
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

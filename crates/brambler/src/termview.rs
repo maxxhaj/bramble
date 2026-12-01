@@ -294,7 +294,7 @@ impl Brambler {
             _ => None,
         };
         let (ox, oy) = (self.left_w(), TOPBAR);
-        let mut root = div().flex_1().min_w_0().h_full().relative().bg(rgb(0x0d0b0c));
+        let mut root = div().flex_1().min_w_0().h_full().relative().bg(rgb(0x0b0f14));
         for (n, (id, x, y, w, h)) in self.pane_rects().into_iter().enumerate() {
             let focused = focus == Some(id);
             let (name, cwd, status, agent) = self.pane_meta(id);
@@ -307,8 +307,8 @@ impl Brambler {
             let (dot, st) = match status {
                 Some(AgentStatus::NeedsYou) => (RED, "needs you"),
                 Some(AgentStatus::Working) => (AMBER, "working"),
-                Some(AgentStatus::Idle) if agent => (0x4ff0c1, "idle"),
-                _ => (0x806d72, if agent { "ready" } else { "shell" }),
+                Some(AgentStatus::Idle) if agent => (0x8fb35a, "idle"),
+                _ => (0x8f897c, if agent { "ready" } else { "shell" }),
             };
             let size = self.screens.get(&id).map(|s| format!("{}×{}", s.cols, s.rows)).unwrap_or_default();
             let lead = n == 0 && self.panes.len() > 1 && !self.zoom;
@@ -319,7 +319,7 @@ impl Brambler {
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(if focused { hs(0x1c1517) } else { hs(0x110e0f) })
+                .bg(if focused { hs(0x161d27) } else { hs(0x0f141b) })
                 .border_b_1()
                 .border_color(rgb(LINE))
                 .font_family(MONO)
@@ -331,10 +331,10 @@ impl Brambler {
                         .gap(px(8.))
                         .min_w_0()
                         .child(div().size(px(7.)).bg(rgb(dot)))
-                        .child(div().truncate().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(15.)).text_color(rgb(if focused { 0xffffff } else { 0xd9cbcf })).child(name.to_uppercase()))
-                        .children(lead.then(|| div().px(px(4.)).bg(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(0x1a0610)).child("LEAD")))
+                        .child(div().truncate().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.0)).text_color(rgb(if focused { 0xffffff } else { 0xe1d9c7 })).child(name.to_uppercase()))
+                        .children(lead.then(|| div().px(px(4.)).bg(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(8.0)).text_color(rgb(0x0b0f14)).child("LEAD")))
                         .child(div().text_color(rgb(if status == Some(AgentStatus::NeedsYou) { RED } else { FAINT })).child(st))
-                        .child(div().truncate().text_color(rgb(0x5e4f53)).child(cwd)),
+                        .child(div().truncate().text_color(rgb(0x4d4a44)).child(cwd)),
                 )
                 .child(
                     div()
@@ -403,7 +403,7 @@ impl Brambler {
                         .top(px(y - oy + h - 34.))
                         .px(px(8.))
                         .py(px(3.))
-                        .bg(rgb(0x221a1d))
+                        .bg(rgb(0x1a222d))
                         .border_1()
                         .border_color(rgb(ACCENT))
                         .font_family(MONO)
