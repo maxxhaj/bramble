@@ -247,6 +247,24 @@ async fn main() -> Result<()> {
             }
         }
         // tmux             list the VM's tmux sessions (v6)
+        // team NAME CWD LEAD W1 W2...   kinds: claude | agy | shell
+        "team" => {
+            let k = |s: &str| match s { "claude" => Some(AgentKind::Claude), "agy" => Some(AgentKind::Agy), _ => None };
+            let lead = k(args.get(3).map(String::as_str).unwrap_or("claude"));
+            let workers = args.iter().skip(4).map(|s| k(s)).collect();
+            write_msg(&mut w, &ClientMsg::NewTeam { name: args.get(1).cloned().unwrap_or_default(), cwd: args.get(2).cloned().unwrap_or_default(), lead, workers }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Team { lead, workers }) => {
+                        println!("{lead} {}", workers.join(" "));
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // new-tmux NAME CWD [CMD...]   create a persistent tmux session and attach it
         "new-tmux" => {
             let cmd: Vec<String> = args.iter().skip(3).cloned().collect();

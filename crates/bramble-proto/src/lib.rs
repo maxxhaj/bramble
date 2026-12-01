@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -217,6 +217,16 @@ pub enum ClientMsg {
         content: bool,
         max: u16,
     },
+    // ---- v8
+    /// Start a lead + workers as persistent tmux sessions in `cwd`, named
+    /// `<name>-lead`, `<name>-w1`, ... (each `kind` runs claude / agy; `None`
+    /// is a shell). Answered with `Team`; attach each pane with `AttachTmux`.
+    NewTeam {
+        name: String,
+        cwd: String,
+        lead: Option<AgentKind>,
+        workers: Vec<Option<AgentKind>>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -327,6 +337,11 @@ pub enum ServerMsg {
         query: String,
         hits: Vec<SearchHit>,
         truncated: bool,
+    },
+    // ---- v8 (reply to NewTeam only)
+    Team {
+        lead: String,
+        workers: Vec<String>,
     },
 }
 
