@@ -235,9 +235,13 @@ impl Brambler {
                 self.scroll.scroll_to_bottom();
             }
             View::Board => {
-                let cwd = self.repos.get(self.repo_pick).map(|r| r.path.clone());
-                match cwd {
-                    Some(cwd) => self.send(ClientMsg::StartRun { kind: AgentKind::Claude, cwd, prompt: text, task: None, model: None }),
+                // A task, never a bare run: the agent works in its own worktree and branch,
+                // so the real checkout is untouched until a merge.
+                match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
+                    Some(repo) => {
+                        let title: String = text.lines().next().unwrap_or("").chars().take(70).collect();
+                        self.send(ClientMsg::NewTask { repo, title, prompt: text, kind: AgentKind::Claude });
+                    }
                     None => {
                         self.toast = Some("No repository known yet. Waiting for the server's repo list.".into());
                         return;

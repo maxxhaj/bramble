@@ -271,7 +271,7 @@ impl Brambler {
 
         let repo = self.repos.get(self.repo_pick);
         let hint = match repo {
-            Some(r) => format!("↵ start in {}   ⇧↵ newline", r.name),
+            Some(r) => format!("↵ new task in {} (its own worktree)   ⇧↵ newline", r.name),
             None => "waiting for the repo list…".into(),
         };
         let mut lanes = div().flex().flex_col().gap(px(30.));
