@@ -151,13 +151,31 @@ pub fn server_id() -> Result<EndpointId> {
 }
 
 pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<()> {
+    // A fixed UDP port, so it can sit inside the range the VM's iptables already allows
+    // (a random port lands behind REJECT and every client falls back to a far relay).
+    // 60010 is the top of the mosh range (60001-60010), mosh takes the lowest free one.
+    let port: u16 = std::env::var("BRAMBLE_QUIC_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(60010);
     let ep = Endpoint::builder(presets::N0)
         .secret_key(load_key("server.key")?)
         .alpns(vec![ALPN.to_vec(), bramble_proto::ALPN_FWD.to_vec()])
+        .clear_ip_transports()
+        .bind_addr(format!("0.0.0.0:{port}").as_str())
+        .context("v4 addr")?
+        .bind_addr(format!("[::]:{port}").as_str())
+        .context("v6 addr")?
         .bind()
         .await
         .context("bind iroh endpoint")?;
     eprintln!("quic: endpoint {}", ep.id());
+    eprintln!("quic: listening on udp/{port}, sockets {:?}", ep.bound_sockets());
+    {
+        let ep = ep.clone();
+        tokio::spawn(async move {
+            // the direct addresses iroh found (tailscale0's 100.x should be among them)
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            eprintln!("quic: direct addrs {:?}", ep.addr().ip_addrs().collect::<Vec<_>>());
+        });
+    }
     while let Some(incoming) = ep.accept().await {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {

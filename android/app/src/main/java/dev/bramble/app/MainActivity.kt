@@ -295,4 +295,4 @@ fun Head(title: String, sub: String = "", actions: @Composable RowScope.() -> Un
 }
 
 @Composable
-fun Offline() = Note((if (Link.bye.isNotEmpty()) "server restarting, back in a moment" else "offline, reconnecting…") + "  ·  app " + BuildConfig.VERSION_NAME, H.AMBER, "wifi-off")
+fun Offline() = Note((if (Link.bye.isNotEmpty()) "server restarting, back in a moment" else "offline, reconnecting…") + "  ·  app " + BuildConfig.VERSION_NAME + (if (Link.connErr.isNotEmpty()) "\n" + Link.connErr.take(160) else ""), H.AMBER, "wifi-off")
