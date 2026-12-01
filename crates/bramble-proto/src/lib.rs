@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 13;
+pub const VERSION: u16 = 14;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -281,15 +281,6 @@ pub enum ClientMsg {
     LspStop {
         id: u32,
     },
-    // ---- v13
-    /// QUIC only, and only as the very first frame from a device that is
-    /// not paired yet: the one-time token from `brambled pair-qr` pairs it
-    /// (as `name`), then the connection carries on as usual (Hello next).
-    /// A bad or expired token closes the connection.
-    Pair {
-        token: String,
-        name: String,
-    },
     // ---- v12: lead/worker messaging (tmux is the bus)
     /// Type `text` into tmux session `name` as a prompt (bracketed paste +
     /// Enter). Short names resolve inside the sender's team (`w2` from
@@ -327,6 +318,22 @@ pub enum ClientMsg {
         run: RunId,
         to: AgentKind,
         note: String,
+    },
+    // ---- v13 (appended: postcard encodes the variant index, so new variants go last)
+    /// QUIC only, and only as the very first frame from a device that is
+    /// not paired yet: the one-time token from `brambled pair-qr` pairs it
+    /// (as `name`), then the connection carries on as usual (Hello next).
+    /// A bad or expired token closes the connection.
+    Pair {
+        token: String,
+        name: String,
+    },
+    // ---- v14: artifacts
+    /// Recent viewable files under ~/work (html, svg, images, pdf, notebooks,
+    /// markdown in out/ or artifacts/). Reply: Artifacts.
+    Artifacts {
+        days: u16,
+        max: u32,
     },
 }
 
@@ -508,6 +515,26 @@ pub enum ServerMsg {
         to: RunId,
         reason: String,
     },
+    // ---- v14
+    /// `base` + `Artifact.rel` is the file's URL on the VM's artifact server
+    /// (127.0.0.1:8421, reach it through the port tunnel). Newest first.
+    Artifacts {
+        base: String,
+        items: Vec<Artifact>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Artifact {
+    /// Path under ~/work, e.g. "herd-vm/out/team-v2/wide.png".
+    pub rel: String,
+    /// "html" | "svg" | "image" | "pdf" | "notebook" | "markdown"
+    pub kind: String,
+    /// First path part under ~/work/<area>/ ("herd-vm", "ml/foo", ...).
+    pub project: String,
+    pub size: u64,
+    /// Unix seconds.
+    pub mtime: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1079,4 +1106,21 @@ pub struct TeamMessage {
     pub text: String,
     /// False while it waits for a busy agent.
     pub delivered: bool,
+}
+
+#[cfg(test)]
+mod wire_order {
+    use super::*;
+    /// postcard writes the enum variant index first; old clients depend on it.
+    fn idx(m: &ClientMsg) -> u8 {
+        postcard::to_stdvec(m).unwrap()[0]
+    }
+    #[test]
+    fn client_variant_indices_are_stable() {
+        assert_eq!(idx(&ClientMsg::ListSessions), 8);
+        assert_eq!(idx(&ClientMsg::TeamLog { team: String::new() }), 48);
+        assert_eq!(idx(&ClientMsg::GetAccounts), 49);
+        assert_eq!(idx(&ClientMsg::Pair { token: String::new(), name: String::new() }), 52);
+        assert_eq!(idx(&ClientMsg::Artifacts { days: 1, max: 1 }), 53);
+    }
 }

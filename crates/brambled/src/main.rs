@@ -4,6 +4,7 @@
 //! works anywhere ssh does (campus :443 included).
 
 mod agents;
+mod artifacts;
 mod comms;
 mod gitops;
 mod lsp;
@@ -894,6 +895,10 @@ where
                         }
                         Err(e) => tx.send(ServerMsg::Error(format!("read: {e:#}"))).await?,
                     }
+                }
+                ClientMsg::Artifacts { days, max } => {
+                    let items = tokio::task::spawn_blocking(move || artifacts::list(days, max)).await?;
+                    tx.send(ServerMsg::Artifacts { base: artifacts::base(), items }).await?;
                 }
                 ClientMsg::TeamLog { team } => {
                     let t = team.clone();

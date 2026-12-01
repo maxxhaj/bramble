@@ -582,6 +582,24 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // artifacts [DAYS]   (v14): newest viewable files, with their URLs
+        "artifacts" => {
+            let days = args.get(1).map(|d| d.parse()).transpose()?.unwrap_or(14);
+            write_msg(&mut w, &ClientMsg::Artifacts { days, max: 40 }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Artifacts { base, items }) => {
+                        for a in items {
+                            println!("{:<9} {:<18} {}{}", a.kind, a.project, base, a.rel);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // accounts | switch RUN [ACCOUNT] | handoff RUN claude|agy [NOTE]   (v11)
         "accounts" | "switch" | "handoff" => {
             let run = || -> Result<u32> { Ok(args.get(1).context("need RUN")?.parse()?) };
