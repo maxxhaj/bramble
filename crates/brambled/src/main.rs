@@ -1014,6 +1014,10 @@ where
                 }
                 ClientMsg::PairLink => {
                     let r = quic::new_token().and_then(|t| Ok(format!("bramble://pair?server={}&token={t}", quic::server_id()?)));
+                    match &r {
+                        Ok(_) => eprintln!("pair: minted a phone link (expires in 10 min)"),
+                        Err(e) => eprintln!("pair: link failed: {e:#}"),
+                    }
                     tx.send(match r {
                         Ok(link) => ServerMsg::PairLink { link, expires: now_s() + 600 },
                         Err(e) => ServerMsg::Error(format!("pair link: {e:#}")),

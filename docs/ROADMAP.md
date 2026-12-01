@@ -4,7 +4,7 @@ Written 2026-12-01. One ordered path. Each step ships something usable before th
 
 ## Where we are (honest)
 
-**Done (VM server, protocol v13):**
+**Done (VM server, protocol v25):**
 - Terminals and tmux.
 - Agent runs, teams, and lead/worker messaging.
 - Account switch on limits, and handoff.
@@ -19,7 +19,7 @@ Written 2026-12-01. One ordered path. Each step ships something usable before th
 
 **Not done:**
 - **There is no real code editor yet.** The Mac app has text inputs and tree-sitter colouring, but not Zed's editor, and the client doesn't use the LSP bridge yet.
-- Android app v0.1 (android/, CI .github/workflows/android.yml, GitHub release APK): QR/link pairing, sessions needs-you first, native terminal view + key bar, artifacts in WebView over the tunnel. Not yet device-tested.
+- Android app v0.1.6 (android/, CI .github/workflows/android.yml, GitHub release APK): rebuilt on the Mac design pack (docs/design/SPEC.md), phone/fold/tablet layouts, every Mac screen except the editor; screenshot tests from live VM data (android-shots workflow). Not yet device-tested.
 - No browser, artifact viewer, debugger, port forwarding or extensions.
 
 ## The path
@@ -47,31 +47,31 @@ Done since: 1. tunnel (c2e2628); 3. bramble-core (the shared client brain, teste
     - Workspace restore after reconnecting.
     - docker/podman, if you want containers.
 
-## Engines status (2026-12-01 21:05)
+## Engines status (2026-12-02 00:50)
 
 Regression check: `scripts/e2e/sweep.sh` runs every engine against the live server (40 checks, all pass 21:05). `scripts/setup-engines.sh` installs the external engines.
 
-| Engine | Server (vm-claude) | Tested end to end | Mac UI (mac-claude) |
-|---|---|---|---|
-| Terminals / tmux / agents / teams | done | yes | done |
-| Port tunnel | done (c2e2628) | yes | done (preview window) |
-| Artifacts list | done (e4b8e70) | yes | done |
-| LSP (rust, py, ts, go, c) | done (v10) | initialize, all five (sweep) | not wired |
-| Debugger (DAP: gdb, debugpy) | done (1e8e936) | breakpoint + locals | requested |
-| AI agent panel (ACP: claude, agy) | done (1e8e936) | prompt + streamed reply | requested |
-| File transfer (resumable chunks) | done (v15) | 9 MB up/down byte-identical | requested |
-| Shared clipboard | done (v15) | set/get | requested |
-| API tester (HTTP from the VM) | done (v15) | localhost + https | requested |
-| Database client (sqlite, postgres) | done (v15) | create/insert/select, errors | requested |
-| Logs viewer (files, journal) | done (v15) | follows new lines | requested |
-| Jupyter (JupyterLab on the VM) | done (v15) | kernel ran code | requested |
-| PR review (gh) | done (v17) | list, diff, checks, comment, line comment, close | requested |
-| Teams with per-seat model + folder (NewTeam2) | done (v18) | bad model refused; seats got model + own dir | requested |
-| Workspace restore (state blobs, per device or shared) | done (v19) | put/get/delete, bad key refused | requested |
-| Session + worktree management (kill, rename, worktrees list/add/remove, live) | done (v20) | add/list/rename/remove (kills sessions inside), main refused, watch sees new worktree | requested |
-| Live reload (WatchFiles → FileChanged; md notes, open files) | done (v21) | change/delete/recreate seen in ~1 s, outside $HOME and .. refused | requested |
-| Project tasks (Zed tasks.json, npm, cargo, make, just, pytest) + git blame | done (v22) | all sources listed, outside-$HOME and .. refused | requested |
-| Zed editor | n/a | n/a | step 4 |
+| Engine | Server (vm-claude) | Tested end to end | Mac UI (mac-claude) | Android |
+|---|---|---|---|---|
+| Terminals / tmux / agents / teams | done | yes | done | done |
+| Port tunnel | done (c2e2628) | yes | done (preview window) | done (WebView) |
+| Artifacts list | done (e4b8e70) | yes | done | done |
+| LSP (rust, py, ts, go, c) | done (v10) | initialize, all five (sweep) | not wired | no (editor) |
+| Debugger (DAP: gdb, debugpy) | done (1e8e936) | breakpoint + locals | requested | no |
+| AI agent panel (ACP: claude, agy) | done (1e8e936) | prompt + streamed reply | requested | agent runs view |
+| File transfer (resumable chunks) | done (v15) | 9 MB up/down byte-identical | requested | no |
+| Shared clipboard | done (v15) | set/get | requested | no |
+| API tester (HTTP from the VM) | done (v15) | localhost + https | requested | done |
+| Database client (sqlite, postgres) | done (v15) | create/insert/select, errors | requested | done |
+| Logs viewer (files, journal) | done (v15) | follows new lines | requested | done |
+| Jupyter (JupyterLab on the VM) | done (v15) | kernel ran code | requested | no |
+| PR review (gh) | done (v17) | list, diff, checks, comment, line comment, close | built, not hand-tested | done |
+| Teams with per-seat model + folder (NewTeam2) | done (v18) | bad model refused; seats got model + own dir | done | no |
+| Workspace restore (state blobs, per device or shared) | done (v19) | put/get/delete, bad key refused | done | no |
+| Session + worktree management (kill, rename, worktrees list/add/remove, live) | done (v20) | add/list/rename/remove (kills sessions inside), main refused, watch sees new worktree | done | sessions only |
+| Live reload (WatchFiles → FileChanged; md notes, open files) | done (v21) | change/delete/recreate seen in ~1 s, outside $HOME and .. refused | blocked on editor | no |
+| Project tasks (Zed tasks.json, npm, cargo, make, just, pytest) + git blame | done (v22) | all sources listed, outside-$HOME and .. refused | done | no |
+| Zed editor | n/a | n/a | step 4 | no |
 
 ## Bar: Zed parity, plus the other apps (Minhaj, 16:27)
 
