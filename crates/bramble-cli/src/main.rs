@@ -529,6 +529,35 @@ async fn main() -> Result<()> {
             write_msg(&mut w, &ClientMsg::StartRun { kind, cwd, prompt, task: None, model }).await?;
             follow(None, &mut r, &mut w).await
         }
+        // accounts | switch RUN [ACCOUNT] | handoff RUN claude|agy [NOTE]   (v11)
+        "accounts" | "switch" | "handoff" => {
+            let run = || -> Result<u32> { Ok(args.get(1).context("need RUN")?.parse()?) };
+            let msg = match cmd.as_str() {
+                "accounts" => ClientMsg::GetAccounts,
+                "switch" => ClientMsg::SwitchAccount { run: run()?, account: args.get(2).cloned() },
+                _ => ClientMsg::Handoff {
+                    run: run()?,
+                    to: if args.get(2).map(|s| s.as_str()) == Some("agy") { AgentKind::Agy } else { AgentKind::Claude },
+                    note: args.get(3).cloned().unwrap_or_default(),
+                },
+            };
+            write_msg(&mut w, &msg).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Accounts(v)) => {
+                        println!("{}", v.join("\n"));
+                        return Ok(());
+                    }
+                    Some(ServerMsg::RunMoved { from, to, reason }) => {
+                        println!("run {from} -> run {to} ({reason})");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "runs" | "tasks" => loop {
             match read_msg(&mut r).await? {
                 Some(ServerMsg::Runs(v)) if cmd == "runs" => {

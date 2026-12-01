@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// ALPN for the QUIC (iroh) transport. The stream carries the same frames as the unix socket.
 pub const ALPN: &[u8] = b"bramble/1";
 
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -278,6 +278,24 @@ pub enum ClientMsg {
     LspStop {
         id: u32,
     },
+    // ---- v11: accounts + handoffs ----
+    /// List logged-in Claude account slots (herd-account). Reply: Accounts.
+    GetAccounts,
+    /// Continue a Claude run on another account (`None` = next logged-in one):
+    /// the session is copied there and resumed with --resume. Runs that hit a
+    /// usage limit do this by themselves. Reply: RunMoved.
+    SwitchAccount {
+        run: RunId,
+        account: Option<String>,
+    },
+    /// Hand a run over to another agent (any vendor): a new run starts in the
+    /// same dir/task with a briefing (goal, what was done, git state, `note`).
+    /// Reply: RunMoved.
+    Handoff {
+        run: RunId,
+        to: AgentKind,
+        note: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -434,6 +452,16 @@ pub enum ServerMsg {
         id: u32,
         code: Option<i32>,
         stderr_tail: String,
+    },
+    // ---- v11 ----
+    /// Logged-in account slots, and the default one first.
+    Accounts(Vec<String>),
+    /// A run continues as another run (account switch or handoff). The old
+    /// run is stopped; clients should follow `to`.
+    RunMoved {
+        from: RunId,
+        to: RunId,
+        reason: String,
     },
 }
 

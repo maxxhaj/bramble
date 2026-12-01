@@ -161,7 +161,48 @@ async fn serve() -> Result<()> {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move { objects::run(hub, events).await });
     }
-    if std::env::var("BRAMBLE_QUIC").as_deref() != Ok("0") {
+    {
+        // Runs that hit a usage limit continue on the next logged-in account.
+        let (ltx, mut lrx) = mpsc::unbounded_channel();
+        let _ = agents::LIMITS.set(ltx);
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(async move {
+            while let Some(run) = lrx.recv().await {
+                let (h, ev) = (hub.clone(), events.clone());
+                match tokio::task::spawn_blocking(move || h.runs.switch_account(run, None, ev))
+                    .await
+                {
+                    Ok(Ok((new, acct))) => {
+                        follow_move(&hub, run, new.id());
+                        let _ = events.send(ServerMsg::Notify {
+                            title: "Usage limit: switched account".into(),
+                            body: format!("Run {run} continues as run {} on {acct}", new.id()),
+                            tmux: None,
+                        });
+                        let _ = events.send(ServerMsg::RunMoved {
+                            from: run,
+                            to: new.id(),
+                            reason: format!("usage limit, now on {acct}"),
+                        });
+                    }
+                    Ok(Err(e)) => {
+                        if let Some(r) = hub.runs.get(run) {
+                            r.note(format!(
+                                "Usage limit hit and no account to switch to: {e:#}"
+                            ));
+                        }
+                        let _ = events.send(ServerMsg::Notify {
+                            title: "Usage limit hit".into(),
+                            body: format!("Run {run}: {e:#}"),
+                            tmux: None,
+                        });
+                    }
+                    Err(_) => {}
+                }
+            }
+        });
+    }
+    if std::env::var_os("BRAMBLE_NO_QUIC").is_none() {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
             if let Err(e) = quic::run(hub, events).await {
@@ -225,6 +266,9 @@ where
                 Err(_) => break,
             };
             if matches!(m, ServerMsg::Tmux(_)) && ver_fwd.load(Ordering::Relaxed) < 6 {
+                continue;
+            }
+            if matches!(m, ServerMsg::RunMoved { .. }) && ver_fwd.load(Ordering::Relaxed) < 11 {
                 continue;
             }
             if matches!(m, ServerMsg::Notify { .. }) && ver_fwd.load(Ordering::Relaxed) < 9 {
@@ -725,6 +769,55 @@ where
                 ClientMsg::LspStop { id } => {
                     lsps.remove(&id);
                 }
+                ClientMsg::GetAccounts => {
+                    let v = tokio::task::spawn_blocking(|| {
+                        agents::accounts()
+                            .into_iter()
+                            .map(|(n, _)| n)
+                            .collect::<Vec<_>>()
+                    })
+                    .await?;
+                    tx.send(ServerMsg::Accounts(v)).await?;
+                }
+                ClientMsg::SwitchAccount { run, account } => {
+                    let (h, ev) = (hub.clone(), events.clone());
+                    let r = tokio::task::spawn_blocking(move || {
+                        h.runs.switch_account(run, account, ev)
+                    })
+                    .await?;
+                    match r {
+                        Ok((new, acct)) => {
+                            follow_move(&hub, run, new.id());
+                            open.lock().insert(new.id());
+                            let _ = events.send(ServerMsg::RunMoved {
+                                from: run,
+                                to: new.id(),
+                                reason: format!("account {acct}"),
+                            });
+                        }
+                        Err(e) => {
+                            tx.send(ServerMsg::Error(format!("switch account: {e:#}")))
+                                .await?
+                        }
+                    }
+                }
+                ClientMsg::Handoff { run, to, note } => {
+                    let (h, ev) = (hub.clone(), events.clone());
+                    let r = tokio::task::spawn_blocking(move || h.runs.handoff(run, to, &note, ev))
+                        .await?;
+                    match r {
+                        Ok(new) => {
+                            follow_move(&hub, run, new.id());
+                            open.lock().insert(new.id());
+                            let _ = events.send(ServerMsg::RunMoved {
+                                from: run,
+                                to: new.id(),
+                                reason: format!("handoff to {to:?}"),
+                            });
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("handoff: {e:#}"))).await?,
+                    }
+                }
                 ClientMsg::WatchNet { on } => {
                     if let Some(h) = net_watch.take() {
                         h.abort();
@@ -1029,4 +1122,12 @@ pub fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "bramble".into())
+}
+
+/// A moved run keeps its task link.
+fn follow_move(hub: &Hub, from: u32, to: u32) {
+    if let Some(t) = hub.runs.get(to).and_then(|r| r.info.lock().task) {
+        let _ = from;
+        hub.tasks.attach_run(t, to);
+    }
 }

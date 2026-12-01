@@ -53,6 +53,79 @@ pub struct Run {
     streaming: Mutex<bool>,
     pid: Option<u32>,
     events: broadcast::Sender<ServerMsg>,
+    /// Claude: the CLI's session id (for --resume on another account / handoff).
+    pub claude_session: Mutex<Option<String>>,
+    /// Account slot this run uses ("default" = ~/.claude), see herd-account.
+    pub account: String,
+    /// Set once a usage-limit failover was requested, so it fires once.
+    limited: Mutex<bool>,
+}
+
+/// Runs that hit a usage limit are sent here; main moves them to another account.
+pub static LIMITS: std::sync::OnceLock<mpsc::UnboundedSender<RunId>> = std::sync::OnceLock::new();
+
+/// Account slots from herd-account: `default` = ~/.claude, `x` = ~/.claude-x.
+/// Only slots that are logged in (have .credentials.json) are returned.
+pub fn accounts() -> Vec<(String, std::path::PathBuf)> {
+    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let mut v = vec![("default".to_string(), home.join(".claude"))];
+    if let Ok(rd) = std::fs::read_dir(&home) {
+        let mut extra: Vec<_> = rd
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.strip_prefix(".claude-")
+                    .map(|a| (a.to_string(), e.path()))
+            })
+            .collect();
+        extra.sort();
+        v.extend(extra);
+    }
+    v.retain(|(_, d)| d.join(".credentials.json").exists());
+    v
+}
+
+fn account_dir(name: &str) -> Option<std::path::PathBuf> {
+    accounts()
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, d)| d)
+}
+
+/// Copy a Claude session transcript from one config dir to another so
+/// `claude --resume <sid>` works there.
+fn copy_session(sid: &str, from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    let projects = from.join("projects");
+    for e in std::fs::read_dir(&projects)?.flatten() {
+        let f = e.path().join(format!("{sid}.jsonl"));
+        if f.exists() {
+            let dst = to.join("projects").join(e.file_name());
+            std::fs::create_dir_all(&dst)?;
+            std::fs::copy(&f, dst.join(format!("{sid}.jsonl")))?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("session {sid} not found under {}", projects.display())
+}
+
+pub fn is_limit_text(t: &str) -> bool {
+    let t = t.to_lowercase();
+    [
+        "usage limit",
+        "rate limit",
+        "limit reached",
+        "limit will reset",
+        "hit your limit",
+        "out of extra usage",
+        "429",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
+}
+
+pub struct Resume {
+    pub session: String,
+    pub account: String,
 }
 
 #[derive(Default)]
@@ -62,6 +135,107 @@ pub struct Runs {
 }
 
 impl Runs {
+    /// Continue `id` on another Claude account. Returns (new run, account).
+    pub fn switch_account(
+        &self,
+        id: RunId,
+        to: Option<String>,
+        events: broadcast::Sender<ServerMsg>,
+    ) -> Result<(Arc<Run>, String)> {
+        let old = self.get(id).context("no such run")?;
+        let info = old.info.lock().clone();
+        anyhow::ensure!(
+            info.kind == AgentKind::Claude,
+            "account switch is for Claude runs"
+        );
+        let sid = old
+            .claude_session
+            .lock()
+            .clone()
+            .context("run has no Claude session yet")?;
+        let accts = accounts();
+        let to = match to {
+            Some(a) => a,
+            None => {
+                let i = accts
+                    .iter()
+                    .position(|(n, _)| *n == old.account)
+                    .unwrap_or(0);
+                accts
+                    .iter()
+                    .cycle()
+                    .skip(i + 1)
+                    .take(accts.len().saturating_sub(1))
+                    .map(|(n, _)| n.clone())
+                    .next()
+                    .context("no other logged-in account: add one with `herd-account add <name>`")?
+            }
+        };
+        anyhow::ensure!(to != old.account, "run is already on account {to}");
+        let from_dir = account_dir(&old.account).context("current account dir missing")?;
+        let to_dir = account_dir(&to).with_context(|| format!("account {to} is not logged in"))?;
+        copy_session(&sid, &from_dir, &to_dir)?;
+        old.stop();
+        let model = (!info.model.is_empty()).then(|| info.model.clone());
+        let new = self.start_with(
+            AgentKind::Claude,
+            info.role,
+            info.cwd.clone(),
+            "Continue exactly where you left off.".into(),
+            info.task,
+            model,
+            events,
+            Some(Resume {
+                session: sid,
+                account: to.clone(),
+            }),
+            None,
+        )?;
+        new.push(Block::Notice {
+            text: format!(
+                "Continued from run {id} on account {to} (was {}).",
+                old.account
+            ),
+            error: false,
+        });
+        old.push(Block::Notice {
+            text: format!("Moved to run {} on account {to}.", new.id()),
+            error: false,
+        });
+        Ok((new, to))
+    }
+
+    /// Hand `id` to another agent with a briefing built from its transcript.
+    pub fn handoff(
+        &self,
+        id: RunId,
+        to: AgentKind,
+        note: &str,
+        events: broadcast::Sender<ServerMsg>,
+    ) -> Result<Arc<Run>> {
+        let old = self.get(id).context("no such run")?;
+        let info = old.info.lock().clone();
+        let brief = briefing(&info, &old.transcript(0), note);
+        old.stop();
+        let model = (info.kind == to && !info.model.is_empty()).then(|| info.model.clone());
+        let new = self.start_with(
+            to,
+            info.role,
+            info.cwd.clone(),
+            brief,
+            info.task,
+            model,
+            events,
+            None,
+            None,
+        )?;
+        old.push(Block::Notice {
+            text: format!("Handed off to {to:?} in run {}.", new.id()),
+            error: false,
+        });
+        Ok(new)
+    }
+
     pub fn list(&self) -> Vec<RunInfo> {
         let mut v: Vec<RunInfo> = self
             .map
@@ -76,6 +250,7 @@ impl Runs {
         self.map.lock().get(&id).cloned()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
         kind: AgentKind,
@@ -86,6 +261,27 @@ impl Runs {
         model: Option<String>,
         events: broadcast::Sender<ServerMsg>,
     ) -> Result<Arc<Run>> {
+        self.start_with(kind, role, cwd, prompt, task, model, events, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with(
+        &self,
+        kind: AgentKind,
+        role: Role,
+        cwd: String,
+        prompt: String,
+        task: Option<TaskId>,
+        model: Option<String>,
+        events: broadcast::Sender<ServerMsg>,
+        resume: Option<Resume>,
+        account: Option<String>,
+    ) -> Result<Arc<Run>> {
+        let account = resume
+            .as_ref()
+            .map(|r| r.account.clone())
+            .or(account)
+            .unwrap_or_else(|| "default".into());
         let id = {
             let mut n = self.next.lock();
             *n += 1;
@@ -105,6 +301,16 @@ impl Runs {
                 c.args(["--permission-prompt-tool", "stdio"]);
                 if let Some(m) = &model {
                     c.args(["--model", m]);
+                }
+                if let Some(r) = &resume {
+                    c.args(["--resume", &r.session]);
+                }
+                if account != "default" {
+                    c.env(
+                        "CLAUDE_CONFIG_DIR",
+                        account_dir(&account)
+                            .with_context(|| format!("account {account} is not logged in"))?,
+                    );
                 }
                 c
             }
@@ -170,6 +376,9 @@ impl Runs {
             streaming: Mutex::new(false),
             pid,
             events: events.clone(),
+            claude_session: Mutex::new(resume.as_ref().map(|r| r.session.clone())),
+            account,
+            limited: Mutex::new(false),
         });
         self.map.lock().insert(id, run.clone());
 
@@ -284,7 +493,12 @@ impl Run {
     }
 
     /// Append a block and broadcast it. Returns its index.
-    fn push(&self, b: Block) -> u32 {
+    /// Add a notice from outside the run (server events).
+    pub fn note(&self, text: String) {
+        self.push(Block::Notice { text, error: true });
+    }
+
+    pub(crate) fn push(&self, b: Block) -> u32 {
         *self.streaming.lock() = false;
         let idx = {
             let mut bl = self.blocks.lock();
@@ -460,6 +674,12 @@ impl Run {
     // ---------------- Claude stream-json ----------------
 
     fn on_claude(&self, v: Value) {
+        if let Some(sid) = v["session_id"].as_str() {
+            let mut cs = self.claude_session.lock();
+            if cs.as_deref() != Some(sid) {
+                *cs = Some(sid.to_string());
+            }
+        }
         match v["type"].as_str().unwrap_or("") {
             "system" if v["subtype"] == "init" => {
                 if let Some(m) = v["model"].as_str() {
@@ -584,6 +804,11 @@ impl Run {
                             text: r.into(),
                             error: true,
                         });
+                        if is_limit_text(r) && !std::mem::replace(&mut *self.limited.lock(), true) {
+                            if let Some(tx) = LIMITS.get() {
+                                let _ = tx.send(self.id());
+                            }
+                        }
                     }
                 }
             }
@@ -937,5 +1162,114 @@ pub fn make_diff(path: &str, old: &str, new: &str) -> FileDiff {
         added,
         removed,
         hunks,
+    }
+}
+
+/// A self-contained briefing for the next agent: goal, recent work, git state.
+pub fn briefing(info: &RunInfo, blocks: &[Block], note: &str) -> String {
+    const CAP: usize = 12_000;
+    let goal = blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| info.title.clone());
+    let mut log: Vec<String> = Vec::new();
+    for b in blocks.iter().rev() {
+        let line = match b {
+            Block::User { text, .. } => format!("USER: {text}"),
+            Block::Text { text, .. } => format!("AGENT: {text}"),
+            Block::Tool { title, state, .. } => format!("TOOL {state:?}: {title}"),
+            Block::Notice { text, .. } => format!("NOTE: {text}"),
+            _ => continue,
+        };
+        log.push(line);
+        if log.iter().map(|l| l.len()).sum::<usize>() > CAP {
+            break;
+        }
+    }
+    log.reverse();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&info.cwd)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let status = git(&["status", "--short", "--branch"]);
+    let stat = git(&["diff", "--stat", "HEAD"]);
+    let mut out = format!(
+        "You are taking over a task from another coding agent ({:?}) in {}.\n\n## Goal\n{goal}\n",
+        info.kind, info.cwd
+    );
+    if !note.trim().is_empty() {
+        out += &format!("\n## Note from the person handing off\n{note}\n");
+    }
+    out += &format!(
+        "\n## What happened so far (most recent last)\n{}\n",
+        trim(&log.join("\n"), CAP)
+    );
+    if !status.is_empty() {
+        out += &format!("\n## git status\n```\n{status}\n```\n");
+    }
+    if !stat.is_empty() {
+        out += &format!("\n## Uncommitted changes\n```\n{stat}\n```\n");
+    }
+    out += "\nRead the changed files first, then continue the goal. Do not redo finished work.";
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limit_text() {
+        assert!(is_limit_text("Claude AI usage limit reached|1764600000"));
+        assert!(is_limit_text("You've hit your limit · resets 5pm"));
+        assert!(!is_limit_text("error: file not found"));
+    }
+
+    #[test]
+    fn briefing_has_goal_log_note() {
+        let info = RunInfo {
+            id: 1,
+            kind: AgentKind::Claude,
+            role: Role::Solo,
+            task: None,
+            cwd: "/nonexistent".into(),
+            title: "t".into(),
+            status: AgentStatus::Idle,
+            model: String::new(),
+            activity: String::new(),
+            cost_usd: 0.0,
+            blocks: 0,
+            started_at: 0,
+            alive: true,
+        };
+        let blocks = vec![
+            Block::User {
+                text: "fix the parser".into(),
+            },
+            Block::Tool {
+                id: "a".into(),
+                kind: "edit".into(),
+                title: "Edit src/p.rs".into(),
+                detail: String::new(),
+                state: ToolState::Done,
+                output: String::new(),
+                diff: None,
+            },
+        ];
+        let b = briefing(&info, &blocks, "tests still fail");
+        assert!(
+            b.contains("fix the parser")
+                && b.contains("Edit src/p.rs")
+                && b.contains("tests still fail")
+        );
     }
 }
