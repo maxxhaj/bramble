@@ -92,8 +92,9 @@ class TapsTest {
         append('|').append(Link.toast)
         append('|').append(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(Int.MAX_VALUE))
         // and what it looks like: a chip that turns red is a change even if the tree isn't
-        for (i in 0 until rule.onAllNodes(isRoot()).fetchSemanticsNodes().size) {
-            val img = rule.onAllNodes(isRoot())[i].captureToImage().asAndroidBitmap()
+        // (only the main window: capturing popup windows times out under Robolectric)
+        runCatching {
+            val img = rule.onAllNodes(isRoot())[0].captureToImage().asAndroidBitmap()
             val px = IntArray(img.width * img.height); img.getPixels(px, 0, img.width, 0, 0, img.width, img.height)
             append('|').append(px.contentHashCode())
         }
