@@ -46,3 +46,42 @@ Done since: 1. tunnel (c2e2628); 3. bramble-core (the shared client brain, teste
     - Upload and download by drag and drop, and clipboard sync.
     - Workspace restore after reconnecting.
     - docker/podman, if you want containers.
+
+## Engines status (2026-12-01 16:27)
+
+| Engine | Server (vm-claude) | Tested end to end | Mac UI (mac-claude) |
+|---|---|---|---|
+| Terminals / tmux / agents / teams | done | yes | done |
+| Port tunnel | done (c2e2628) | yes | done (preview window) |
+| Artifacts list | done (e4b8e70) | yes | done |
+| LSP (rust, py, ts, go, c) | done (v10) | initialize | not wired |
+| Debugger (DAP: gdb, debugpy) | done (1e8e936) | breakpoint + locals | requested |
+| AI agent panel (ACP: claude, agy) | done (1e8e936) | prompt + streamed reply | requested |
+| Zed editor | n/a | n/a | step 4 |
+
+## Bar: Zed parity, plus the other apps (Minhaj, 16:27)
+
+"all my ide should be as powerful as zed and as feature rich as it is, and also other apps to other than ide"
+
+**IDE = Zed feature set:**
+- Editing: multi-cursor, tree-sitter syntax, folding, outline, search/replace across the project.
+- Language servers (LSP): completion, go-to, rename, format, inline diagnostics, code actions.
+- Debugger (DAP).
+- Agent panel (ACP).
+- Git: blame, hunks, staging.
+- Tasks.
+- Terminal.
+- Command palette, keymaps (vim mode too), themes.
+- Extensions (Zed WASM API).
+
+**Other apps, besides the IDE (each one = a server engine + a screen):**
+- **Browser:** a mini preview window (done) plus real Chrome/Safari DevTools over the tunnel.
+- **Artifacts / files:** done. Still to add: upload/download and clipboard sync.
+- **System:** processes, services, journal, disk, network, timers (done).
+- **Git client:** done. Still to add: PR review (gh).
+- **Notebooks:** Jupyter over the tunnel.
+- **Database client:** sqlite/postgres query + table view.
+- **HTTP client** (Postman-like) for APIs running on the VM.
+- **Logs viewer:** tail and filter any file or unit.
+- **Notes / markdown:** a live preview of `docs/`.
+- **Agent fleet:** teams, handoffs, usage limits.
