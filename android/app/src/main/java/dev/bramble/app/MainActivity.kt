@@ -115,11 +115,12 @@ fun Shell(startMore: Boolean = false) {
             // compact: top bar, content, bottom bar; workspaces in a drawer
             ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .6f), drawerContent = {
                 Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) {
-                    Workspaces { scope.launch { drawer.close() } }
+                    WorkspaceTree { scope.launch { drawer.close() } }
                 }
             }) {
                 Column(Modifier.fillMaxSize()) {
                     TopBar(menu = { scope.launch { drawer.open() } })
+                    RestoreBanner()
                     Box(Modifier.weight(1f).fillMaxWidth()) { Content(compact = true) }
                     BottomBar(onMore = { more = true })
                 }
@@ -128,14 +129,17 @@ fun Shell(startMore: Boolean = false) {
         } else {
             // medium: rail; expanded: rail + workspace list + pane
             Row(Modifier.fillMaxSize()) {
-                if (w >= 840.dp) Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) { Workspaces {} }
+                if (w >= 840.dp) Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) { WorkspaceTree {} }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     TopBar(menu = null)
+                    RestoreBanner()
                     Box(Modifier.weight(1f).fillMaxWidth()) { Content(compact = false) }
                 }
                 Rail()
             }
         }
+        ActionSheet()
+        LaunchSheet()
     }
 }
 
@@ -212,37 +216,6 @@ private fun MoreSheet(close: () -> Unit) {
     }
 }
 
-/** Repos (workspaces) with their tmux sessions under them. */
-@Composable
-private fun Workspaces(done: () -> Unit) {
-    var filter by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Field(filter, { filter = it }, "filter", Modifier.weight(1f))
-            Box(Modifier.size(40.dp).clickable { Nav.go(Tab.Live); done() }, contentAlignment = Alignment.Center) { Ico("plus", 16.dp) }
-        }
-        Divider()
-        val repos = Link.repos.filter { filter.isBlank() || it.str("name").contains(filter, true) }
-        LazyColumn(Modifier.weight(1f)) {
-            if (!Link.up && repos.isEmpty()) item { Note("offline", H.AMBER, "wifi-off") }
-            else if (repos.isEmpty()) item { Note("no repos under ~/work yet") }
-            items(repos, key = { it.str("path") }) { r ->
-                val path = r.str("path")
-                val dirty = r.optInt("dirty")
-                Row1(
-                    r.str("name"), sub = r.str("branch") + (if (r.optInt("ahead") > 0) "  ↑${r.optInt("ahead")}" else "") + (if (r.optInt("behind") > 0) "  ↓${r.optInt("behind")}" else ""),
-                    icon = if (path == Nav.repo) "folder-open" else "folder",
-                    iconColor = if (path == Nav.repo) H.ACCENT else H.MUTED,
-                    trailing = if (dirty > 0) "±$dirty" else "", trailingColor = H.AMBER,
-                    selected = path == Nav.repo,
-                ) { Nav.repo = path; done() }
-                for (s in Link.tmux.filter { it.str("cwd").startsWith(path) })
-                    SessionRow(s, indent = true) { done() }
-            }
-        }
-    }
-}
-
 /** One tmux session: status pip, agent icon, name, what it runs. */
 @Composable
 fun SessionRow(s: org.json.JSONObject, indent: Boolean = false, after: () -> Unit = {}) {
@@ -256,7 +229,7 @@ fun SessionRow(s: org.json.JSONObject, indent: Boolean = false, after: () -> Uni
             icon = when (agent) { "Claude" -> "bot"; "Agy" -> "sparkles"; else -> "square-terminal" },
             pip = H.status(st),
             trailing = ago(s.optLong("created")),
-        ) { Link.attach(s.str("name")); after() }
+        , onLong = { WS.menu = s }) { Link.attach(s.str("name")); WS.saveLayout(s.str("name")); after() }
     }
 }
 
