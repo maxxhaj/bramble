@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -150,6 +152,7 @@ fun Key(text: String, primary: Boolean = false, icon: String? = null, enabled: B
 }
 
 /** A list row the size of a thumb. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Row1(
     title: String,
@@ -168,7 +171,7 @@ fun Row1(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .background(if (selected) H.ACCENT.copy(alpha = .12f) else Color.Transparent)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null || onLong != null) Modifier.combinedClickable(onLongClick = onLong) { onClick?.invoke() } else Modifier)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

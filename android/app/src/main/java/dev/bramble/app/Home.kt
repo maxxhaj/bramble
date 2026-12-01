@@ -44,9 +44,9 @@ fun HomeScreen(compact: Boolean) {
         Dial(compact)
         Stats()
         TaskBox()
-        if (compact) { RunPanel(); Busiest(); Ports() }
+        if (compact) { RunPanel(); TasksPanel(); Busiest(); Ports() }
         else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) { RunPanel() }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { RunPanel(); TasksPanel() }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { Busiest(); Ports() }
         }
     }
@@ -186,6 +186,7 @@ private fun TaskBox() {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Key(agent, icon = if (agent == "Claude") "bot" else "sparkles") { agent = if (agent == "Claude") "Agy" else "Claude" }
             T("in ${Nav.repoName()}", H.FAINT, 11.sp, modifier = Modifier.weight(1f))
+            Key("team…", icon = "users") { WS.launch = text.trim(); text = "" }
             Key("start", primary = true, enabled = text.isNotBlank() && Link.up) {
                 Link.startRun(agent, Nav.repo, text.trim(), null); sent = text.trim(); text = ""
             }

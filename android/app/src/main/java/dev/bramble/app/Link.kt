@@ -57,6 +57,8 @@ object Link {
 
     /** Newest reply per kind for request/reply screens (Dir, File, Git, Prs, ...). */
     val last = mutableStateMapOf<String, JSONObject>()
+    /** Code that wants every reply of a kind, not just the latest (chunked transfers). */
+    val hooks = HashMap<String, (JSONObject) -> Unit>()
 
     // Exec / Tail output keyed by id
     val streams = mutableStateMapOf<Int, String>()
@@ -119,6 +121,9 @@ object Link {
     fun msg(kind: String, body: JSONObject) = raw(JSONObject().put(kind, body).toString())
     /** A variant with no fields, e.g. "ListRepos". */
     fun unit(kind: String) = raw("\"$kind\"")
+    /** Round trip in ms, measured with Ping/Pong every Health tick (5 s). */
+    var rtt by mutableStateOf(-1)
+    fun ping() = raw("{\"Ping\":${System.nanoTime() / 1_000_000}}")
 
     private fun startPolling() {
         if (started) return
@@ -154,7 +159,8 @@ object Link {
                 if (connErr.contains("not paired")) notPaired = true
                 if (up) { bye = ""; openRun?.let { msg("OpenRun", JSONObject().put("run", it)) } }
             }
-            "Health" -> health = v as? JSONObject
+            "Health" -> { health = v as? JSONObject; ping() }
+            "Pong" -> { val t = (v as? Number)?.toLong() ?: v.toString().toLongOrNull() ?: 0L; if (t > 0) rtt = (System.nanoTime() / 1_000_000 - t).toInt() }
             "Bye" -> bye = (v as? JSONObject)?.str("reason") ?: "restarting"
             "Runs" -> runs = arr(v)
             "RunInfo" -> {
@@ -236,11 +242,16 @@ object Link {
                 lastError = v.toString()
                 wantOpen = null
                 last["Error"] = JSONObject().put("value", v.toString())
+                hooks["Error"]?.invoke(last["Error"]!!)
             }
-            else -> last[k] = when (v) {
-                is JSONObject -> v
-                is JSONArray -> JSONObject().put("items", v)
-                else -> JSONObject().put("value", v?.toString() ?: "")
+            else -> {
+                val o = when (v) {
+                    is JSONObject -> v
+                    is JSONArray -> JSONObject().put("items", v)
+                    else -> JSONObject().put("value", v?.toString() ?: "")
+                }
+                last[k] = o
+                hooks[k]?.invoke(o)
             }
         }
     }

@@ -1,5 +1,6 @@
 package dev.bramble.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -75,11 +76,17 @@ fun FilesScreen() {
     var path by remember(Nav.repo) { mutableStateOf(Nav.repo.ifEmpty { "~" }) }
     LaunchedEffect(path, Link.up) { if (Link.up) Link.ask("ListDir", "Dir", JSONObject().put("path", path)) }
     val dir = Link.last["Dir"]
+    val ctx = LocalContext.current
+    val pick = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) Transfer.upload(ctx, u, path) { Link.ask("ListDir", "Dir", JSONObject().put("path", path)) }
+    }
     Column(Modifier.fillMaxSize()) {
         Head(path.replace(Regex("^/home/[^/]+"), "~"), "files") {
             Key("up", icon = "arrow-up", enabled = path.count { it == '/' } > 1) { path = path.substringBeforeLast('/') }
+            Key("", icon = "upload", enabled = Link.up && !Transfer.busy) { pick.launch(arrayOf("*/*")) }
             Key("", icon = "refresh-cw") { Link.ask("ListDir", "Dir", JSONObject().put("path", path)) }
         }
+        TransferStrip()
         when {
             !Link.up && dir == null -> Offline()
             dir == null -> Note("loading…")
@@ -111,45 +118,134 @@ fun fileIcon(n: String) = when (n.substringAfterLast('.', "").lowercase()) {
     else -> "file"
 }
 
-/** Read-only file viewer (first 512 KB), with line numbers. */
+/**
+ * File viewer and editor: line numbers, edit + save (refused if someone else changed it),
+ * live reload via WatchFiles, git blame gutter, clipboard both ways, download to the phone.
+ */
 @Composable
 fun FileView(path: String, close: () -> Unit) {
-    androidx.activity.compose.BackHandler { close() }
-    LaunchedEffect(path) { Link.ask("ReadFile", "File", JSONObject().put("path", path).put("max", 512 * 1024)) }
+    val ctx = LocalContext.current
+    var editing by remember(path) { mutableStateOf(false) }
+    var draft by remember(path) { mutableStateOf("") }
+    var mtime by remember(path) { mutableStateOf(0L) }
+    var changed by remember(path) { mutableStateOf(false) } // changed on disk while editing
+    var blame by remember(path) { mutableStateOf(false) }
+    var status by remember(path) { mutableStateOf("") }
+    val load = { Link.ask("ReadFile", "File", JSONObject().put("path", path).put("max", 512 * 1024)) }
+    androidx.activity.compose.BackHandler { if (editing) editing = false else close() }
+    LaunchedEffect(path) { load() }
+    DisposableEffect(path) {
+        Link.msg("WatchFiles", JSONObject().put("paths", JSONArray().put(path)))
+        onDispose { Link.msg("WatchFiles", JSONObject().put("paths", JSONArray())) }
+    }
     val f = Link.last["File"]?.takeIf { it.str("path") == path }
+    LaunchedEffect(f) { if (f != null) mtime = f.optLong("mtime") }
+    val fc = Link.last["FileChanged"]
+    LaunchedEffect(fc) {
+        if (fc != null && fc.str("path") == path && fc.optLong("mtime") != mtime) {
+            if (editing) changed = true else if (!fc.optBoolean("deleted")) load()
+        }
+    }
+    val wrote = Link.last["Wrote"]
+    LaunchedEffect(wrote) { if (wrote != null && wrote.str("path") == path) { mtime = wrote.optLong("mtime"); editing = false; changed = false; status = "saved"; load() } }
+    val err = Link.last["Error"]
+    LaunchedEffect(err) { if (err != null && editing) status = err.str("value") }
+    val root = Link.repos.map { it.str("path") }.filter { path.startsWith("$it/") }.maxByOrNull { it.length }
+        ?: WS.trees().values.flatten().map { it.str("path") }.filter { path.startsWith("$it/") }.maxByOrNull { it.length }
+    LaunchedEffect(blame) { if (blame && root != null) Link.ask("Blame", "Blame", JSONObject().put("repo", root).put("path", path.removePrefix("$root/"))) }
+    val bl = Link.last["Blame"]?.takeIf { blame && root != null && it.str("path") == path.removePrefix("$root/") }?.optJSONArray("lines").objs()
+    val save = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("*/*")) { u ->
+        if (u != null) Transfer.download(ctx, path, u)
+    }
+
+    val bytes = remember(f) { f?.optJSONArray("data")?.let { d -> ByteArray(d.length()) { d.optInt(it).toByte() } } }
+    val text = remember(bytes) { bytes?.let { b -> if (b.take(4096).any { it == 0.toByte() }) null else String(b) } }
+    val canEdit = text != null && f?.optBoolean("truncated") == false
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).clickable(onClick = close), contentAlignment = Alignment.Center) { Ico("chevron-left", 18.dp) }
+            Box(Modifier.size(48.dp).clickable { if (editing) editing = false else close() }, contentAlignment = Alignment.Center) { Ico(if (editing) "x" else "chevron-left", 18.dp) }
             Column(Modifier.weight(1f)) {
-                T(path.substringAfterLast('/'), H.FG, 13.sp)
+                T(path.substringAfterLast('/') + if (editing && draft != text) "  •" else "", H.FG, 13.sp)
                 T(path.substringBeforeLast('/').replace(Regex("^/home/[^/]+"), "~"), H.FAINT, 10.sp)
             }
-            if (f != null) T(human(f.optLong("size")) + "  ", H.FAINT, 11.sp)
+            if (editing) {
+                Key("save", primary = true, icon = "save", enabled = Link.up && draft != text) {
+                    status = "saving…"
+                    Link.msg("WriteFile", JSONObject().put("path", path).put("data", JSONArray().apply { draft.toByteArray().forEach { put(it.toInt() and 0xff) } }).put("expect_mtime", if (changed) JSONObject.NULL else mtime))
+                }
+                Spacer(Modifier.width(6.dp))
+            } else {
+                IconKey("pencil", canEdit) { draft = text ?: ""; editing = true; status = "" }
+                IconKey("git-commit-horizontal", root != null && text != null, on = blame) { blame = !blame }
+                IconKey("copy", text != null) {
+                    val t = text ?: ""
+                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText(path.substringAfterLast('/'), t))
+                    Link.msg("ClipSet", JSONObject().put("text", t.take(1_000_000))); status = "copied (phone + vm clipboard)"
+                }
+                IconKey("download", f != null && !Transfer.busy) { save.launch(path.substringAfterLast('/')) }
+            }
         }
         Divider()
+        if (changed) Row(Modifier.fillMaxWidth().background(H.AMBER.copy(alpha = .12f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            T("changed on the vm while you edit", H.AMBER, 11.sp, modifier = Modifier.weight(1f))
+            Key("overwrite") { changed = true }
+            Spacer(Modifier.width(6.dp))
+            Key("reload") { editing = false; changed = false; load() }
+        }
+        TransferStrip()
+        if (status.isNotEmpty()) T(status, if (status.startsWith("refused") || status.contains("rror")) H.RED else H.FAINT, 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), maxLines = 3)
         when {
             f == null -> Note(if (Link.up) "loading…" else "offline", if (Link.up) H.FAINT else H.AMBER)
+            text == null -> Note("binary file, ${human(f.optLong("size"))}. download it to open on the phone")
+            editing -> androidx.compose.foundation.text.BasicTextField(
+                draft, { draft = it },
+                textStyle = androidx.compose.ui.text.TextStyle(color = H.FG, fontFamily = H.Mono, fontSize = 12.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(H.ACCENT),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
+            )
             else -> {
-                val d = f.optJSONArray("data")
-                val bytes = ByteArray(d?.length() ?: 0) { d!!.optInt(it).toByte() }
-                val text = remember(f) { if (bytes.take(4096).count { it == 0.toByte() } > 0) null else String(bytes) }
-                if (text == null) Note("binary file, ${human(f.optLong("size"))}")
-                else {
-                    val lines = remember(text) { text.split('\n') }
-                    Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                        LazyColumn(Modifier.padding(8.dp)) {
-                            items(lines.size) { i ->
-                                Row {
-                                    T("%4d ".format(i + 1), H.FAINT, 11.sp)
-                                    T(lines[i], H.FG, 11.sp)
+                val lines = remember(text) { text.split('\n') }
+                Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                    LazyColumn(Modifier.padding(8.dp)) {
+                        items(lines.size) { i ->
+                            Row {
+                                if (blame) {
+                                    val b = bl.getOrNull(i)
+                                    val same = i > 0 && bl.getOrNull(i - 1)?.str("commit") == b?.str("commit")
+                                    T(if (b == null || same) " ".repeat(22) else (b.str("commit").take(7) + " " + b.str("author").take(14)).padEnd(22), if (b?.str("commit") == "00000000") H.AMBER else H.STEEL, 11.sp)
                                 }
+                                T("%4d ".format(i + 1), H.FAINT, 11.sp)
+                                T(lines[i], H.FG, 11.sp)
                             }
-                            if (f.optBoolean("truncated")) item { T("… truncated at 512 KB", H.AMBER, 11.sp) }
                         }
+                        if (f.optBoolean("truncated")) item { T("… truncated at 512 KB (download for the rest; editing is off)", H.AMBER, 11.sp) }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun IconKey(icon: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.size(42.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Ico(icon, 17.dp, when { !enabled -> H.LINE; on -> H.ACCENT; else -> H.MUTED })
+    }
+}
+
+/** Progress of the one running upload/download, and how the last one ended. */
+@Composable
+fun TransferStrip() {
+    if (Transfer.busy) Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        T(Transfer.label + "  " + human(Transfer.done) + if (Transfer.total > 0) " / " + human(Transfer.total) else "", H.FG, 11.sp)
+        Box(Modifier.fillMaxWidth().height(2.dp).background(H.LINE)) {
+            if (Transfer.total > 0) Box(Modifier.fillMaxWidth((Transfer.done.toFloat() / Transfer.total).coerceIn(0f, 1f)).height(2.dp).background(H.ACCENT))
+        }
+    } else if (Transfer.result.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(Transfer.result, if (Transfer.result.contains("failed")) H.RED else H.GREEN, 11.sp, modifier = Modifier.weight(1f))
+        Box(Modifier.size(28.dp).clickable { Transfer.result = "" }, contentAlignment = Alignment.Center) { Ico("x", 12.dp) }
     }
 }
 
@@ -276,6 +372,7 @@ fun PreviewScreen() {
         Head("preview", "ports and artifacts") { Key("", icon = "refresh-cw") { Link.loadArtifacts() } }
         LazyColumn {
             item { Box(Modifier.padding(12.dp)) { Ports() } }
+            item { Box(Modifier.padding(horizontal = 12.dp)) { JupyterPanel() } }
             item { Label("artifacts, last 30 days", Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp)) }
             when {
                 !Link.up && Link.artifacts.isEmpty() -> item { Offline() }
@@ -296,6 +393,34 @@ fun PreviewScreen() {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** JupyterLab on the VM (rooted at ~/work), opened here through the tunnel. */
+@Composable
+fun JupyterPanel() {
+    var asked by remember { mutableStateOf(false) }
+    val j = Link.last["Jupyter"]
+    LaunchedEffect(j) {
+        if (asked && j != null) {
+            asked = false
+            val port = j.optInt("port"); val url = j.str("url")
+            kotlin.concurrent.thread {
+                val p = Link.forward(port)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (p > 0) Nav.web = "jupyter" to url.replace("127.0.0.1:$port", "127.0.0.1:$p").replace("localhost:$port", "127.0.0.1:$p")
+                    else Link.lastError = "couldn't open a tunnel to jupyter"
+                }
+            }
+        }
+    }
+    Panel(title = "notebooks", sub = "jupyterlab on the vm") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            T(if (asked) "starting jupyter… (first start takes a few seconds)" else "open ${Nav.repoName()} in jupyterlab", H.MUTED, 12.sp, modifier = Modifier.weight(1f), maxLines = 2)
+            Key("open", primary = true, icon = "book-open", enabled = Link.up && !asked) {
+                asked = true; Link.ask("Jupyter", "Jupyter", JSONObject().put("path", Nav.repo.ifEmpty { "/home/herd/work" }))
             }
         }
     }

@@ -99,6 +99,16 @@ class ShotsTest {
         captureScreenRoboImage("build/shots/phone-git-diff.png")
     }
 
+    @Test fun tree() = shot("phone-tree") { WorkspaceTree {} }
+    @Test fun launch() { WS.launch = "fix the pairing bug"; Nav.tab = Tab.Home; shot("phone-launch") { Shell() }; WS.launch = null }
+    @Test fun sessionMenu() { WS.menu = Link.tmux.first(); Nav.tab = Tab.Home; shot("phone-session-menu") { Shell() }; WS.menu = null }
+    @Test fun worktreeMenu() {
+        WS.menu = JSONObject().put("worktree", "/home/herd/work/.wt/bramble/hello-world-1").put("repo", "/home/herd/work/bramble")
+        Nav.tab = Tab.Home; shot("phone-worktree-menu") { Shell() }; WS.menu = null
+    }
+    @Test fun restore() { WS.restoreAsked = false; WS.restoreOffer = null; Nav.tab = Tab.Home; shot("phone-restore") { Shell() } }
+    @Config(qualifiers = TABLET) @Test fun tabletTree() { Nav.tab = Tab.Files; shot("tablet-files") { Shell() } }
+
     @Test fun file() = shot("phone-file") { FileView("/home/herd/work/bramble/crates/bramble-core/src/lib.rs") {} }
 
     @Test fun run() {
