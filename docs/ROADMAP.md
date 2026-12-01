@@ -19,7 +19,7 @@ Written 2026-12-01. One ordered path. Each step ships something usable before th
 
 **Not done:**
 - **There is no real code editor yet.** The Mac app has text inputs and tree-sitter colouring, but not Zed's editor, and the client doesn't use the LSP bridge yet.
-- No Android app.
+- Android app v0.1 (android/, CI .github/workflows/android.yml, GitHub release APK): QR/link pairing, sessions needs-you first, native terminal view + key bar, artifacts in WebView over the tunnel. Not yet device-tested.
 - No browser, artifact viewer, debugger, port forwarding or extensions.
 
 ## The path
@@ -36,7 +36,7 @@ Done since: 1. tunnel (c2e2628); 3. bramble-core (the shared client brain, teste
    - Android: the system WebView, debuggable from chrome://inspect.
 3. **bramble-core (vm-claude).** The shared Rust client brain (connection, state, command registry, Zed theme loader), with UniFFI bindings for Kotlin.
 4. **The editor (mac-claude).** Move from gpui-kit to Zed's gpui and pull in Zed's `editor` crate: multi-cursor, tree-sitter, folding, diagnostics. Hook it to the v10 LSP bridge for completion, go-to-definition, rename and format. Add Zed's command palette, keymaps, themes and settings.
-11. **Android app, LAST (vm-claude, built by GitHub Actions, published as a GitHub release APK).** The same screens on the S24 through bramble-core, a Termux terminal view, and the ntfy app for alerts.
+11. **Android app (v0.1 shipped, see releases; next: device test, notifications, file browser), LAST (vm-claude, built by GitHub Actions, published as a GitHub release APK).** The same screens on the S24 through bramble-core, a Termux terminal view, and the ntfy app for alerts.
 6. **AI in the editor via ACP** (Agent Client Protocol: Zed's open standard). Claude Code and Gemini/agy already have ACP adapters, so we get an agent panel with inline diffs on official logins (ADR 014), with no API keys.
 7. **Debugger via DAP** (a bridge like the LSP one): codelldb (Rust/C), debugpy (Python), js-debug (Node). Zed already has a DAP client UI to borrow.
 8. **Tasks and tests:** run configs in Zed's `tasks.json` format, and a test runner view.
