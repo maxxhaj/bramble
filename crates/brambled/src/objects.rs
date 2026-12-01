@@ -97,7 +97,10 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
                 .await
                 .unwrap_or_default();
             if *world.tmux.lock() != t {
-                *world.tmux.lock() = t.clone();
+                let prev = std::mem::replace(&mut *world.tmux.lock(), t.clone());
+                for n in crate::power::notifications(&prev, &t) {
+                    let _ = events.send(n);
+                }
                 let _ = events.send(ServerMsg::Tmux(t));
             }
         }

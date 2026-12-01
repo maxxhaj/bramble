@@ -6,6 +6,7 @@
 mod agents;
 mod gitops;
 mod objects;
+mod power;
 mod session;
 mod sys;
 mod tasks;
@@ -182,6 +183,9 @@ where
     let ver_fwd = ver.clone();
     let mut device = String::from("?");
     let mut watcher: Option<JoinHandle<()>> = None;
+    let mut net_watch: Option<JoinHandle<()>> = None;
+    // v9 Exec: id -> process group, so ExecKill can stop it.
+    let execs: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let event_fwd = tokio::spawn(async move {
         loop {
             let m = match ev.recv().await {
@@ -190,6 +194,9 @@ where
                 Err(_) => break,
             };
             if matches!(m, ServerMsg::Tmux(_)) && ver_fwd.load(Ordering::Relaxed) < 6 {
+                continue;
+            }
+            if matches!(m, ServerMsg::Notify { .. }) && ver_fwd.load(Ordering::Relaxed) < 9 {
                 continue;
             }
             if let ServerMsg::Block { run, .. } = &m {
@@ -600,6 +607,89 @@ where
                             you: false,
                             device: format!("{me}\t{device}"),
                         });
+                    }
+                }
+                ClientMsg::Exec {
+                    id,
+                    cwd,
+                    cmd,
+                    timeout_s,
+                } => {
+                    let (ptx, prx) = tokio::sync::oneshot::channel();
+                    let ex = execs.clone();
+                    tokio::spawn(async move {
+                        if let Ok(g) = prx.await {
+                            ex.lock().insert(id, g);
+                        }
+                    });
+                    let ex2 = execs.clone();
+                    let tx3 = tx.clone();
+                    tokio::spawn(async move {
+                        power::exec(id, cwd, cmd, timeout_s, tx3, ptx).await;
+                        ex2.lock().remove(&id);
+                    });
+                }
+                ClientMsg::ExecKill { id } => {
+                    let g = execs.lock().remove(&id);
+                    match g {
+                        Some(g) => {
+                            power::kill_group(g);
+                            tx.send(ServerMsg::Done {
+                                what: format!("killed exec {id}"),
+                            })
+                            .await?;
+                        }
+                        None => {
+                            tx.send(ServerMsg::Error(format!("no running exec {id}")))
+                                .await?
+                        }
+                    }
+                }
+                ClientMsg::DiskUsage { path, depth } => {
+                    match tokio::task::spawn_blocking(move || power::disk_usage(&path, depth))
+                        .await?
+                    {
+                        Ok((path, entries, errors)) => {
+                            tx.send(ServerMsg::DiskUsage {
+                                path,
+                                entries,
+                                errors,
+                            })
+                            .await?
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::GetTimers => {
+                    let (timers, crontab) = tokio::task::spawn_blocking(power::timers).await?;
+                    tx.send(ServerMsg::Timers { timers, crontab }).await?;
+                }
+                ClientMsg::TimerToggle { unit, on } => {
+                    let r =
+                        tokio::task::spawn_blocking(move || power::timer_toggle(&unit, on)).await?;
+                    tx.send(done_or_err(r)).await?;
+                }
+                ClientMsg::WatchNet { on } => {
+                    if let Some(h) = net_watch.take() {
+                        h.abort();
+                    }
+                    if on {
+                        let tx = tx.clone();
+                        net_watch = Some(tokio::spawn(async move {
+                            let s = Arc::new(Mutex::new(power::NetSampler::default()));
+                            loop {
+                                let s2 = s.clone();
+                                let Ok(n) =
+                                    tokio::task::spawn_blocking(move || s2.lock().sample()).await
+                                else {
+                                    break;
+                                };
+                                if tx.send(ServerMsg::Net(n)).await.is_err() {
+                                    break;
+                                }
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                            }
+                        }));
                     }
                 }
                 ClientMsg::Watch { procs, units } => {

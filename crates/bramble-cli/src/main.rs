@@ -281,6 +281,74 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // exec CWD CMD     run a one-shot command, stream output (v9)
+        "exec" => {
+            write_msg(&mut w, &ClientMsg::Exec { id: 1, cwd: args.get(1).cloned().unwrap_or_default(), cmd: args.get(2).cloned().unwrap_or_default(), timeout_s: args.get(3).and_then(|t| t.parse().ok()).unwrap_or(0) }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::ExecOut { data, stderr, .. }) => {
+                        if stderr { eprint!("{}", String::from_utf8_lossy(&data)) } else { print!("{}", String::from_utf8_lossy(&data)) }
+                    }
+                    Some(ServerMsg::ExecDone { code, timed_out, .. }) => {
+                        println!("[exit {code:?}{}]", if timed_out { " timed out" } else { "" });
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // du PATH [DEPTH]  disk usage (v9)
+        "du" => {
+            write_msg(&mut w, &ClientMsg::DiskUsage { path: args.get(1).cloned().unwrap_or_default(), depth: args.get(2).and_then(|d| d.parse().ok()).unwrap_or(1) }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::DiskUsage { path, entries, errors }) => {
+                        println!("{path} (errors {errors})");
+                        for (p, b) in entries.iter().take(15) { println!("{:>10}  {p}", b / 1024); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // timers           systemd user timers + crontab (v9)
+        "timers" => {
+            write_msg(&mut w, &ClientMsg::GetTimers).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Timers { timers, crontab }) => {
+                        for t in timers { println!("{:<40} enabled={} active={} next={} last={}", t.unit, t.enabled, t.active, t.next, t.last); }
+                        for l in crontab { println!("cron: {l}"); }
+                        return Ok(());
+                    }
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // net              one network sample after warm-up (v9)
+        "net" => {
+            write_msg(&mut w, &ClientMsg::WatchNet { on: true }).await?;
+            let mut n = 0;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Net(x)) => {
+                        n += 1;
+                        if n == 2 {
+                            println!("rx {} B/s  tx {} B/s  conns {}", x.rx_bps, x.tx_bps, x.conns.len());
+                            for c in x.conns.iter().take(5) { println!("  {} {} {} -> {} {:?} {}", c.proto, c.state, c.local, c.remote, c.pid, c.process); }
+                            return Ok(());
+                        }
+                    }
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // tmux NAME        attach a tmux session as a bramble session, print its id
         "tmux" if args.len() > 1 => {
             write_msg(&mut w, &ClientMsg::AttachTmux { name: args[1].clone() }).await?;
