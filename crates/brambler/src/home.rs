@@ -139,7 +139,7 @@ fn core(size_px: f32, t: f32, load: f32, mood: u32) -> Div {
         .flex_none()
         .size(px(size_px))
         .child(canvas(|_, _, _| {}, paint).absolute().size_full())
-        .child(div().absolute().size_full().flex().items_center().justify_center().child(svg().path("brand/wolf-howl.svg").size(px(glyph)).text_color(rgb(FG))))
+        .child(div().absolute().size_full().flex().items_center().justify_center().child(svg().path("brand/ico/wolf-howl.svg").size(px(glyph)).text_color(rgb(FG))))
 }
 
 /// A flowing area graph: it slides left continuously between samples.
@@ -393,7 +393,7 @@ impl Brambler {
                         this.open_tmux(&name);
                         cx.notify();
                     }))
-                    .child(svg().path("brand/direwolf.svg").absolute().right(px(-6.)).bottom(px(-12.)).size(px(64.)).text_color(alpha(c, 0.10)))
+                    .child(svg().path("brand/ico/direwolf.svg").absolute().right(px(-6.)).bottom(px(-12.)).size(px(64.)).text_color(alpha(c, 0.10)))
                     .child(div().size(px(9.)).flex_none().rounded_full().bg(alpha(c, glow)))
                     .child(
                         div()
@@ -448,7 +448,7 @@ impl Brambler {
             .bg(rgb(PANEL))
             .border_1()
             .border_color(if self.draft.is_empty() { alpha(LINE, 1.0) } else { alpha(ACCENT, 0.8) })
-            .child(svg().path("brand/direwolf.svg").size(px(18.)).flex_none().text_color(rgb(ACCENT)))
+            .child(svg().path("brand/ico/direwolf.svg").size(px(18.)).flex_none().text_color(rgb(ACCENT)))
             .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(rgb(FG)).child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)))
             .child(chip("k-kind", kind.to_string()).on_click(cx.listener(|this, _, _, cx| {
                 this.new_kind = if this.new_kind == AgentKind::Agy { AgentKind::Claude } else { AgentKind::Agy };

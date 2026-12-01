@@ -268,7 +268,7 @@ impl Brambler {
             .border_r_1()
             .border_color(rgb(LINE))
             .child(div().pt(px(12.)).child(banner))
-            .child(div().px(px(18.)).pt(px(2.)).pb(px(8.)).flex().items_center().gap(px(8.)).child(svg().path("brand/wolf-howl.svg").size(px(18.)).text_color(rgb(ACCENT))).child(small_caps("Sessions", FAINT)))
+            .child(div().px(px(18.)).pt(px(2.)).pb(px(8.)).flex().items_center().gap(px(8.)).child(svg().path("brand/ico/wolf-howl.svg").size(px(18.)).text_color(rgb(ACCENT))).child(small_caps("Sessions", FAINT)))
             .child(
                 div()
                     .id("side-scroll")

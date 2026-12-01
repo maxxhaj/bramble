@@ -3,6 +3,7 @@
 //! sends your words and decisions back.
 
 mod boot;
+mod brand;
 mod cc;
 mod demo;
 mod home;
@@ -943,25 +944,9 @@ fn dark_theme(cx: &mut App) {
     t.colors.accent = c(0x1a2029);
 }
 
-/// Our wolf art, then the bundled icon set.
-struct Assets;
-
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> gpui_kit::Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        Ok(match path {
-            "brand/wolf-howl.svg" => Some(include_bytes!("../assets/brand/wolf-howl.svg").as_slice().into()),
-            "brand/direwolf.svg" => Some(include_bytes!("../assets/brand/direwolf.svg").as_slice().into()),
-            _ => return gpui_kit::assets::AllAssets.load(path),
-        })
-    }
-    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        gpui_kit::assets::AllAssets.list(path)
-    }
-}
-
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
-    gpui_kit::application().with_assets(Assets).run(|cx| {
+    gpui_kit::application().with_assets(brand::Assets).run(|cx| {
         gpui_kit::init(cx);
         // one font for everything ships inside the app (Monaspace Krypton NF, OFL, see assets/fonts)
         let _ = cx.text_system().add_fonts(vec![

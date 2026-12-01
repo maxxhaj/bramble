@@ -40,7 +40,12 @@ pub(crate) fn alpha(c: u32, a: f32) -> Hsla {
 
 /// A Lucide icon from the bundled set — never a text glyph.
 pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
-    svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(rgb(color))
+    let (path, size) = match crate::brand::wolf_for(name) {
+        // the wolf glyphs are finer than line icons, so they get a little more room
+        Some(w) => (format!("brand/ico/{w}.svg"), size * 1.18),
+        None => (format!("icons/{name}.svg"), size),
+    };
+    svg().path(SharedString::from(path)).size(px(size)).flex_none().text_color(rgb(color))
 }
 
 /// A solid square status pip.
@@ -89,28 +94,28 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
     d.child(label)
 }
 
-/// Wolves in the dark: a faint staggered pattern behind every screen.
-pub(crate) fn wallpaper(w: f32, h: f32) -> Div {
+/// Each screen's own wolf: a large gradient artwork in the corner over a faint
+/// staggered pattern of its glyphs.
+pub(crate) fn wallpaper(screen: &'static str, w: f32, h: f32) -> Div {
+    let (first, second) = match screen {
+        "live" => ("direwolf", "beast-eye"),
+        "files" => ("cave-entrance", "paw-front"),
+        "procs" => ("paw-print", "claw-slashes"),
+        "units" => ("fangs", "claws"),
+        _ => ("wolf-howl", "direwolf"),
+    };
     let mut d = div().absolute().top_0().left_0().size_full().overflow_hidden();
-    let (sx, sy) = (230.0, 175.0);
+    let side = (h * 1.05).min(w * 0.85);
+    d = d.child(img(SharedString::from(format!("brand/art-{screen}.svg"))).absolute().right(px(-side * 0.18)).bottom(px(-side * 0.16)).size(px(side)));
+    let (sx, sy) = (250.0, 190.0);
     for r in 0..(h / sy) as usize + 1 {
         for c in 0..(w / sx) as usize + 2 {
-            let howl = (r + c) % 2 == 0;
-            let side = if howl { 70.0 } else { 54.0 };
+            let (name, s) = if (r + c) % 2 == 0 { (first, 46.0) } else { (second, 38.0) };
             let x = c as f32 * sx - if r % 2 == 1 { sx / 2.0 } else { 0.0 } + 28.0;
-            d = d.child(
-                svg()
-                    .path(if howl { "brand/wolf-howl.svg" } else { "brand/direwolf.svg" })
-                    .absolute()
-                    .left(px(x))
-                    .top(px(r as f32 * sy + 22.0))
-                    .size(px(side))
-                    .text_color(alpha(FG, 0.028)),
-            );
+            d = d.child(svg().path(SharedString::from(format!("brand/ico/{name}.svg"))).absolute().left(px(x)).top(px(r as f32 * sy + 24.0)).size(px(s)).text_color(alpha(FG, 0.022)));
         }
     }
-    // one big wolf resting in the corner
-    d.child(svg().path("brand/direwolf.svg").absolute().right(px(-40.)).bottom(px(-30.)).size(px(380.)).text_color(alpha(ACCENT, 0.035)))
+    d
 }
 
 pub(crate) fn human_bytes(b: u64) -> String {
@@ -174,7 +179,17 @@ impl Brambler {
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
                     .overflow_hidden()
-                    .child(wallpaper(self.win_w, self.win_h))
+                    .child(wallpaper(
+                        match self.mode {
+                            Mode::Work if self.view == View::Board => "home",
+                            Mode::Work => "live",
+                            Mode::Procs => "procs",
+                            Mode::Units => "units",
+                            Mode::Files => "files",
+                        },
+                        self.win_w,
+                        self.win_h,
+                    ))
                     .child(div().absolute().top_0().left_0().size_full().child(body)),
             )
             .child(self.topbar(cx));
@@ -286,7 +301,7 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(svg().path("brand/wolf-howl.svg").size(px(17.)).text_color(rgb(ACCENT)))
+                    .child(svg().path("brand/ico/wolf-howl.svg").size(px(17.)).text_color(rgb(ACCENT)))
                     .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FG)).child("bramble"))
                     .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("/ {place}"))),
             )
@@ -358,7 +373,7 @@ impl Brambler {
                 .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
                 .hover(|d| d.bg(alpha(ACCENT, 0.24)).h(px(56.)).mt(px(-8.)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(ic, 17., if on { ACCENT } else { MUTED }))
+                .child(icon(ic, 19., if on { ACCENT } else { MUTED }))
                 .children((self.win_w >= 820.0).then(|| div().text_size(px(9.)).text_color(rgb(if on { FG } else { FAINT })).child(tag)))
         };
         let sep = || div().w(px(1.)).h(px(28.)).mx(px(5.)).bg(rgb(LINE));
