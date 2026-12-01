@@ -20,7 +20,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.click
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -57,8 +57,12 @@ class TapsTest {
 
     private fun settle() = repeat(3) { shadowOf(Looper.getMainLooper()).idle(); rule.waitForIdle() }
 
+    private var mounted = false
+
     private fun mount(prep: () -> Unit, content: @Composable () -> Unit) {
         screen = content
+        if (mounted) { reset(prep); return }
+        mounted = true
         rule.setContent {
             key(gen) {
                 MaterialTheme(colorScheme = darkColorScheme(background = H.BG, surface = H.PANEL, primary = H.ACCENT, onSurface = H.FG)) {
@@ -82,7 +86,8 @@ class TapsTest {
     private fun state(): String = buildString {
         append(Link.sent.size).append('|').append(Nav.tab).append('|').append(Nav.web).append('|').append(Nav.file)
         append('|').append(WS.menu).append('|').append(WS.launch).append('|').append(Link.openSession).append('|').append(Link.openRun)
-        append('|').append(rule.onRoot(useUnmergedTree = true).printToString(Int.MAX_VALUE))
+        // sheets/popups are their own roots
+        append('|').append(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(Int.MAX_VALUE))
     }
 
     private val clickable = SemanticsMatcher("clickable") { it.config.contains(SemanticsActions.OnClick) }
