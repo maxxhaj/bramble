@@ -83,6 +83,16 @@ impl Brambler {
         Some((row as u16, col as u16))
     }
 
+    /// SGR mouse report (what iTerm sends): b = button code, cell 0-based.
+    fn report(&self, id: SessionId, b: u8, cell: (u16, u16), press: bool) {
+        let data = format!("\x1b[<{};{};{}{}", b, cell.1 + 1, cell.0 + 1, if press { 'M' } else { 'm' }).into_bytes();
+        self.send(ClientMsg::Input { session: id, data });
+    }
+
+    fn wants_mouse(&self, id: SessionId) -> bool {
+        self.screens.get(&id).map_or(false, |s| s.mouse)
+    }
+
     pub(crate) fn in_terminal(&self, p: Point<Pixels>) -> bool {
         self.pane_at(p).is_some()
     }
@@ -97,6 +107,12 @@ impl Brambler {
             }
             if f32::from(ev.position.y) > y + HEAD {
                 if let Some(c) = self.cell_in(id, x, y, ev.position) {
+                    // the program asked for the mouse: give it the click (⇧ still selects)
+                    if self.wants_mouse(id) && !ev.modifiers.shift {
+                        self.report(id, 0, c, true);
+                        self.mouse_down_in = Some(id);
+                        return;
+                    }
                     self.sel = Some((c, c));
                     self.dragging = true;
                 }
@@ -105,6 +121,17 @@ impl Brambler {
     }
 
     pub(crate) fn term_mouse_move(&mut self, ev: &MouseMoveEvent) -> bool {
+        if let Some(id) = self.mouse_down_in {
+            if let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
+                if let Some(c) = self.cell_in(id, x, y, ev.position) {
+                    if self.last_motion != Some(c) {
+                        self.last_motion = Some(c);
+                        self.report(id, 32, c, true); // drag with the left button held
+                    }
+                }
+            }
+            return false;
+        }
         if !self.dragging {
             return false;
         }
@@ -117,7 +144,16 @@ impl Brambler {
         false
     }
 
-    pub(crate) fn term_mouse_up(&mut self) {
+    pub(crate) fn term_mouse_up(&mut self, ev: &MouseUpEvent) {
+        if let Some(id) = self.mouse_down_in.take() {
+            self.last_motion = None;
+            if let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
+                if let Some(c) = self.cell_in(id, x, y, ev.position) {
+                    self.report(id, 0, c, false);
+                }
+            }
+            return;
+        }
         self.dragging = false;
         if self.sel.map_or(false, |(a, b)| a == b) {
             self.sel = None; // a click, not a drag
@@ -142,7 +178,16 @@ impl Brambler {
             return false;
         }
         self.wheel_acc -= lines;
-        if sc.alt_screen {
+        if sc.mouse {
+            if let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
+                if let Some(c) = self.cell_in(id, x, y, ev.position) {
+                    let b = if lines > 0.0 { 64 } else { 65 };
+                    for _ in 0..(lines.abs() as usize).min(10) {
+                        self.report(id, b, c, true);
+                    }
+                }
+            }
+        } else if sc.alt_screen {
             let key: &[u8] = if lines > 0.0 { b"\x1b[A" } else { b"\x1b[B" };
             self.send(ClientMsg::Input { session: id, data: key.repeat(lines.abs() as usize) });
         } else {

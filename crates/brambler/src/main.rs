@@ -72,6 +72,9 @@ struct Brambler {
     cell: (f32, f32),
     sel: Option<((u16, u16), (u16, u16))>,
     dragging: bool,
+    /// pane receiving mouse reports while the button is held
+    mouse_down_in: Option<SessionId>,
+    last_motion: Option<(u16, u16)>,
     wheel_acc: f32,
     /// Transcripts, only for runs this device has opened.
     blocks: HashMap<RunId, Vec<Block>>,
@@ -174,6 +177,8 @@ impl Brambler {
             cell: (8.0, 18.0),
             sel: None,
             dragging: false,
+            mouse_down_in: None,
+            last_motion: None,
             wheel_acc: 0.0,
             blocks: HashMap::new(),
             opened: HashSet::new(),
@@ -736,8 +741,8 @@ impl Render for Brambler {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.term_mouse_up();
+                cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                    this.term_mouse_up(ev);
                     cx.notify();
                 }),
             )
