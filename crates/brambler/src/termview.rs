@@ -587,6 +587,8 @@ impl Brambler {
                         .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
                         .child(div().truncate().text_size(px(12.)).text_color(rgb(if focused { FG } else { MUTED })).child(name))
                         .children((!st.is_empty()).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st)))
+                        // a plain PTY dies when brambled restarts; tmux sessions don't
+                        .children(self.tmux_name(id).is_none().then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(RED, 0.18)).text_size(px(10.)).text_color(rgb(RED)).child("not persistent")))
                         .children((queued > 0).then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(AMBER, 0.2)).text_size(px(10.)).text_color(rgb(AMBER)).child(format!("{queued} queued")))),
                 )
                 .child(
