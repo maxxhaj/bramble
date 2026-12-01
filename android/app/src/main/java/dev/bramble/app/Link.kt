@@ -103,7 +103,13 @@ object Link {
         server = ""
     }
 
+    /** Screenshot tests: no native core; outgoing messages are only recorded. */
+    var test = false
+    val sent = mutableListOf<String>()
+    var onSend: ((String) -> Unit)? = null
+
     private fun raw(s: String) {
+        if (test) { sent.add(s); onSend?.invoke(s); return }
         val e = Core.send(s)
         if (e.isNotEmpty()) lastError = e
     }
@@ -132,6 +138,9 @@ object Link {
     }
 
     private fun arr(v: Any?) = (v as? JSONArray).objs()
+
+    /** Feed one ServerMsg JSON line, as the poll thread would (tests use this). */
+    fun feed(line: String) { val o = JSONObject(line); val k = o.keys().next(); if (k == "Frame") { term.apply(o.getJSONObject(k)); termTick++ } else handle(k, o.opt(k)) }
 
     private fun handle(k: String, v: Any?) {
         when (k) {
@@ -333,6 +342,7 @@ object Link {
     /** A local port tunnelled to `vmPort` on the VM. Call off the main thread. */
     fun forward(vmPort: Int): Int = synchronized(fwd) {
         fwd[vmPort]?.let { return it }
+        if (test) return -1
         val p = Core.forward(vmPort)
         if (p > 0) fwd[vmPort] = p
         p

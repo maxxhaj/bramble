@@ -62,5 +62,5 @@ jobs:
           tag="android-v$VER"
           [ "${GITHUB_REF_TYPE}" = tag ] && tag="${GITHUB_REF_NAME}"
           gh release create "$tag" "$APK" --target "$GITHUB_SHA" --title "bramble android $VER" \
-            --notes "Install on the phone, then on the VM run \`brambled pair-qr\` and scan it." \
+            --notes "Install on the phone, then pair: ⌘K → Pair phone on the Mac and scan the QR, or run \`bramble pairlink\` on the VM and paste the link." \
             || gh release upload "$tag" "$APK" --clobber

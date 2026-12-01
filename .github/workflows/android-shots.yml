@@ -1,0 +1,26 @@
+# Renders every Android screen (Robolectric + Roborazzi) from data captured
+# off the live VM and uploads the PNGs, so the UI can be reviewed without a phone.
+name: android-shots
+on:
+  workflow_dispatch:
+  push:
+    paths: ["android/**", ".github/workflows/android-shots.yml"]
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - name: Render screens
+        working-directory: android
+        run: gradle --no-daemon :app:testDebugUnitTest --tests 'dev.bramble.app.ShotsTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: |
+            android/app/build/shots/*.png
+            android/app/build/reports/tests/

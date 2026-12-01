@@ -384,7 +384,7 @@ fun ProcsScreen() {
             items(ps, key = { it.optInt("pid") }) { p ->
                 Row1(
                     p.str("command").substringAfterLast('/').take(80), sub = "pid ${p.optInt("pid")}  ·  ${p.str("user")}  ·  ${human(p.optLong("mem"))}",
-                    trailing = "%.1f%%".format(p.optDouble("cpu")), trailingColor = if (p.optDouble("cpu") > 50) H.AMBER else H.STEEL,
+                    trailing = "%.1f%%".format(p.optDouble("cpu") * 100), trailingColor = if (p.optDouble("cpu") > .5) H.AMBER else H.STEEL,
                     selected = sel?.optInt("pid") == p.optInt("pid"),
                 ) { sel = if (sel?.optInt("pid") == p.optInt("pid")) null else p }
                 if (sel?.optInt("pid") == p.optInt("pid")) Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -616,7 +616,7 @@ fun PairInfoScreen() {
         Panel(title = "this phone") {
             T(Link.name(), H.FG, 13.sp)
             T("paired with ${Link.server}", H.FAINT, 11.sp)
-            T("device id " + remember { Core.deviceId(ctx.filesDir.absolutePath).take(16) }, H.FAINT, 10.5.sp)
+            T("device id " + remember { runCatching { Core.deviceId(ctx.filesDir.absolutePath).take(16) }.getOrDefault("?") }, H.FAINT, 10.5.sp)
         }
         Panel(title = "pair another device") {
             T("Make a one-use link here and open it on the other device, or show its QR from the Mac (⌘K → Pair phone).", H.MUTED, 12.sp, maxLines = 4)

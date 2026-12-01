@@ -54,7 +54,7 @@ fun HomeScreen(compact: Boolean) {
 @Composable
 private fun Dial(compact: Boolean) {
     val m = Link.machine
-    val cpu = (m?.optDouble("cpu") ?: 0.0).toFloat().coerceIn(0f, 100f)
+    val cpu = ((m?.optDouble("cpu") ?: 0.0) * 100).toFloat().coerceIn(0f, 100f)
     val memU = m?.optLong("mem_used") ?: 0; val memT = m?.optLong("mem_total") ?: 1
     val mem = (memU * 100f / memT.coerceAtLeast(1)).coerceIn(0f, 100f)
     val busy = Link.tmux.count { it.str("status") == "Working" }
@@ -220,7 +220,7 @@ private fun Busiest() {
         val p = Link.procs.sortedByDescending { it.optDouble("cpu") }.take(6)
         if (p.isEmpty()) T(if (Link.up) "loading…" else "offline", H.FAINT, 11.sp)
         for (x in p) Row(verticalAlignment = Alignment.CenterVertically) {
-            T("%5.1f%%".format(x.optDouble("cpu")), if (x.optDouble("cpu") > 50) H.AMBER else H.STEEL, 11.sp, modifier = Modifier.width(56.dp))
+            T("%5.1f%%".format(x.optDouble("cpu") * 100), if (x.optDouble("cpu") > .5) H.AMBER else H.STEEL, 11.sp, modifier = Modifier.width(56.dp))
             T(x.str("command").substringAfterLast('/').take(60), H.FG, 11.5.sp, modifier = Modifier.weight(1f))
             T(human(x.optLong("mem")), H.FAINT, 10.5.sp)
         }

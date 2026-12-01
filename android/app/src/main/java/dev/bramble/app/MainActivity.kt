@@ -98,140 +98,141 @@ class MainActivity : ComponentActivity() {
             else -> Shell()
         }
     }
+}
 
-    @Composable
-    private fun Shell() {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val w = maxWidth
-            val drawer = rememberDrawerState(DrawerValue.Closed)
-            val scope = rememberCoroutineScope()
-            var more by remember { mutableStateOf(false) }
-            BackHandler(enabled = Nav.back.isNotEmpty() || drawer.isOpen) {
-                if (drawer.isOpen) scope.launch { drawer.close() } else Nav.tab = Nav.back.removeLast()
+/** Everything but the full-screen views: bars, rail, workspaces, the current tab. */
+@Composable
+fun Shell(startMore: Boolean = false) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = maxWidth
+        val drawer = rememberDrawerState(DrawerValue.Closed)
+        val scope = rememberCoroutineScope()
+        var more by remember { mutableStateOf(startMore) }
+        BackHandler(enabled = Nav.back.isNotEmpty() || drawer.isOpen) {
+            if (drawer.isOpen) scope.launch { drawer.close() } else Nav.tab = Nav.back.removeLast()
+        }
+        if (w < 600.dp) {
+            // compact: top bar, content, bottom bar; workspaces in a drawer
+            ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .6f), drawerContent = {
+                Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) {
+                    Workspaces { scope.launch { drawer.close() } }
+                }
+            }) {
+                Column(Modifier.fillMaxSize()) {
+                    TopBar(menu = { scope.launch { drawer.open() } })
+                    Box(Modifier.weight(1f).fillMaxWidth()) { Content(compact = true) }
+                    BottomBar(onMore = { more = true })
+                }
             }
-            if (w < 600.dp) {
-                // compact: top bar, content, bottom bar; workspaces in a drawer
-                ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .6f), drawerContent = {
-                    Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) {
-                        Workspaces { scope.launch { drawer.close() } }
-                    }
-                }) {
-                    Column(Modifier.fillMaxSize()) {
-                        TopBar(menu = { scope.launch { drawer.open() } })
-                        Box(Modifier.weight(1f).fillMaxWidth()) { Content(compact = true) }
-                        BottomBar(onMore = { more = true })
-                    }
+            if (more) MoreSheet { more = false }
+        } else {
+            // medium: rail; expanded: rail + workspace list + pane
+            Row(Modifier.fillMaxSize()) {
+                if (w >= 840.dp) Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) { Workspaces {} }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    TopBar(menu = null)
+                    Box(Modifier.weight(1f).fillMaxWidth()) { Content(compact = false) }
                 }
-                if (more) MoreSheet { more = false }
-            } else {
-                // medium: rail; expanded: rail + workspace list + pane
-                Row(Modifier.fillMaxSize()) {
-                    if (w >= 840.dp) Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) { Workspaces {} }
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        TopBar(menu = null)
-                        Box(Modifier.weight(1f).fillMaxWidth()) { Content(compact = false) }
-                    }
-                    Rail()
-                }
+                Rail()
             }
         }
     }
+}
 
-    @Composable
-    private fun TopBar(menu: (() -> Unit)?) {
-        val m = Link.machine
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).background(H.BG).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (menu != null) Box(Modifier.size(44.dp).clickable(onClick = menu), contentAlignment = Alignment.Center) { Ico("panel-left", 18.dp) }
-            else Spacer(Modifier.width(8.dp))
-            T("bramble", H.FG, 14.sp, androidx.compose.ui.text.font.FontWeight.SemiBold)
-            T("  /  ${Nav.tab.label}", H.FAINT, 13.sp, modifier = Modifier.weight(1f))
-            if (m != null && Link.up) T("cpu ${m.optDouble("cpu").toInt()}%", H.FAINT, 11.sp, modifier = Modifier.padding(end = 10.dp))
-            Pip(when { Link.bye.isNotEmpty() -> H.AMBER; Link.up -> H.GREEN; Link.connecting -> H.AMBER; else -> H.RED })
-            T(
-                " " + when {
-                    Link.bye.isNotEmpty() -> "restarting"
-                    Link.up -> m?.str("host")?.ifEmpty { null } ?: "online"
-                    Link.connecting -> "connecting"
-                    else -> "offline"
-                },
-                H.MUTED, 11.sp, modifier = Modifier.padding(end = 8.dp),
-            )
+@Composable
+private fun TopBar(menu: (() -> Unit)?) {
+    val m = Link.machine
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).background(H.BG).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (menu != null) Box(Modifier.size(44.dp).clickable(onClick = menu), contentAlignment = Alignment.Center) { Ico("panel-left", 18.dp) }
+        else Spacer(Modifier.width(8.dp))
+        T("bramble", H.FG, 14.sp, androidx.compose.ui.text.font.FontWeight.SemiBold)
+        T("  /  ${Nav.tab.label}", H.FAINT, 13.sp, modifier = Modifier.weight(1f))
+        if (m != null && Link.up) T("cpu ${(m.optDouble("cpu") * 100).toInt()}%  ram ${(m.optDouble("mem_used") * 100 / m.optDouble("mem_total").coerceAtLeast(1.0)).toInt()}%", H.FAINT, 11.sp, modifier = Modifier.padding(end = 10.dp))
+        Pip(when { Link.bye.isNotEmpty() -> H.AMBER; Link.up -> H.GREEN; Link.connecting -> H.AMBER; else -> H.RED })
+        T(
+            " " + when {
+                Link.bye.isNotEmpty() -> "restarting"
+                Link.up -> m?.str("host")?.ifEmpty { null } ?: "online"
+                Link.connecting -> "connecting"
+                else -> "offline"
+            },
+            H.MUTED, 11.sp, modifier = Modifier.padding(end = 8.dp),
+        )
+    }
+    Divider()
+}
+
+@Composable
+private fun BottomBar(onMore: () -> Unit) {
+    Divider()
+    Row(Modifier.fillMaxWidth().height(60.dp).background(H.BG)) {
+        for (t in PHONE_TABS) NavItem(t.label, t.icon, Nav.tab == t, Modifier.weight(1f)) { Nav.go(t) }
+        NavItem("more", "ellipsis", Nav.tab !in PHONE_TABS, Modifier.weight(1f), onMore)
+    }
+}
+
+@Composable
+private fun Rail() {
+    Column(
+        Modifier.fillMaxHeight().width(62.dp).background(H.BG).border(1.dp, H.LINE).verticalScroll(rememberScrollState()),
+    ) { for (t in Tab.entries) NavItem(t.label, t.icon, Nav.tab == t, Modifier.fillMaxWidth().height(62.dp)) { Nav.go(t) } }
+}
+
+@Composable
+private fun NavItem(label: String, icon: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.clickable(onClick = onClick)) {
+        if (on) Box(Modifier.fillMaxHeight().width(2.dp).background(H.ACCENT).align(Alignment.CenterStart))
+        Column(Modifier.fillMaxSize().background(if (on) H.ACCENT.copy(alpha = .08f) else Color.Transparent),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Ico(icon, 20.dp, if (on) H.ACCENT else H.MUTED)
+            Spacer(Modifier.height(3.dp))
+            T(label, if (on) H.FG else H.FAINT, 10.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoreSheet(close: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, containerColor = H.PANEL, scrimColor = Color.Black.copy(alpha = .6f),
+        dragHandle = { Box(Modifier.padding(10.dp).size(36.dp, 3.dp).background(H.LINE)) }) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Label("more", Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+            for (t in Tab.entries.filter { it !in PHONE_TABS })
+                Row1(t.label, icon = t.icon, selected = Nav.tab == t) { Nav.go(t); close() }
+        }
+    }
+}
+
+/** Repos (workspaces) with their tmux sessions under them. */
+@Composable
+private fun Workspaces(done: () -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Field(filter, { filter = it }, "filter", Modifier.weight(1f))
+            Box(Modifier.size(40.dp).clickable { Nav.go(Tab.Live); done() }, contentAlignment = Alignment.Center) { Ico("plus", 16.dp) }
         }
         Divider()
-    }
-
-    @Composable
-    private fun BottomBar(onMore: () -> Unit) {
-        Divider()
-        Row(Modifier.fillMaxWidth().height(60.dp).background(H.BG)) {
-            for (t in PHONE_TABS) NavItem(t.label, t.icon, Nav.tab == t, Modifier.weight(1f)) { Nav.go(t) }
-            NavItem("more", "ellipsis", Nav.tab !in PHONE_TABS, Modifier.weight(1f), onMore)
-        }
-    }
-
-    @Composable
-    private fun Rail() {
-        Column(
-            Modifier.fillMaxHeight().width(62.dp).background(H.BG).border(1.dp, H.LINE).verticalScroll(rememberScrollState()),
-        ) { for (t in Tab.entries) NavItem(t.label, t.icon, Nav.tab == t, Modifier.fillMaxWidth().height(62.dp)) { Nav.go(t) } }
-    }
-
-    @Composable
-    private fun NavItem(label: String, icon: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-        Box(modifier.clickable(onClick = onClick)) {
-            if (on) Box(Modifier.fillMaxHeight().width(2.dp).background(H.ACCENT).align(Alignment.CenterStart))
-            Column(Modifier.fillMaxSize().background(if (on) H.ACCENT.copy(alpha = .08f) else Color.Transparent),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Ico(icon, 20.dp, if (on) H.ACCENT else H.MUTED)
-                Spacer(Modifier.height(3.dp))
-                T(label, if (on) H.FG else H.FAINT, 10.sp)
-            }
-        }
-    }
-
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun MoreSheet(close: () -> Unit) {
-        ModalBottomSheet(onDismissRequest = close, containerColor = H.PANEL, scrimColor = Color.Black.copy(alpha = .6f),
-            dragHandle = { Box(Modifier.padding(10.dp).size(36.dp, 3.dp).background(H.LINE)) }) {
-            Column(Modifier.padding(bottom = 24.dp)) {
-                Label("more", Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
-                for (t in Tab.entries.filter { it !in PHONE_TABS })
-                    Row1(t.label, icon = t.icon, selected = Nav.tab == t) { Nav.go(t); close() }
-            }
-        }
-    }
-
-    /** Repos (workspaces) with their tmux sessions under them. */
-    @Composable
-    private fun Workspaces(done: () -> Unit) {
-        var filter by remember { mutableStateOf("") }
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Field(filter, { filter = it }, "filter", Modifier.weight(1f))
-                Box(Modifier.size(40.dp).clickable { Nav.go(Tab.Live); done() }, contentAlignment = Alignment.Center) { Ico("plus", 16.dp) }
-            }
-            Divider()
-            val repos = Link.repos.filter { filter.isBlank() || it.str("name").contains(filter, true) }
-            LazyColumn(Modifier.weight(1f)) {
-                if (!Link.up && repos.isEmpty()) item { Note("offline", H.AMBER, "wifi-off") }
-                else if (repos.isEmpty()) item { Note("no repos under ~/work yet") }
-                items(repos, key = { it.str("path") }) { r ->
-                    val path = r.str("path")
-                    val dirty = r.optInt("dirty")
-                    Row1(
-                        r.str("name"), sub = r.str("branch") + (if (r.optInt("ahead") > 0) "  ↑${r.optInt("ahead")}" else "") + (if (r.optInt("behind") > 0) "  ↓${r.optInt("behind")}" else ""),
-                        icon = if (path == Nav.repo) "folder-open" else "folder",
-                        iconColor = if (path == Nav.repo) H.ACCENT else H.MUTED,
-                        trailing = if (dirty > 0) "±$dirty" else "", trailingColor = H.AMBER,
-                        selected = path == Nav.repo,
-                    ) { Nav.repo = path; done() }
-                    for (s in Link.tmux.filter { it.str("cwd").startsWith(path) })
-                        SessionRow(s, indent = true) { done() }
-                }
+        val repos = Link.repos.filter { filter.isBlank() || it.str("name").contains(filter, true) }
+        LazyColumn(Modifier.weight(1f)) {
+            if (!Link.up && repos.isEmpty()) item { Note("offline", H.AMBER, "wifi-off") }
+            else if (repos.isEmpty()) item { Note("no repos under ~/work yet") }
+            items(repos, key = { it.str("path") }) { r ->
+                val path = r.str("path")
+                val dirty = r.optInt("dirty")
+                Row1(
+                    r.str("name"), sub = r.str("branch") + (if (r.optInt("ahead") > 0) "  ↑${r.optInt("ahead")}" else "") + (if (r.optInt("behind") > 0) "  ↓${r.optInt("behind")}" else ""),
+                    icon = if (path == Nav.repo) "folder-open" else "folder",
+                    iconColor = if (path == Nav.repo) H.ACCENT else H.MUTED,
+                    trailing = if (dirty > 0) "±$dirty" else "", trailingColor = H.AMBER,
+                    selected = path == Nav.repo,
+                ) { Nav.repo = path; done() }
+                for (s in Link.tmux.filter { it.str("cwd").startsWith(path) })
+                    SessionRow(s, indent = true) { done() }
             }
         }
     }
