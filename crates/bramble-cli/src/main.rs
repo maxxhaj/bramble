@@ -218,6 +218,35 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // tmux             list the VM's tmux sessions (v6)
+        // tmux NAME        attach a tmux session as a bramble session, print its id
+        "tmux" if args.len() > 1 => {
+            write_msg(&mut w, &ClientMsg::AttachTmux { name: args[1].clone() }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Spawned { session }) => {
+                        println!("{session}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "tmux" => loop {
+            match read_msg(&mut r).await? {
+                Some(ServerMsg::Tmux(v)) => {
+                    for t in v {
+                        let a = t.agent.map(|k| format!("{k:?}")).unwrap_or_default();
+                        println!("{:<50} {:<7} {:<9?} att={} {:<8} {}", t.name, a, t.status, t.attached, t.command, t.cwd);
+                    }
+                    return Ok(());
+                }
+                None => bail!("disconnected"),
+                _ => {}
+            }
+        },
         "world" => {
             // machine, repos, ports, layout as sent to a new device
             let mut seen = 0;

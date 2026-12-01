@@ -7,6 +7,7 @@ mod agents;
 mod objects;
 mod session;
 mod sys;
+mod tmux;
 mod tasks;
 
 use std::collections::{HashMap, HashSet};
@@ -16,7 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId, MIN_VERSION, VERSION};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use parking_lot::Mutex;
 use session::Session;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -156,9 +157,9 @@ where
     let open: Arc<Mutex<HashSet<u32>>> = Default::default();
     let open_fwd = open.clone();
     let me = hub.next_client.fetch_add(1, Ordering::Relaxed);
-    // v5 messages only go to clients that said Hello with version >= 5.
-    let v5 = Arc::new(AtomicBool::new(false));
-    let v5_fwd = v5.clone();
+    // Newer messages only go to clients whose Hello version can decode them.
+    let ver = Arc::new(AtomicU16::new(0));
+    let ver_fwd = ver.clone();
     let mut device = String::from("?");
     let mut watcher: Option<JoinHandle<()>> = None;
     let event_fwd = tokio::spawn(async move {
@@ -168,6 +169,9 @@ where
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             };
+            if matches!(m, ServerMsg::Tmux(_)) && ver_fwd.load(Ordering::Relaxed) < 6 {
+                continue;
+            }
             if let ServerMsg::Block { run, .. } = &m {
                 if !open_fwd.lock().contains(run) {
                     continue;
@@ -177,7 +181,7 @@ where
             // each client gets its own `you`.
             let m = match m {
                 ServerMsg::SizeOwner { session, device, .. } => {
-                    if !v5_fwd.load(Ordering::Relaxed) {
+                    if ver_fwd.load(Ordering::Relaxed) < 5 {
                         continue;
                     }
                     let (id, name) = device.split_once('\t').unwrap_or(("0", &device));
@@ -200,7 +204,7 @@ where
                     if !(MIN_VERSION..=VERSION).contains(&version) {
                         tx.send(ServerMsg::Error(format!("protocol {version} not in {MIN_VERSION}..={VERSION}"))).await?;
                     }
-                    v5.store(version >= 5, Ordering::Relaxed);
+                    ver.store(version, Ordering::Relaxed);
                     device = d;
                     tx.send(ServerMsg::Sessions(hub.list())).await?;
                     for m in hub.world.snapshot() {
@@ -208,6 +212,35 @@ where
                     }
                     tx.send(ServerMsg::Runs(hub.runs.list())).await?;
                     tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
+                    if version >= 6 {
+                        let t = hub.world.tmux.lock().clone();
+                        let t = if t.is_empty() { tokio::task::spawn_blocking(tmux::list).await? } else { t };
+                        tx.send(ServerMsg::Tmux(t)).await?;
+                    }
+                }
+                ClientMsg::AttachTmux { name } => {
+                    let n = name.clone();
+                    if !tokio::task::spawn_blocking(move || tmux::exists(&n)).await? {
+                        tx.send(ServerMsg::Error(format!("no tmux session {name}"))).await?;
+                        continue;
+                    }
+                    let id = {
+                        let mut n = hub.next_id.lock();
+                        *n += 1;
+                        *n
+                    };
+                    let cwd = hub.world.tmux.lock().iter().find(|t| t.name == name).map(|t| t.cwd.clone());
+                    // `=name` is an exact match; killing this PTY only detaches.
+                    let cmd = vec!["tmux".into(), "attach-session".into(), "-t".into(), format!("={name}")];
+                    match Session::spawn(id, format!("tmux:{name}"), cwd, cmd) {
+                        Ok(s) => {
+                            hub.sessions.lock().insert(id, s.clone());
+                            watch_exit(s, events.clone());
+                            tx.send(ServerMsg::Spawned { session: id }).await?;
+                            let _ = events.send(ServerMsg::Sessions(hub.list()));
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("attach {name}: {e:#}"))).await?,
+                    }
                 }
                 ClientMsg::StartRun { kind, cwd, prompt, task, model } => {
                     let role = if task.is_some() { Role::Worker } else { Role::Solo };

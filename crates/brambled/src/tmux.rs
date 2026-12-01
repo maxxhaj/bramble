@@ -1,0 +1,79 @@
+//! v6: the tmux sessions already running on the VM (agent-deck's Claude
+//! sessions, herd shells), so a client sees them without doing anything.
+
+use std::process::Command;
+
+use bramble_proto::{AgentKind, TmuxSession};
+
+use crate::session::classify;
+
+fn tmux(args: &[&str]) -> Option<String> {
+    let out = Command::new("tmux").args(args).env_remove("TMUX").output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// What the pane really runs: tmux reports `node`/`bash` for wrappers, so
+/// look at the pane process and its children too.
+fn agent_of(command: &str, pane_pid: u32) -> Option<AgentKind> {
+    let mut texts = vec![command.to_lowercase()];
+    let mut pids = vec![pane_pid];
+    if let Ok(c) = std::fs::read_to_string(format!("/proc/{pane_pid}/task/{pane_pid}/children")) {
+        pids.extend(c.split_whitespace().filter_map(|p| p.parse::<u32>().ok()));
+    }
+    for p in pids {
+        if let Ok(b) = std::fs::read(format!("/proc/{p}/cmdline")) {
+            let first = b.split(|&c| c == 0).take(2).map(|a| String::from_utf8_lossy(a).to_lowercase()).collect::<Vec<_>>().join(" ");
+            texts.push(first);
+        }
+    }
+    let has = |n: &str| texts.iter().any(|t| t.split(|c: char| c == '/' || c == ' ').any(|w| w == n || w.starts_with(&format!("{n}-"))));
+    if has("claude") {
+        Some(AgentKind::Claude)
+    } else if has("agy") || has("antigravity") {
+        Some(AgentKind::Agy)
+    } else {
+        None
+    }
+}
+
+pub fn list() -> Vec<TmuxSession> {
+    // One line per session, describing its active pane.
+    let fmt = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{window_active}#{pane_active}";
+    let Some(out) = tmux(&["list-panes", "-a", "-F", fmt]) else { return vec![] };
+    let mut v = Vec::new();
+    for l in out.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() < 8 || f[7] != "11" {
+            continue;
+        }
+        let (name, command) = (f[0].to_string(), f[5].to_string());
+        let agent = agent_of(&command, f[6].parse().unwrap_or(0));
+        let hint = format!("{name} {command} {}", if agent.is_some() { "claude" } else { "" });
+        let screen = tmux(&["capture-pane", "-p", "-t", &format!("={name}:")]).unwrap_or_default();
+        v.push(TmuxSession {
+            status: classify(&screen, &hint),
+            windows: f[1].parse().unwrap_or(1),
+            attached: f[2].parse().unwrap_or(0),
+            created: f[3].parse().unwrap_or(0),
+            cwd: f[4].to_string(),
+            command,
+            agent,
+            name,
+        });
+    }
+    v.sort_by(|a, b| (b.agent.is_some()).cmp(&a.agent.is_some()).then(a.name.cmp(&b.name)));
+    v
+}
+
+pub fn exists(name: &str) -> bool {
+    Command::new("tmux").args(["has-session", "-t", &format!("={name}")]).env_remove("TMUX").status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lists_without_panicking() {
+        let _ = super::list();
+        assert!(!super::exists("bramble-no-such-session-xyz"));
+    }
+}

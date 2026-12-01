@@ -16,6 +16,7 @@ pub struct World {
     pub repos: Mutex<Vec<Repo>>,
     pub ports: Mutex<Vec<Port>>,
     pub layout: Mutex<Vec<Card>>,
+    pub tmux: Mutex<Vec<bramble_proto::TmuxSession>>,
 }
 
 impl World {
@@ -87,6 +88,13 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
             };
             if changed {
                 let _ = events.send(ServerMsg::Machine(m));
+            }
+        }
+        if tick % 2 == 1 {
+            let t = tokio::task::spawn_blocking(crate::tmux::list).await.unwrap_or_default();
+            if *world.tmux.lock() != t {
+                *world.tmux.lock() = t.clone();
+                let _ = events.send(ServerMsg::Tmux(t));
             }
         }
         if tick % 3 == 0 {

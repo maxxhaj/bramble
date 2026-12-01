@@ -202,25 +202,8 @@ impl Session {
             let (rows, cols) = (grid.screen_lines(), grid.columns());
             (0..rows).map(|l| render_row(&grid[Line(l as i32)], cols).text() + "\n").collect()
         };
-        let low = text.to_lowercase();
-        let title = self.title.lock().to_lowercase();
-        let agent = ["claude", "agy", "antigravity", "codex", "gemini"]
-            .iter()
-            .any(|a| self.name.to_lowercase().contains(a) || title.contains(a));
-        let st = if !self.alive() {
-            AgentStatus::Idle
-        } else if ["do you want to", "❯ 1. yes", "(y/n)", "[y/n]", "allow once", "approve?", "press enter to continue"]
-            .iter()
-            .any(|p| low.contains(p))
-        {
-            AgentStatus::NeedsYou
-        } else if ["esc to interrupt", "esc to cancel", "ctrl+c to interrupt"].iter().any(|p| low.contains(p)) {
-            AgentStatus::Working
-        } else if agent {
-            AgentStatus::Idle
-        } else {
-            AgentStatus::Unknown
-        };
+        let hint = format!("{} {}", self.name, self.title.lock());
+        let st = if self.alive() { classify(&text, &hint) } else { AgentStatus::Idle };
         let mut cur = self.status.lock();
         let changed = *cur != st;
         *cur = st;
@@ -341,4 +324,24 @@ fn render_row(row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell
         }
     }
     Row { runs }
+}
+
+/// Agent state from a screen's text. `hint` is the name/title/command that
+/// says whether this is an agent at all. Shared by PTYs and tmux panes.
+pub fn classify(screen: &str, hint: &str) -> AgentStatus {
+    let low = screen.to_lowercase();
+    let hint = hint.to_lowercase();
+    let agent = ["claude", "agy", "antigravity", "codex", "gemini"].iter().any(|a| hint.contains(a));
+    if ["do you want to", "❯ 1. yes", "(y/n)", "[y/n]", "allow once", "approve?", "press enter to continue"]
+        .iter()
+        .any(|p| low.contains(p))
+    {
+        AgentStatus::NeedsYou
+    } else if ["esc to interrupt", "esc to cancel", "ctrl+c to interrupt"].iter().any(|p| low.contains(p)) {
+        AgentStatus::Working
+    } else if agent {
+        AgentStatus::Idle
+    } else {
+        AgentStatus::Unknown
+    }
 }

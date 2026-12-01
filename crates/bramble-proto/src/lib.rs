@@ -9,9 +9,9 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 5;
-/// Oldest client version the server still talks to. v5 only appended
-/// variants, and v5 server messages go only to clients that ask for them.
+pub const VERSION: u16 = 6;
+/// Oldest client version the server still talks to. v5/v6 only appended
+/// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
 pub const MAX_FRAME: usize = 16 << 20;
 const COMPRESS_OVER: usize = 512;
@@ -91,6 +91,11 @@ pub enum ClientMsg {
     WriteFile { path: String, data: Vec<u8>, expect_mtime: Option<i64> },
     /// Make this client the size owner of a session (see `SizeOwner`).
     TakeSize { session: SessionId },
+    // ---- v6
+    /// Open a tmux session that already runs on the VM as a normal PTY
+    /// session (`tmux attach -t name`), answered with `Spawned`. Killing that
+    /// session only detaches; the tmux session keeps running.
+    AttachTmux { name: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -138,9 +143,30 @@ pub enum ServerMsg {
     Done { what: String },
     /// Who sets a session's size. Only the owner's `Resize` applies; others
     /// see the owner's size in `Frame` and scale or scroll it. The owner is
-    /// the last client that typed into the session or sent `TakeSize`.
-    /// Sent to v5 clients subscribed to the session whenever it changes.
+    /// the first client to `Resize` it, until that client leaves or another
+    /// sends `TakeSize`. Broadcast to v5+ clients whenever it changes.
     SizeOwner { session: SessionId, you: bool, device: String },
+    // ---- v6
+    /// Every tmux session on the VM (agent-deck, herd, plain shells). Sent on
+    /// Hello and whenever the list or an agent status changes. v6+ only.
+    Tmux(Vec<TmuxSession>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TmuxSession {
+    pub name: String,
+    pub windows: u16,
+    /// tmux clients attached right now (a bramble attach counts too).
+    pub attached: u16,
+    pub created: i64,
+    /// cwd of the active pane.
+    pub cwd: String,
+    /// Command in the active pane ("claude", "bash", ...).
+    pub command: String,
+    /// Set when the active pane runs claude or agy.
+    pub agent: Option<AgentKind>,
+    /// From the active pane's screen, same rules as `SessionInfo.status`.
+    pub status: AgentStatus,
 }
 
 pub type RunId = u32;
