@@ -349,6 +349,30 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // lsp ROOT SERVER  start a language server, send initialize, print the reply (v10)
+        "lsp" => {
+            let root = args.get(1).cloned().unwrap_or_default();
+            write_msg(&mut w, &ClientMsg::LspStart { id: 1, root: root.clone(), server: args.get(2).cloned().unwrap_or_default() }).await?;
+            let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"processId":null,"rootUri":"file://{root}","capabilities":{{}}}}}}"#);
+            let data = format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes();
+            write_msg(&mut w, &ClientMsg::LspIn { id: 1, data }).await?;
+            let mut got = String::new();
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::LspOut { data, .. }) => {
+                        got.push_str(&String::from_utf8_lossy(&data));
+                        if got.contains("\"capabilities\"") {
+                            println!("{}", &got[..got.len().min(300)]);
+                            return Ok(());
+                        }
+                    }
+                    Some(ServerMsg::LspExit { code, stderr_tail, .. }) => bail!("exited {code:?}: {stderr_tail}"),
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // tmux NAME        attach a tmux session as a bramble session, print its id
         "tmux" if args.len() > 1 => {
             write_msg(&mut w, &ClientMsg::AttachTmux { name: args[1].clone() }).await?;

@@ -5,6 +5,7 @@
 
 mod agents;
 mod gitops;
+mod lsp;
 mod objects;
 mod power;
 mod session;
@@ -184,6 +185,7 @@ where
     let mut device = String::from("?");
     let mut watcher: Option<JoinHandle<()>> = None;
     let mut net_watch: Option<JoinHandle<()>> = None;
+    let mut lsps: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
     // v9 Exec: id -> process group, so ExecKill can stop it.
     let execs: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let event_fwd = tokio::spawn(async move {
@@ -668,6 +670,31 @@ where
                     let r =
                         tokio::task::spawn_blocking(move || power::timer_toggle(&unit, on)).await?;
                     tx.send(done_or_err(r)).await?;
+                }
+                ClientMsg::LspStart { id, root, server } => {
+                    match lsp::start(id, &root, &server, tx.clone()) {
+                        Ok(s) => {
+                            lsps.insert(id, s);
+                        }
+                        Err(e) => {
+                            tx.send(ServerMsg::Error(format!("lsp {id}: {e:#}")))
+                                .await?
+                        }
+                    }
+                }
+                ClientMsg::LspIn { id, data } => {
+                    let ok = match lsps.get(&id) {
+                        Some(s) => s.send(data).await.is_ok(),
+                        None => false,
+                    };
+                    if !ok {
+                        lsps.remove(&id);
+                        tx.send(ServerMsg::Error(format!("lsp {id} is not running")))
+                            .await?;
+                    }
+                }
+                ClientMsg::LspStop { id } => {
+                    lsps.remove(&id);
                 }
                 ClientMsg::WatchNet { on } => {
                     if let Some(h) = net_watch.take() {

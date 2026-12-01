@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -231,18 +231,50 @@ pub enum ClientMsg {
     /// Run `bash -lc cmd` in `cwd` without a PTY; output streams back as
     /// `ExecOut` and ends with `ExecDone`. `id` is picked by the client.
     /// Killed after `timeout_s` (default 300, max 3600). Our uid only.
-    Exec { id: u32, cwd: String, cmd: String, timeout_s: u32 },
+    Exec {
+        id: u32,
+        cwd: String,
+        cmd: String,
+        timeout_s: u32,
+    },
     /// Kill a running `Exec` (its whole process group).
-    ExecKill { id: u32 },
+    ExecKill {
+        id: u32,
+    },
     /// Sizes under `path` (`du -x`, same filesystem), `depth` levels deep
     /// (1-4). Answered with `DiskUsage`. Can take a while on big trees.
-    DiskUsage { path: String, depth: u8 },
+    DiskUsage {
+        path: String,
+        depth: u8,
+    },
     /// User systemd timers + crontab, answered with `Timers`.
     GetTimers,
     /// Enable+start or disable+stop a user timer.
-    TimerToggle { unit: String, on: bool },
+    TimerToggle {
+        unit: String,
+        on: bool,
+    },
     /// Network view every 2 s while on: `Net` (rx/tx rates + sockets).
-    WatchNet { on: bool },
+    WatchNet {
+        on: bool,
+    },
+    // ---- v10: language servers run on the VM next to the code
+    /// Start a language server in `root` (a dir under $HOME). `server` is one
+    /// of "rust-analyzer", "pyright", "typescript", "gopls", "clangd". Its
+    /// stdio is piped raw (LSP framing included) via LspIn / LspOut. Stopped
+    /// with LspStop or when this client disconnects.
+    LspStart {
+        id: u32,
+        root: String,
+        server: String,
+    },
+    LspIn {
+        id: u32,
+        data: Vec<u8>,
+    },
+    LspStop {
+        id: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -360,16 +392,46 @@ pub enum ServerMsg {
         workers: Vec<String>,
     },
     // ---- v9
-    ExecOut { id: u32, data: Vec<u8>, stderr: bool },
+    ExecOut {
+        id: u32,
+        data: Vec<u8>,
+        stderr: bool,
+    },
     /// `code` is None when it was killed (timeout, ExecKill, signal).
-    ExecDone { id: u32, code: Option<i32>, timed_out: bool },
+    ExecDone {
+        id: u32,
+        code: Option<i32>,
+        timed_out: bool,
+    },
     /// (path, bytes), biggest first; `path` itself is the first entry.
-    DiskUsage { path: String, entries: Vec<(String, u64)>, errors: u32 },
-    Timers { timers: Vec<Timer>, crontab: Vec<String> },
+    DiskUsage {
+        path: String,
+        entries: Vec<(String, u64)>,
+        errors: u32,
+    },
+    Timers {
+        timers: Vec<Timer>,
+        crontab: Vec<String>,
+    },
     Net(Net),
     /// Something worth a desktop notification: a tmux agent finished
     /// (Working -> Idle) or needs Minhaj. Broadcast to v9+ clients.
-    Notify { title: String, body: String, tmux: Option<String> },
+    Notify {
+        title: String,
+        body: String,
+        tmux: Option<String>,
+    },
+    // ---- v10
+    /// Raw stdout bytes of a language server (LSP framing included).
+    LspOut {
+        id: u32,
+        data: Vec<u8>,
+    },
+    LspExit {
+        id: u32,
+        code: Option<i32>,
+        stderr_tail: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
