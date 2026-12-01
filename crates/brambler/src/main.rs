@@ -11,6 +11,7 @@ mod demo;
 mod home;
 mod launch;
 mod palette;
+mod radial;
 mod doc;
 mod git;
 mod side;
@@ -107,7 +108,8 @@ struct Brambler {
     execs: HashMap<u32, (termview::Ask, Vec<u8>)>,
     next_exec: u32,
     new_menu: bool,
-    dock_peek: bool,
+    mouse: (f32, f32),
+    radial: Option<radial::Radial>,
     palette: Option<palette::Palette>,
     git: git::Git,
     commit_input: Entity<gpui_kit::component::input::InputState>,
@@ -363,7 +365,8 @@ impl Brambler {
             execs: HashMap::new(),
             next_exec: 0,
             new_menu: false,
-            dock_peek: false,
+            mouse: (0.0, 0.0),
+            radial: None,
             palette: None,
             git: git::Git::default(),
             commit_input,
@@ -450,6 +453,11 @@ impl Brambler {
         if let Some(a) = std::env::args().find(|a| a.starts_with("--launch")) {
             let who = if a.ends_with("team") { launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude), None]) } else { launch::Who::Solo(Some(AgentKind::Claude)) };
             s.open_launcher(who, None);
+        }
+        // --radial=start|go opens the ring in the middle (used to check screens)
+        if let Some(k) = std::env::args().find_map(|a| a.strip_prefix("--radial=").map(String::from)) {
+            s.mouse = (700.0, 420.0);
+            s.open_radial(if k == "go" { radial::Kind::Go } else { radial::Kind::Start });
         }
         // --spaces pins the workspace list (used to check screens)
         if std::env::args().any(|a| a == "--spaces") {
@@ -931,6 +939,12 @@ impl Brambler {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        if self.radial.is_some() {
+            self.radial_key(&k.key, window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.new_menu {
             if k.key == "escape" {
                 self.close_launcher(window, cx);
@@ -1146,7 +1160,7 @@ impl Brambler {
 
 impl Render for Brambler {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.win_w = f32::from(window.viewport_size().width);
+        self.win_w = f32::from(window.viewport_size().width) - radial::RAIL;
         self.win_h = f32::from(window.viewport_size().height);
         let ph = match self.view {
             View::Run(r) if self.pending_ask(r).is_some() => "up/down choose · enter or 1-9 answers · or type what to do instead".to_string(),
@@ -1191,17 +1205,21 @@ impl Render for Brambler {
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                // the dock peeks out at the bottom edge and stays while the pointer is on it
-                let y = f32::from(ev.position.y);
-                let peek = ev.pressed_button.is_none() && (y > this.win_h - 14.0 || (this.dock_peek && y > this.win_h - 84.0));
-                if peek != this.dock_peek {
-                    this.dock_peek = peek;
-                    cx.notify();
-                }
+                this.mouse = (f32::from(ev.position.x), f32::from(ev.position.y));
                 if this.term_mouse_move(ev) {
                     cx.notify();
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    if this.radial.is_none() && this.boot.is_none() && !this.new_menu && this.palette.is_none() {
+                        this.mouse = (f32::from(ev.position.x), f32::from(ev.position.y));
+                        this.open_radial(radial::Kind::Go);
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, _, cx| {

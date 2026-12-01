@@ -232,8 +232,9 @@ impl Brambler {
             _ => None,
         };
         let armed = s.armed.clone();
-        let tool = |id: String, ic: &'static str, hot: bool| {
-            div()
+        // row actions show when the pointer is on the row (or when armed)
+        let tool = |id: String, ic: &'static str, hot: bool, group: String| {
+            let d = div()
                 .id(ElementId::Name(id.into()))
                 .size(px(20.))
                 .flex_none()
@@ -245,7 +246,8 @@ impl Brambler {
                 .bg(if hot { alpha(RED, 0.25) } else { alpha(BG, 0.0) })
                 .hover(|d| d.bg(rgb(LINE)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(ic, 11., if hot { RED } else { MUTED }))
+                .child(icon(ic, 11., if hot { RED } else { MUTED }));
+            if hot || group.is_empty() { d } else { d.invisible().group_hover(group, |s| s.visible()) }
         };
         let dot = |c: u32| div().size(px(6.)).flex_none().rounded_full().bg(rgb(c));
 
@@ -268,6 +270,7 @@ impl Brambler {
             div().child(
                 div()
                     .id(ElementId::Name(format!("sp-s-{name}").into()))
+                    .group(format!("g-{name}"))
                     .h(px(26.))
                     .pl(px(indent))
                     .pr(px(6.))
@@ -284,14 +287,14 @@ impl Brambler {
                     .child(dot(c))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(rgb(if on { FG } else { MUTED })).child(crate::side::pretty(t)))
                     .child(div().flex_none().text_size(px(9.5)).text_color(rgb(c)).child(if hot { "close?".to_string() } else { st.to_string() }))
-                    .child(tool(format!("sp-b-{name}"), "columns-2", false).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(tool(format!("sp-b-{name}"), "columns-2", false, format!("g-{name}")).on_click(cx.listener(move |this, _, _, cx| {
                         if let View::Term(f) = this.view {
                             this.split_after = Some((f, 1));
                         }
                         this.open_tmux(&n2);
                         cx.notify();
                     })))
-                    .child(tool(format!("sp-r-{name}"), "pencil", false).on_click(cx.listener(move |this, _, window, cx| {
+                    .child(tool(format!("sp-r-{name}"), "pencil", false, format!("g-{name}")).on_click(cx.listener(move |this, _, window, cx| {
                         this.spaces.renaming = Some(n3.clone());
                         this.spaces.rename.update(cx, |s, cx| {
                             s.set_value(n3.clone(), window, cx);
@@ -299,7 +302,7 @@ impl Brambler {
                         });
                         cx.notify();
                     })))
-                    .child(tool(format!("sp-k-{name}"), "x", hot).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(tool(format!("sp-k-{name}"), "x", hot, format!("g-{name}")).on_click(cx.listener(move |this, _, _, cx| {
                         // a running agent needs a second click; a quiet one closes at once
                         if !busy || this.space_armed(&format!("kill:{n4}")) {
                             this.spaces.armed = None;
@@ -344,6 +347,7 @@ impl Brambler {
             list = list.child(
                 div()
                     .id(ElementId::Name(format!("sp-p{i}").into()))
+                    .group(format!("gp{i}"))
                     .h(px(30.))
                     .px(px(8.))
                     .flex()
@@ -361,20 +365,20 @@ impl Brambler {
                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FG)).child(r.name.clone()))
                     .children((running > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(ACCENT)).child(running.to_string())))
                     .children((r.dirty > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(AMBER)).child(format!("±{}", r.dirty))))
-                    .child(tool(format!("sp-pw{i}"), "plus", false).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(tool(format!("sp-pw{i}"), "plus", false, format!("gp{i}")).on_click(cx.listener(move |this, _, _, cx| {
                         let i = this.repos.iter().position(|r| r.path == p2);
                         this.open_launcher(Who::Solo(Some(bramble_proto::AgentKind::Claude)), None);
                         this.launch_new_worktree(i);
                         cx.notify();
                     })))
-                    .child(tool(format!("sp-pg{i}"), "git-branch", false).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(tool(format!("sp-pg{i}"), "git-branch", false, format!("gp{i}")).on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(i) = this.repos.iter().position(|r| r.path == p3) {
                             this.repo_pick = i;
                         }
                         this.set_mode(crate::sys::Mode::Git);
                         cx.notify();
                     })))
-                    .child(tool(format!("sp-pt{i}"), "trash", hot).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(tool(format!("sp-pt{i}"), "trash", hot, format!("gp{i}")).on_click(cx.listener(move |this, _, _, cx| {
                         let busy = this.tmux.iter().any(|t| this.place_of(t).map_or(false, |(r, _)| r == p4));
                         let wts = this.spaces.trees.get(&p4).map_or(0, |w| w.len());
                         if busy || wts > 0 {
@@ -400,6 +404,7 @@ impl Brambler {
                 list = list.child(
                     div()
                         .id(ElementId::Name(format!("sp-w{i}-{j}").into()))
+                        .group(format!("gw{i}-{j}"))
                         .h(px(26.))
                         .pl(px(24.))
                         .pr(px(6.))
@@ -416,7 +421,7 @@ impl Brambler {
                         .child(icon(if main { "folder" } else { "git-branch" }, 11., if on { ACCENT } else { FAINT }))
                         .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(rgb(if on { FG } else { MUTED })).child(if hot { format!("remove {label}? click again") } else { label }))
                         .children((n > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(FAINT)).child(n.to_string())))
-                        .child(tool(format!("sp-wa{i}-{j}"), "plus", false).on_click(cx.listener(move |this, _, _, cx| {
+                        .child(tool(format!("sp-wa{i}-{j}"), "plus", false, format!("gw{i}-{j}")).on_click(cx.listener(move |this, _, _, cx| {
                             let i = this.repos.iter().position(|r| r.path == rp);
                             this.open_launcher(Who::Solo(Some(bramble_proto::AgentKind::Claude)), None);
                             this.launch_at(i, &w2);
@@ -424,7 +429,7 @@ impl Brambler {
                         })))
                         .children((!main).then(|| {
                             let repo = path.clone();
-                            tool(format!("sp-wr{i}-{j}"), "trash", hot).on_click(cx.listener(move |this, _, _, cx| {
+                            tool(format!("sp-wr{i}-{j}"), "trash", hot, format!("gw{i}-{j}")).on_click(cx.listener(move |this, _, _, cx| {
                                 if this.space_armed(&format!("rmwt:{w3}")) {
                                     this.remove_worktree(repo.clone(), w3.clone(), b3.clone());
                                 }
@@ -455,15 +460,15 @@ impl Brambler {
             .border_b_1()
             .border_color(rgb(LINE))
             .child(div().flex_1().h(px(26.)).px(px(6.)).flex().items_center().rounded(px(5.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(11.)).child(Input::new(&s.filter).appearance(false)))
-            .child(tool("sp-new".into(), "plus", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(tool("sp-new".into(), "plus", false, String::new()).on_click(cx.listener(|this, _, _, cx| {
                 this.open_launcher(Who::Solo(Some(bramble_proto::AgentKind::Claude)), None);
                 cx.notify();
             })))
-            .child(tool("sp-scan".into(), "rotate-cw", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(tool("sp-scan".into(), "rotate-cw", false, String::new()).on_click(cx.listener(|this, _, _, cx| {
                 this.scan_spaces();
                 cx.notify();
             })))
-            .child(tool("sp-pin".into(), "panel-left", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(tool("sp-pin".into(), "panel-left", false, String::new()).on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_spaces();
                 cx.notify();
             })));
@@ -478,7 +483,7 @@ impl Brambler {
             .border_r_1()
             .border_color(rgb(LINE))
             .child(head)
-            .child(div().id("sp-scroll").flex_1().min_h_0().overflow_y_scroll().pt(px(6.)).pb(px(80.)).child(list))
+            .child(div().id("sp-scroll").flex_1().min_h_0().overflow_y_scroll().pt(px(6.)).pb(px(12.)).child(list))
     }
 }
 

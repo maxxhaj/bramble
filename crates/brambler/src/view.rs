@@ -172,7 +172,7 @@ impl Brambler {
                     .absolute()
                     .top(px(TOPBAR))
                     .left(px(self.side_w()))
-                    .right_0()
+                    .right(px(crate::radial::RAIL))
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
                     .overflow_hidden()
@@ -226,7 +226,7 @@ impl Brambler {
         if let Some(c) = self.confirm_bar() {
             root = root.child(div().absolute().left_0().right_0().bottom(px(STATUS)).child(c));
         }
-        root = root.children(self.dock(cx));
+        root = root.child(self.rail(cx));
         if self.new_menu {
             root = root.child(self.launcher_view(cx));
         }
@@ -264,6 +264,9 @@ impl Brambler {
         }
         if self.palette.is_some() {
             root = root.child(self.palette_view(cx));
+        }
+        if let Some(r) = self.radial_view(cx) {
+            root = root.child(r);
         }
         if self.boot.is_some() {
             root = root.child(self.boot_view());
@@ -365,115 +368,6 @@ impl Brambler {
             self.view = self.panes.first().map_or(View::Live, |p| View::Term(*p));
         }
         self.want_focus = Some(false);
-    }
-
-    /// The floating dock: surfaces, launchers, sessions. It tucks away over the
-    /// live panes and comes back when the pointer touches the bottom edge.
-    fn dock(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let live = self.mode == Mode::Work && matches!(self.view, View::Term(_) | View::Run(_));
-        if live && !self.dock_peek {
-            return Some(div().absolute().bottom(px(3.)).left_0().right_0().flex().justify_center().child(div().w(px(120.)).h(px(4.)).rounded_full().bg(alpha(FG, 0.22))));
-        }
-        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
-        let home_on = self.mode == Mode::Work && self.view == View::Board;
-        let item = |id: &'static str, ic: &'static str, tag: &'static str, on: bool| -> Stateful<Div> {
-            div()
-                .id(id)
-                .relative()
-                .w(px(if self.win_w < 900.0 { 44. } else { 60. }))
-                .h(px(48.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .rounded(px(12.))
-                .cursor_pointer()
-                .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
-                .hover(|d| d.bg(alpha(ACCENT, 0.24)).h(px(56.)).mt(px(-8.)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(ic, 19., if on { ACCENT } else { MUTED }))
-                .children((self.win_w >= 900.0).then(|| div().text_size(px(9.)).text_color(rgb(if on { FG } else { FAINT })).child(tag)))
-        };
-        let sep = || div().w(px(1.)).h(px(28.)).mx(px(5.)).bg(rgb(LINE));
-        let bar = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .px(px(8.))
-            .py(px(5.))
-            .rounded(px(18.))
-            .bg(alpha(PANEL, 0.96))
-            .border_1()
-            .border_color(rgb(LINE))
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(item("d-home", "layout-grid", "home", home_on).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Work);
-                this.view = View::Board;
-                this.want_focus = Some(false);
-                cx.notify();
-            })))
-            .child(
-                item("d-live", "square-terminal", "live", self.mode == Mode::Work && !home_on)
-                    .children((need > 0).then(|| div().absolute().top(px(3.)).right(px(8.)).min_w(px(15.)).h(px(15.)).px(px(3.)).flex().items_center().justify_center().rounded_full().bg(rgb(RED)).text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(rgb(BG)).child(need.to_string())))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_live();
-                        cx.notify();
-                    })),
-            )
-            .child(item("d-files", "folder-open", "files", self.mode == Mode::Files).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Files);
-                cx.notify();
-            })))
-            .child(item("d-git", "git-branch", "git", self.mode == Mode::Git).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Git);
-                cx.notify();
-            })))
-            .child(item("d-web", "globe", "preview", self.mode == Mode::Web).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Web);
-                cx.notify();
-            })))
-            .child(item("d-client", "braces", "client", self.mode == Mode::Client).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Client);
-                cx.notify();
-            })))
-            .child(item("d-procs", "cpu", "procs", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Procs);
-                cx.notify();
-            })))
-            .child(item("d-units", "server-cog", "services", self.mode == Mode::Units).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Units);
-                cx.notify();
-            })))
-            .child(sep())
-            .child(item("d-claude", "bot", "+claude", false).on_click(cx.listener(|this, _, _, cx| {
-                this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Claude)), None);
-                cx.notify();
-            })))
-            .child(item("d-agy", "sparkles", "+agy", false).on_click(cx.listener(|this, _, _, cx| {
-                this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Agy)), None);
-                cx.notify();
-            })))
-            .child(item("d-shell", "terminal", "+shell", false).on_click(cx.listener(|this, _, _, cx| {
-                this.open_launcher(crate::launch::Who::Solo(None), None);
-                cx.notify();
-            })))
-            .child(item("d-team", "users", "+team", false).on_click(cx.listener(|this, _, _, cx| {
-                this.open_launcher(crate::launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude)]), None);
-                cx.notify();
-            })))
-            .child(sep())
-            .child(item("d-search", "search", "cmd+k", self.palette.is_some()).on_click(cx.listener(|this, _, window, cx| {
-                this.open_palette();
-                window.focus(&this.focus, cx);
-                cx.notify();
-            })))
-            .child(item("d-drawer", "panel-left", "spaces", self.drawer_open || self.side_w() > 0.0).on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_spaces();
-                cx.notify();
-            })));
-        Some(div().absolute().bottom(px(10.)).left_0().right_0().flex().justify_center().child(bar))
     }
 
     /// What "New" opens: an agent, a shell or a team, in the chosen project.

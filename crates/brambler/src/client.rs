@@ -192,7 +192,7 @@ impl Brambler {
             Tab::Http => self.http_view(cx),
             Tab::Sql => self.sql_view(cx),
         };
-        div().size_full().flex().flex_col().pb(px(76.)).font_family(UI).child(head).child(div().flex_1().min_h_0().flex().child(body))
+        div().size_full().flex().flex_col().pb(px(8.)).font_family(UI).child(head).child(div().flex_1().min_h_0().flex().child(body))
     }
 
     fn http_view(&self, cx: &mut Context<Self>) -> Div {

@@ -348,7 +348,7 @@ impl Brambler {
             .size_full()
             .flex()
             .flex_col()
-            .pb(px(76.))
+            .pb(px(8.))
             .font_family(UI)
             .child(bar)
             .child(div().flex_1().min_h_0().flex().children(side).child(main))

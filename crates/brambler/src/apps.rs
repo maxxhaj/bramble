@@ -230,8 +230,8 @@ impl Brambler {
         Some(
             div()
                 .absolute()
-                .right(px(14.))
-                .bottom(px(84.))
+                .right(px(crate::radial::RAIL + 14.))
+                .bottom(px(14.))
                 .w(px(280.))
                 .p(px(10.))
                 .flex()
@@ -283,7 +283,7 @@ impl Brambler {
         Some(
             div()
                 .absolute()
-                .right(px(14.))
+                .right(px(crate::radial::RAIL + 14.))
                 .top(px(TOPBAR + 6.0))
                 .w(px(380.))
                 .p(px(10.))
@@ -443,7 +443,7 @@ impl Brambler {
             .size_full()
             .flex()
             .flex_col()
-            .pb(px(76.))
+            .pb(px(8.))
             .font_family(UI)
             .child(bar)
             .children(l.error.clone().map(|e| div().flex_none().px(px(14.)).py(px(6.)).bg(alpha(RED, 0.12)).text_size(px(11.)).text_color(rgb(RED)).child(e)))

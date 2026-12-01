@@ -16,7 +16,7 @@ pub const HIST: usize = 90;
 const PAD: f32 = 14.0;
 const GAP: f32 = 10.0;
 /// Space the floating dock covers at the bottom.
-const DOCK_ROOM: f32 = 76.0;
+const DOCK_ROOM: f32 = 12.0;
 
 /// Displayed values chase the real ones, so dials sweep instead of snapping.
 #[derive(Default)]
@@ -242,9 +242,12 @@ impl Brambler {
         let t = self.started.elapsed().as_secs_f32();
         // wide: three columns that fill the window; otherwise one scrolling stack
         let avail = self.win_h - TOPBAR - 12.0 - DOCK_ROOM;
-        let wide = self.win_w >= 1120.0 && avail >= 560.0;
-        let side_w = (self.win_w * 0.24).clamp(280.0, 380.0);
-        let center_w = if wide { self.win_w - 2.0 * PAD - 2.0 * side_w - 2.0 * GAP } else { self.win_w - 2.0 * PAD };
+        // the workspace list may take the left; Home then drops its own project panel
+        let docked = self.side_w() > 0.0;
+        let w = self.win_w - self.side_w();
+        let wide = w >= if docked { 860.0 } else { 1120.0 } && avail >= 560.0;
+        let side_w = (w * 0.24).clamp(250.0, 380.0);
+        let center_w = if wide { w - 2.0 * PAD - (if docked { 1.0 } else { 2.0 }) * side_w - (if docked { 1.0 } else { 2.0 }) * GAP } else { w - 2.0 * PAD };
         let host = if self.server.is_empty() { self.host.clone() } else { self.server.clone() };
 
         let mut agents: Vec<_> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
@@ -654,7 +657,12 @@ impl Brambler {
         let dials = |left: Div, mid: Div, right: Div| div().flex().flex_none().items_center().justify_between().child(left).child(mid).child(right);
         let body = if wide {
             let column = || div().flex().flex_col().gap(px(GAP)).h_full().min_h_0();
-            let left = column().w(px(side_w)).flex_none().child(projects.flex_1().min_h_0()).child(procs.flex_none()).child(feed.flex_none());
+            // with the workspace list docked, Home skips its own project list and left column
+            let (left, extra) = if docked {
+                (None, Some(procs.flex_none()))
+            } else {
+                (Some(column().w(px(side_w)).flex_none().child(projects.flex_1().min_h_0()).child(procs.flex_none()).child(feed.flex_none())), None)
+            };
             let center = column()
                 .flex_1()
                 .min_w_0()
@@ -663,8 +671,8 @@ impl Brambler {
                 .child(pack)
                 .child(bar)
                 .child(graph.flex_1().min_h_0());
-            let right = column().w(px(side_w)).flex_none().child(console.flex_1().min_h_0()).child(ports.h(px(ports_h)).flex_none());
-            div().size_full().flex().gap(px(GAP)).px(px(PAD)).pt(px(12.)).pb(px(DOCK_ROOM)).child(left).child(center).child(right).into_any_element()
+            let right = column().w(px(side_w)).flex_none().child(console.flex_1().min_h_0()).children(extra).child(ports.h(px(ports_h)).flex_none());
+            div().size_full().flex().gap(px(GAP)).px(px(PAD)).pt(px(12.)).pb(px(DOCK_ROOM)).children(left).child(center).child(right).into_any_element()
         } else {
             let tool = |d: Div| d.flex_1().min_w(px(280.)).h(px(238.));
             div()
