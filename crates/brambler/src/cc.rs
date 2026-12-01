@@ -3,6 +3,7 @@
 //! boxed permission prompt, ✻ status line and the > input box.
 
 use bramble_proto::{AgentKind, AgentStatus, Block, FileDiff, PlanItem, RunId, ToolState};
+use gpui_kit::component::input::Textarea;
 use gpui_kit::*;
 
 use crate::doc::{self, Inline, Mark, Md};
@@ -328,15 +329,6 @@ impl Brambler {
             now.saturating_sub(r.started_at)
         });
         let empty = self.draft.is_empty();
-        let input_text: StyledText = if empty {
-            let ph = if pending.is_some() { "↑↓ choose · ↵ or 1–9 answer · or type to tell it what to do instead" } else if working { "type to queue a message · esc interrupts" } else { "Try \"explain this repo\" or \"fix the failing test\"" };
-            StyledText::new(ph.to_string()).with_highlights([(0..ph.len(), HighlightStyle { color: Some(hs(FAINT)), ..Default::default() })])
-        } else {
-            let t = format!("{}█", self.draft);
-            let n = self.draft.len();
-            let len = t.len();
-            StyledText::new(t).with_highlights([(n..len, HighlightStyle { color: Some(alpha(FG, 0.7)), ..Default::default() })])
-        };
         let bottom = div()
             .flex_none()
             .px(px(20.))
@@ -353,7 +345,18 @@ impl Brambler {
                     .child(div().text_color(rgb(ORANGE)).child(format!("{activity}…")))
                     .child(div().text_color(rgb(FAINT)).child(format!("({}s · esc to interrupt)", elapsed.unwrap_or(0))))
             }))
-            .child(mono().flex().px(px(10.)).py(px(6.)).border_1().rounded(px(5.)).border_color(rgb(if empty { LINE } else { MUTED })).child(div().w(px(18.)).flex_none().text_color(rgb(MUTED)).child(">")).child(div().flex_1().min_w_0().text_color(rgb(FG)).child(input_text)))
+            .child(
+                mono()
+                    .flex()
+                    .items_start()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .rounded(px(5.))
+                    .border_color(rgb(if empty { LINE } else { MUTED }))
+                    .child(div().w(px(18.)).flex_none().text_color(rgb(MUTED)).child(">"))
+                    .child(div().flex_1().min_w_0().text_color(rgb(FG)).child(Textarea::new(&self.composer).appearance(false))),
+            )
             .child(
                 mono()
                     .flex()

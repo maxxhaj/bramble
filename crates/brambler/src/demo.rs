@@ -47,7 +47,6 @@ pub fn fill(s: &mut Brambler) {
         s.view = crate::View::Run(id);
     }
     s.scroll.scroll_to_bottom();
-    s.draft = std::env::var("BRAMBLER_DRAFT").unwrap_or_default();
     s.server = "demo".into();
     s.repos = vec![Repo {
         path: "/home/herd/work/bramble".into(),

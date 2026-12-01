@@ -220,16 +220,8 @@ impl Brambler {
 
     // ───────────────────────── composer ─────────────────────────
 
-    fn composer(&self, placeholder: &str, hint: &str, big: bool) -> Div {
+    fn composer(&self, _placeholder: &str, hint: &str, big: bool) -> Div {
         let empty = self.draft.is_empty();
-        let text: StyledText = if empty {
-            StyledText::new(placeholder.to_string()).with_highlights([(0..placeholder.len(), HighlightStyle { color: Some(hs(FAINT)), ..Default::default() })])
-        } else {
-            let t = format!("{}▎", self.draft);
-            let n = self.draft.len();
-            let len = t.len();
-            StyledText::new(t).with_highlights([(n..len, HighlightStyle { color: Some(hs(ACCENT)), ..Default::default() })])
-        };
         div()
             .w_full()
             .flex()
@@ -237,18 +229,17 @@ impl Brambler {
             .gap_2()
             .child(
                 div()
-                    .rounded(px(3.))
+                    .rounded(px(5.))
                     .bg(rgb(PANEL))
                     .border_1()
-                    .border_color(if empty { hs(LINE) } else { alpha(ACCENT, 0.45) })
+                    .border_color(if empty { hs(LINE) } else { alpha(ACCENT, 0.55) })
                     .px(px(14.))
-                    .py(px(if big { 14. } else { 10. }))
-                    .min_h(px(if big { 72. } else { 40. }))
-                    .font_family(SERIF)
-                    .text_size(px(if big { 17. } else { 15.5 }))
-                    .line_height(relative(1.55))
-                    .text_color(rgb(PROSE))
-                    .child(text),
+                    .py(px(if big { 12. } else { 8. }))
+                    .min_h(px(if big { 96. } else { 40. }))
+                    .font_family(MONO)
+                    .text_size(px(14.))
+                    .text_color(rgb(FG))
+                    .child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)),
             )
             .child(div().px_2().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(hint.to_string()))
     }
@@ -527,10 +518,23 @@ impl Brambler {
                 .border_b_1()
                 .border_color(rgb(LINE))
                 .child(div().flex().gap(px(10.)).child(small_caps("Terminals", MUTED)).child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{}", alive.len()))))
-                .child(keycap("new-shell", "new shell".into(), Some("⌘T".into()), false, false).on_click(cx.listener(|this, _, _, cx| {
-                    this.spawn_shell();
-                    cx.notify();
-                }))),
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child(keycap("new-shell", "shell".into(), Some("⌘T".into()), false, false).on_click(cx.listener(|this, _, _, cx| {
+                            this.spawn_shell();
+                            cx.notify();
+                        })))
+                        .child(keycap("new-claude", "claude".into(), Some("+".into()), false, false).on_click(cx.listener(|this, _, _, cx| {
+                            this.spawn_cli("claude");
+                            cx.notify();
+                        })))
+                        .child(keycap("new-agy", "agy".into(), Some("+".into()), false, false).on_click(cx.listener(|this, _, _, cx| {
+                            this.spawn_cli("agy");
+                            cx.notify();
+                        }))),
+                ),
         );
         if alive.is_empty() {
             pane = pane.child(div().px(px(16.)).py(px(6.)).text_color(rgb(FAINT)).child("no shells. ⌘T opens one on the VM."));
@@ -647,7 +651,39 @@ impl Brambler {
                 Some(r) => format!("↵ new task in {} · its own worktree, your checkout untouched until you merge", r.name),
                 None => "waiting for the repo list…".into(),
             };
-            return pane.px(px(28.)).pt(px(22.)).gap(px(10.)).child(small_caps("New task", MUTED)).child(self.composer("Describe the work.", &hint, true));
+            let kind = self.new_kind;
+            let chip = |id: &'static str, label: &'static str, on: bool, k: AgentKind, cx: &mut Context<Self>| {
+                keycap(id, label.into(), None, on, false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.new_kind = k;
+                    this.want_focus = Some(true);
+                    cx.notify();
+                }))
+            };
+            return pane
+                .px(px(28.))
+                .pt(px(22.))
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(small_caps("New task", MUTED))
+                        .child(div().flex().items_center().gap(px(6.)).child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).mr(px(4.)).child("agent")).child(chip("k-claude", "Claude", kind == AgentKind::Claude, AgentKind::Claude, cx)).child(chip("k-agy", "agy", kind == AgentKind::Agy, AgentKind::Agy, cx))),
+                )
+                .child(self.composer("", &hint, true))
+                .child(
+                    div()
+                        .mt(px(18.))
+                        .font_family(MONO)
+                        .text_size(px(11.5))
+                        .text_color(rgb(FAINT))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child("or open the real CLI in a terminal:  + claude  ·  + agy  (Terminals, left)")
+                        .child("⌘P processes   ⌘U services   ⌘O files   ⌘\\ hide the left pane"),
+                );
         };
         let info = self.runs.iter().find(|r| r.id == id);
         let blocks = self.blocks.get(&id);

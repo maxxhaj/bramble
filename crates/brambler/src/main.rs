@@ -68,7 +68,13 @@ struct Brambler {
     view: View,
     /// Collapsed-by-default rows (thinking, tool output) that the user opened.
     expanded: HashSet<(RunId, u32)>,
+    /// Mirror of the composer's text (kept in sync on every change).
     draft: String,
+    composer: Entity<gpui_kit::component::input::TextareaState>,
+    /// Focus to apply on the next render: Some(true) composer, Some(false) the app.
+    want_focus: Option<bool>,
+    new_kind: AgentKind,
+    placeholder: String,
     repo_pick: usize,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -106,6 +112,26 @@ impl Brambler {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let composer = cx.new(|cx| {
+            gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe the work.")
+        });
+        cx.subscribe_in(&composer, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, window, cx| {
+            use gpui_kit::component::input::InputEvent;
+            match ev {
+                InputEvent::Change => this.draft = st.read(cx).value().to_string(),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    this.draft = st.read(cx).value().to_string();
+                    if this.submit() {
+                        st.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.draft.clear();
+                    }
+                }
+                _ => {}
+            }
+            cx.notify();
+        })
+        .detach();
+        dark_theme(cx);
         let mut s = Self {
             host,
             net,
@@ -136,6 +162,10 @@ impl Brambler {
             view: View::Board,
             expanded: HashSet::new(),
             draft: String::new(),
+            composer,
+            want_focus: Some(true),
+            new_kind: AgentKind::Claude,
+            placeholder: String::new(),
             repo_pick: 0,
             scroll: ScrollHandle::new(),
             focus,
@@ -350,7 +380,8 @@ impl Brambler {
             self.open(id);
             self.scroll.scroll_to_bottom();
         }
-        self.draft.clear();
+        // runs and the new-task view type into the composer; terminals take raw keys
+        self.want_focus = Some(!matches!(v, View::Term(_)));
     }
 
     fn answer(&mut self, run: RunId, block: u32, option: u8) {
@@ -365,13 +396,22 @@ impl Brambler {
         self.blocks.get(&run)?.iter().enumerate().rev().find(|(_, b)| matches!(b, Block::Ask { answered: None, .. })).map(|(i, b)| (i as u32, b))
     }
 
-    fn submit(&mut self) {
+    /// Send what's in the composer. True when it was consumed (clear the box).
+    fn submit(&mut self) -> bool {
         let text = self.draft.trim().to_string();
         if text.is_empty() {
-            return;
+            // empty Enter on a waiting question answers it with the highlighted option
+            if let View::Run(run) = self.view {
+                if let Some((idx, _)) = self.pending_ask(run) {
+                    let s = self.ask_sel as u8;
+                    self.answer(run, idx, s);
+                    self.ask_sel = 0;
+                }
+            }
+            return false;
         }
         match self.view {
-            View::Term(_) => return, // a terminal has no composer; keys go straight to the shell
+            View::Term(_) => return false, // a terminal has no composer; keys go straight to the shell
             View::Run(run) => {
                 self.blocks.entry(run).or_default().push(Block::User { text: text.clone() }); // shown at once; the server's copy replaces by index
                 self.send(ClientMsg::Prompt { run, text });
@@ -383,20 +423,28 @@ impl Brambler {
                 match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
                     Some(repo) => {
                         let title: String = text.lines().next().unwrap_or("").chars().take(70).collect();
-                        self.send(ClientMsg::NewTask { repo, title, prompt: text, kind: AgentKind::Claude });
+                        self.send(ClientMsg::NewTask { repo, title, prompt: text, kind: self.new_kind });
+                        self.say(false, format!("starting a {} task…", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }));
                     }
                     None => {
                         self.say(true, "No repository known yet. Waiting for the server's repo list.".into());
-                        return;
+                        return false;
                     }
                 }
             }
         }
-        self.draft.clear();
+        true
     }
 
     fn task_action(&mut self, task: TaskId, action: TaskAction) {
         self.send(ClientMsg::TaskAction { task, action });
+    }
+
+    /// Open claude/agy as a real terminal session in the marked repo (the old bramble way).
+    pub(crate) fn spawn_cli(&mut self, cli: &str) {
+        self.set_mode(sys::Mode::Work);
+        let cwd = self.repos.get(self.repo_pick).map(|r| r.path.clone());
+        self.send(ClientMsg::Spawn { name: cli.into(), cwd, cmd: vec![cli.into()] });
     }
 
     fn spawn_shell(&mut self) {
@@ -447,6 +495,34 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
+        let typing = self.composer.focus_handle(cx).is_focused(window);
+        if typing {
+            // the composer edits text itself; we only take a few keys
+            match (k.key.as_str(), m.platform) {
+                ("escape", false) => {
+                    if let (View::Run(r), true) = (self.view, self.draft.is_empty()) {
+                        if self.runs.iter().any(|x| x.id == r && x.status == AgentStatus::Working) {
+                            self.send(ClientMsg::Interrupt { run: r });
+                            self.say(false, "interrupt sent".into());
+                        }
+                    }
+                    self.want_focus = Some(false);
+                }
+                ("up" | "down", false) if self.draft.is_empty() => {
+                    if let View::Run(r) = self.view {
+                        if self.run_key(r, ev) {
+                            cx.stop_propagation();
+                        }
+                    }
+                }
+                (_, true) if matches!(k.key.as_str(), "t" | "n" | "j" | "p" | "u" | "o" | "\\" | "." | "up" | "down") || (k.key.len() == 1 && k.key.as_bytes()[0].is_ascii_digit()) => {}
+                _ => return,
+            }
+            if !m.platform {
+                cx.notify();
+                return;
+            }
+        }
         if let View::Run(r) = self.view {
             if self.run_key(r, ev) {
                 cx.stop_propagation();
@@ -488,7 +564,7 @@ impl Brambler {
                                 data.extend_from_slice(b"\x1b[201~");
                                 self.send(ClientMsg::Input { session: id, data });
                             }
-                            _ => self.draft.push_str(&t),
+                            _ => {}
                         }
                     }
                 }
@@ -524,21 +600,19 @@ impl Brambler {
             }
         } else {
             match k.key.as_str() {
-                "enter" if m.shift => self.draft.push('\n'),
-                "enter" => self.submit(),
-                "backspace" => {
-                    self.draft.pop();
-                }
-                "up" | "down" if self.draft.is_empty() => self.step(k.key == "down"),
-                "escape" => {
-                    if !self.draft.is_empty() {
-                        self.draft.clear();
-                    } else {
-                        self.go(View::Board);
-                    }
-                }
+                "up" | "down" => self.step(k.key == "down"),
+                "escape" => self.go(View::Board),
+                "enter" => self.want_focus = Some(true),
                 _ => match k.key_char.as_deref() {
-                    Some(c) if !m.control && !c.chars().any(|c| c.is_control()) => self.draft.push_str(c),
+                    // a printable key while nothing is focused: jump into the composer
+                    Some(c) if !m.control && !c.chars().any(|c| c.is_control()) && !matches!(self.view, View::Term(_)) => {
+                        let c = c.to_string();
+                        self.composer.update(cx, |st, cx| {
+                            let v = format!("{}{}", st.value(), c);
+                            st.set_value(v, window, cx);
+                            st.focus(window, cx);
+                        });
+                    }
                     _ => return,
                 },
             }
@@ -551,6 +625,23 @@ impl Brambler {
 impl Render for Brambler {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.win_w = f32::from(window.viewport_size().width);
+        let ph = match self.view {
+            View::Run(r) if self.pending_ask(r).is_some() => "↑↓ choose · ↵ or 1–9 answers · or type what to do instead".to_string(),
+            View::Run(r) if self.runs.iter().any(|x| x.id == r && x.status == AgentStatus::Working) => "type to queue a message · esc interrupts".to_string(),
+            View::Run(_) => "Reply…  (↵ send · ⇧↵ newline)".to_string(),
+            _ => format!("Describe the work for {}…  (↵ starts it in its own worktree)", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }),
+        };
+        if ph != self.placeholder {
+            self.placeholder = ph.clone();
+            self.composer.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
+        }
+        if let Some(c) = self.want_focus.take() {
+            if c && self.mode == sys::Mode::Work && !matches!(self.view, View::Term(_)) {
+                self.composer.update(cx, |s, cx| s.focus(window, cx));
+            } else {
+                window.focus(&self.focus, cx);
+            }
+        }
         if let View::Term(id) = self.view {
             self.fit_terminal(window, id);
         }
@@ -590,6 +681,26 @@ impl Render for Brambler {
             .child(body);
         root
     }
+}
+
+/// The text widgets' theme: Caelestia dark, same tokens as the rest of the app.
+fn dark_theme(cx: &mut App) {
+    use gpui_kit::component::theme::{Theme, ThemeMode};
+    Theme::change(ThemeMode::Dark, None, cx);
+    let t = Theme::global_mut(cx);
+    let c = |v: u32| -> Hsla { rgb(v).into() };
+    let mut sel: Hsla = rgb(0x9bd0cc).into();
+    sel.a = 0.28;
+    t.colors.background = c(0x0e1514);
+    t.colors.foreground = c(0xdce8e6);
+    t.colors.caret = c(0x9bd0cc);
+    t.colors.selection = sel;
+    t.colors.muted_foreground = c(0x6d7876);
+    t.colors.input = c(0x242e2d);
+    t.colors.border = c(0x242e2d);
+    t.colors.ring = c(0x9bd0cc);
+    t.colors.primary = c(0x9bd0cc);
+    t.colors.accent = c(0x192120);
 }
 
 fn main() {
