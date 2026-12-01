@@ -9,16 +9,31 @@ use bramble_proto::ServerMsg;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-/// Only known servers, never an arbitrary command.
-fn command(server: &str) -> Option<(&'static str, &'static [&'static str])> {
-    Some(match server {
-        "rust-analyzer" => ("rust-analyzer", &[]),
-        "pyright" => ("pyright-langserver", &["--stdio"]),
-        "typescript" => ("typescript-language-server", &["--stdio"]),
-        "gopls" => ("gopls", &[]),
-        "clangd" => ("clangd", &[]),
+/// Only known servers, never an arbitrary command. The same raw stdio
+/// bridge carries three protocols, picked by the name:
+/// - LSP (language servers): `rust-analyzer`, `pyright`, ...
+/// - DAP (debug adapters, Content-Length framed like LSP): `dap:gdb`
+///   (C/C++/Rust, gdb's built-in DAP), `dap:python` (debugpy). lldb-dap
+///   is left out: Ubuntu's lldb-18 hangs on `run` on this aarch64 VM.
+/// - ACP (Agent Client Protocol, newline-delimited JSON-RPC, official
+///   logins only): `acp:claude` (claude-agent-acp), `acp:agy` (Antigravity), `acp:gemini`
+///   (needs its own Google login; agy is the logged-in one on bramble)
+pub fn command(server: &str) -> Option<(String, Vec<String>)> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let (bin, args): (String, &[&str]) = match server {
+        "rust-analyzer" => ("rust-analyzer".into(), &[]),
+        "pyright" => ("pyright-langserver".into(), &["--stdio"]),
+        "typescript" => ("typescript-language-server".into(), &["--stdio"]),
+        "gopls" => ("gopls".into(), &[]),
+        "clangd" => ("clangd".into(), &[]),
+        "dap:gdb" => ("gdb".into(), &["-q", "-i", "dap"]),
+        "dap:python" => (format!("{home}/.local/share/bramble/venv/bin/python"), &["-m", "debugpy.adapter"]),
+        "acp:claude" => ("claude-agent-acp".into(), &[]),
+        "acp:gemini" => ("gemini".into(), &["--acp"]),
+        "acp:agy" => ("agy".into(), &["acp"]),
         _ => return None,
-    })
+    };
+    Some((bin, args.iter().map(|a| a.to_string()).collect()))
 }
 
 fn root(dir: &str) -> Result<PathBuf> {
@@ -45,10 +60,10 @@ pub fn start(
     tx: mpsc::Sender<ServerMsg>,
 ) -> Result<mpsc::Sender<Vec<u8>>> {
     let (bin, args) =
-        command(server).with_context(|| format!("unknown language server {server:?}"))?;
+        command(server).with_context(|| format!("unknown server {server:?}"))?;
     let root = root(dir)?;
-    let mut child = tokio::process::Command::new(bin)
-        .args(args)
+    let mut child = tokio::process::Command::new(&bin)
+        .args(&args)
         .current_dir(&root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

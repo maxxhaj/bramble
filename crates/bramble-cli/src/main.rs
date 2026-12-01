@@ -426,6 +426,45 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // pipe ROOT SERVER  raw stdio through the bridge (LSP / dap:* / acp:*): drive it from a script
+        "pipe" => {
+            let root = args.get(1).cloned().unwrap_or_default();
+            write_msg(&mut w, &ClientMsg::LspStart { id: 1, root, server: args.get(2).cloned().unwrap_or_default() }).await?;
+            let (in_tx, mut in_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut stdin = tokio::io::stdin();
+                let mut buf = vec![0u8; 65536];
+                while let Ok(n) = stdin.read(&mut buf).await {
+                    if n == 0 || in_tx.send(buf[..n].to_vec()).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut out = tokio::io::stdout();
+            loop {
+                tokio::select! {
+                    d = in_rx.recv() => match d {
+                        Some(data) => write_msg(&mut w, &ClientMsg::LspIn { id: 1, data }).await?,
+                        None => { write_msg(&mut w, &ClientMsg::LspStop { id: 1 }).await?; return Ok(()); }
+                    },
+                    m = read_msg(&mut r) => match m? {
+                        Some(ServerMsg::LspOut { data, .. }) => {
+                            use tokio::io::AsyncWriteExt;
+                            out.write_all(&data).await?;
+                            out.flush().await?;
+                        }
+                        Some(ServerMsg::LspExit { code, stderr_tail, .. }) => {
+                            eprintln!("exited {code:?}: {}", stderr_tail.trim());
+                            return Ok(());
+                        }
+                        Some(ServerMsg::Error(e)) => bail!("{e}"),
+                        None => bail!("disconnected"),
+                        _ => {}
+                    },
+                }
+            }
+        }
         // tmux NAME        attach a tmux session as a bramble session, print its id
         "tmux" if args.len() > 1 => {
             write_msg(&mut w, &ClientMsg::AttachTmux { name: args[1].clone() }).await?;
