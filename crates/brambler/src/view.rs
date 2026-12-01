@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use crate::doc::{self, Inline, Mark, Md};
 use crate::{Brambler, Conn, View};
+use bramble_proto::VERSION;
 
 pub const BG: u32 = 0x0e0f13;
 pub const FG: u32 = 0xd8dae0;
@@ -22,8 +23,12 @@ const AMBER: u32 = 0xf5c46b;
 const RED: u32 = 0xff6b81;
 const SERIF: &str = "Charter";
 const MONO: &str = "Menlo";
-const COL: f32 = 700.0; // reading measure
-const INSET: f32 = 44.0; // clears the traffic lights
+const COL: f32 = 720.0; // reading measure
+pub const LEFT: f32 = 640.0; // width of the left pane
+pub const TOPBAR: f32 = 34.0;
+pub const STATUS: f32 = 22.0;
+pub const TERM_HEAD: f32 = 44.0;
+pub const PAD: f32 = 12.0;
 
 fn hs(c: u32) -> Hsla {
     rgb(c).into()
@@ -116,27 +121,81 @@ fn markdown(src: &str) -> Div {
     col
 }
 
-fn pill(id: impl Into<ElementId>, label: String, hint: Option<String>, accent: bool, danger: bool) -> Stateful<Div> {
+/// A small square key, not a pill: the number you can press, then what it does.
+fn keycap(id: impl Into<ElementId>, label: String, key: Option<String>, primary: bool, danger: bool) -> Stateful<Div> {
     let mut d = div()
         .id(id)
         .flex()
         .items_center()
-        .gap_2()
-        .px(px(14.))
-        .py(px(6.))
-        .rounded_full()
+        .gap(px(6.))
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(2.))
         .border_1()
-        .border_color(if accent { alpha(ACCENT, 0.6) } else { hs(LINE) })
-        .bg(if accent { alpha(ACCENT, 0.12) } else { alpha(PANEL, 1.0) })
-        .text_size(px(13.))
+        .border_color(if primary { alpha(ACCENT, 0.75) } else { hs(FAINT) })
+        .font_family(MONO)
+        .text_size(px(11.5))
         .text_color(rgb(FG))
         .cursor_pointer()
-        .hover(move |d| d.border_color(rgb(if danger { RED } else { ACCENT })).bg(alpha(if danger { RED } else { ACCENT }, 0.14)))
-        .child(label);
-    if let Some(h) = hint {
-        d = d.child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(h));
+        .hover(move |d| d.bg(alpha(if danger { RED } else { ACCENT }, 0.16)));
+    if let Some(k) = key {
+        d = d.child(div().text_color(rgb(MUTED)).child(k));
     }
-    d
+    d.child(label)
+}
+
+pub(crate) struct Item {
+    pub run: Option<RunId>,
+    pub tag: String,
+    pub title: String,
+    pub sub: String,
+    pub lane: usize,
+    pub status: AgentStatus,
+    pub activity: String,
+    pub stats: Option<(u32, u32, u32)>,
+    pub cost: f32,
+}
+
+fn human_bytes(b: u64) -> String {
+    format!("{:.1}G", b as f64 / 1e9)
+}
+
+fn uptime(s: u64) -> String {
+    if s >= 86400 { format!("{}d{}h", s / 86400, s % 86400 / 3600) } else { format!("{}h{}m", s / 3600, s % 3600 / 60) }
+}
+
+fn meter(label: &str, frac: f32, text: String) -> Div {
+    let f = frac.clamp(0.0, 1.0);
+    let c = if f > 0.9 { RED } else if f > 0.7 { AMBER } else { 0x8a90a0 };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().text_color(rgb(FAINT)).child(label.to_string()))
+        .child(div().w(px(36.)).h(px(4.)).bg(rgb(LINE)).child(div().h_full().w(px(36. * f)).bg(rgb(c))))
+        .child(div().text_color(rgb(MUTED)).child(text))
+}
+
+fn th(w: Option<f32>, text: &str) -> Div {
+    let d = div().text_size(px(10.)).text_color(rgb(FAINT)).child(text.to_uppercase());
+    match w {
+        Some(w) => d.w(px(w)).flex_none(),
+        None => d.flex_1(),
+    }
+}
+
+fn section(name: &str, note: String) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(26.))
+        .px(px(14.))
+        .mt(px(10.))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .child(small_caps(name, MUTED))
+        .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(note))
 }
 
 impl Brambler {
@@ -195,15 +254,15 @@ impl Brambler {
             .gap_2()
             .child(
                 div()
-                    .rounded(px(16.))
+                    .rounded(px(3.))
                     .bg(rgb(PANEL))
                     .border_1()
                     .border_color(if empty { hs(LINE) } else { alpha(ACCENT, 0.45) })
-                    .px(px(20.))
-                    .py(px(if big { 18. } else { 14. }))
-                    .min_h(px(if big { 84. } else { 48. }))
+                    .px(px(14.))
+                    .py(px(if big { 14. } else { 10. }))
+                    .min_h(px(if big { 72. } else { 40. }))
                     .font_family(SERIF)
-                    .text_size(px(if big { 19. } else { 16. }))
+                    .text_size(px(if big { 17. } else { 15.5 }))
                     .line_height(relative(1.55))
                     .text_color(rgb(PROSE))
                     .child(text),
@@ -211,26 +270,17 @@ impl Brambler {
             .child(div().px_2().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(hint.to_string()))
     }
 
-    // ───────────────────────── board ─────────────────────────
+    // ───────────────────────── workbench ─────────────────────────
 
-    pub(crate) fn board(&self, cx: &mut Context<Self>) -> AnyElement {
-        struct Item {
-            run: Option<RunId>,
-            title: String,
-            sub: String,
-            lane: usize,
-            status: AgentStatus,
-            activity: String,
-            stats: Option<(u32, u32, u32)>,
-            cost: f32,
-        }
+    pub(crate) fn items(&self) -> Vec<Item> {
         let mut items: Vec<Item> = Vec::new();
         for t in &self.tasks {
             let lead = t.runs.first().and_then(|id| self.runs.iter().find(|r| r.id == *id));
             items.push(Item {
                 run: lead.map(|r| r.id),
+                tag: format!("t{}", t.id),
                 title: t.title.clone(),
-                sub: format!("{} · {}", t.repo, t.branch),
+                sub: format!("{}:{}", t.repo.rsplit('/').next().unwrap_or(""), t.branch),
                 lane: match t.state {
                     TaskState::NeedsYou => 0,
                     TaskState::Working => 1,
@@ -246,6 +296,7 @@ impl Brambler {
         for r in self.runs.iter().filter(|r| r.task.is_none()) {
             items.push(Item {
                 run: Some(r.id),
+                tag: format!("r{}", r.id),
                 title: r.title.clone(),
                 sub: r.cwd.rsplit('/').next().unwrap_or("").to_string(),
                 lane: match r.status {
@@ -259,178 +310,279 @@ impl Brambler {
                 cost: r.cost_usd,
             });
         }
-        let need = items.iter().filter(|i| i.lane == 0).count();
-        let work = items.iter().filter(|i| i.lane == 1).count();
-        let (dot, line) = self.conn_line();
-        let summary = match (need, work) {
-            (0, 0) => String::new(),
-            (n, 0) => format!("{n} need you"),
-            (0, w) => format!("{w} working"),
-            (n, w) => format!("{n} need you · {w} working"),
-        };
+        items.sort_by_key(|i| i.lane); // stable: attention first
+        items
+    }
 
-        let repo = self.repos.get(self.repo_pick);
-        let hint = match repo {
-            Some(r) => format!("↵ new task in {} (its own worktree)   ⇧↵ newline", r.name),
-            None => "waiting for the repo list…".into(),
-        };
-        let mut lanes = div().flex().flex_col().gap(px(30.));
-        for (lane, (name, color)) in [("Needs you", RED), ("Working", AMBER), ("Review", ACCENT), ("Done", MUTED)].into_iter().enumerate().map(|(i, x)| (i, x)) {
-            let here: Vec<&Item> = items.iter().filter(|i| i.lane == lane).collect();
-            if here.is_empty() {
-                continue;
-            }
-            let mut rows = div().flex().flex_col();
-            for (n, it) in here.iter().enumerate() {
-                let run = it.run;
-                let mut row = div()
-                    .id(ElementId::Name(format!("item{lane}-{n}").into()))
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .py(px(14.))
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(r) = run {
-                            this.go(View::Run(r));
-                            cx.notify();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(status_color(it.status))))
-                            .child(div().flex_1().truncate().font_family(SERIF).text_size(px(18.)).text_color(rgb(0xece8e0)).child(it.title.clone()))
-                            .children(it.stats.map(|(a, r, f)| {
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .font_family(MONO)
-                                    .text_size(px(12.))
-                                    .children((a > 0).then(|| div().text_color(rgb(GREEN)).child(format!("+{a}"))))
-                                    .children((r > 0).then(|| div().text_color(rgb(RED)).child(format!("−{r}"))))
-                                    .child(div().text_color(rgb(FAINT)).child(format!("{f} file{}", if f == 1 { "" } else { "s" })))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .pl(px(19.))
-                            .flex()
-                            .gap_2()
-                            .font_family(MONO)
-                            .text_size(px(12.))
-                            .text_color(rgb(MUTED))
-                            .child(it.sub.clone())
-                            .children((!it.activity.is_empty()).then(|| div().text_color(rgb(AMBER)).child(format!("· {}", it.activity))))
-                            .children((it.cost > 0.0).then(|| div().text_color(rgb(FAINT)).child(format!("· ${:.2}", it.cost)))),
-                    );
-                // The question itself, answerable here.
-                if let Some((idx, Block::Ask { title, detail, options, .. })) = run.and_then(|r| self.pending_ask(r)) {
-                    let r = run.unwrap();
-                    let mut btns = div().flex().gap_2().pt_1();
-                    for (k, o) in options.iter().enumerate() {
-                        let deny = matches!(o.to_lowercase().as_str(), "deny" | "reject" | "no");
-                        btns = btns.child(
-                            pill(ElementId::Name(format!("ask{r}-{k}").into()), o.clone(), (lane == 0 && n == 0 && k < 9).then(|| format!("⌘{}", k + 1)), k == 0, deny).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.answer(r, idx, k as u8);
-                                    cx.notify();
-                                }),
-                            ),
-                        );
-                    }
-                    row = row.child(
-                        div()
-                            .ml(px(19.))
-                            .mt_1()
-                            .pl_4()
-                            .border_l_2()
-                            .border_color(alpha(RED, 0.7))
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().font_family(SERIF).text_size(px(16.)).text_color(rgb(PROSE)).child(title.clone()))
-                            .child(div().font_family(MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(detail.clone()))
-                            .child(btns),
-                    );
-                }
-                rows = rows.child(row);
-            }
-            lanes = lanes.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().flex().items_center().gap_2().child(div().size(px(6.)).rounded_full().bg(rgb(color))).child(small_caps(name, MUTED)).child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{}", here.len()))))
-                    .child(rows),
-            );
-        }
+    /// Selectable rows in the order the left pane shows them.
+    pub(crate) fn order(&self) -> Vec<View> {
+        let mut v: Vec<View> = self.items().iter().filter_map(|i| i.run).map(View::Run).collect();
+        v.extend(self.sessions.iter().filter(|s| s.alive).map(|s| View::Term(s.id)));
+        v
+    }
 
-        let empty = items.is_empty();
-        let empty_note = match &self.conn {
-            Conn::Online => "Nothing is running. Describe something above and bramble will give it its own worktree.".to_string(),
-            Conn::Connecting => format!("Reaching {}…", self.host),
-            Conn::Lost(_) => format!("Lost the connection to {}. Reconnecting; anything already running keeps going there.", self.host),
-        };
-
+    pub(crate) fn workbench(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .size_full()
             .flex()
             .flex_col()
+            .child(self.topbar())
+            .child(div().flex_1().min_h_0().flex().child(self.left(cx)).child(self.right(cx)))
             .child(
                 div()
                     .flex_none()
-                    .window_control_area(WindowControlArea::Drag)
-                    .pt(px(INSET))
-                    .px(px(56.))
-                    .pb(px(20.))
-                    .child(div().max_w(px(880.)).flex().items_end().justify_between().child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().font_family(SERIF).italic().text_size(px(34.)).text_color(rgb(ACCENT)).child("bramble"))
-                            .child(div().flex().items_center().gap_2().text_size(px(12.)).text_color(rgb(MUTED)).child(div().size(px(6.)).rounded_full().bg(rgb(dot))).child(line)),
-                    ).child(div().font_family(SERIF).italic().text_size(px(15.)).text_color(rgb(MUTED)).child(summary))),
-            )
-            .child(
-                div().id("board-scroll").flex_1().min_h_0().overflow_y_scroll().px(px(56.)).pb(px(40.)).child(
-                    div()
-                        .max_w(px(880.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(34.))
-                        .child(
-                            div()
-                                .id("repo-chip-row")
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(small_caps("Start something", MUTED))
-                                .child(self.composer("What should we work on?", &hint, true))
-                                .children((self.repos.len() > 1).then(|| {
-                                    pill("repo-next", format!("in {}", repo.map_or("…", |r| r.name.as_str())), Some("change".into()), false, false)
-                                        .w(px(190.))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.repo_pick = (this.repo_pick + 1) % this.repos.len().max(1);
-                                            cx.notify();
-                                        }))
-                                })),
-                        )
-                        .child(if empty { div().font_family(SERIF).italic().text_size(px(16.)).line_height(relative(1.6)).text_color(rgb(MUTED)).child(empty_note) } else { lanes }),
-                ),
+                    .h(px(STATUS))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .font_family(MONO)
+                    .text_size(px(10.5))
+                    .text_color(rgb(FAINT))
+                    .child(if matches!(self.view, View::Term(_)) { "every key goes to the shell   ⌘↑↓ switch   ⌘T new shell   ⌘C copy   ⌘V paste   wheel scrolls history" } else { "↑↓ select   ↵ send   ⇧↵ newline   1–9 answer   ⌘. interrupt   ⌘T new shell   esc clear" })
+                    .child(format!("proto v{}", VERSION)),
             )
             .into_any_element()
     }
 
-    // ───────────────────────── run ─────────────────────────
+    fn topbar(&self) -> Div {
+        let (dot, line) = self.conn_line();
+        let items = self.items();
+        let need = items.iter().filter(|i| i.lane == 0).count();
+        let work = items.iter().filter(|i| i.lane == 1).count();
+        let mut v = div().flex().items_center().gap(px(18.));
+        match &self.machine {
+            Some(m) => {
+                let mem = m.mem_used as f32 / m.mem_total.max(1) as f32;
+                let disk = m.disk_used as f32 / m.disk_total.max(1) as f32;
+                v = v
+                    .child(meter("cpu", m.cpu, format!("{:.0}%", m.cpu * 100.0)))
+                    .child(meter("mem", mem, format!("{}/{}", human_bytes(m.mem_used), human_bytes(m.mem_total))))
+                    .child(meter("dsk", disk, format!("{}/{}", human_bytes(m.disk_used), human_bytes(m.disk_total))))
+                    .child(div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("load")).child(div().text_color(rgb(MUTED)).child(format!("{:.2}", m.load1))))
+                    .child(div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("up")).child(div().text_color(rgb(MUTED)).child(uptime(m.uptime_s))));
+            }
+            None => v = v.child(div().text_color(rgb(FAINT)).child("no vitals yet")),
+        }
+        div()
+            .flex_none()
+            .window_control_area(WindowControlArea::Drag)
+            .h(px(TOPBAR))
+            .pl(px(84.))
+            .pr(px(14.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .font_family(MONO)
+            .text_size(px(11.5))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(div().font_weight(FontWeight::BOLD).text_color(rgb(ACCENT)).child("bramble"))
+                    .child(div().flex().items_center().gap(px(6.)).text_color(rgb(MUTED)).child(div().size(px(6.)).bg(rgb(dot))).child(line)),
+            )
+            .child(v)
+            .child(div().text_color(rgb(if need > 0 { RED } else { MUTED })).child(match (need, work) {
+                (0, 0) => "idle".to_string(),
+                (n, 0) => format!("{n} need you"),
+                (0, w) => format!("{w} working"),
+                (n, w) => format!("{n} need you · {w} working"),
+            }))
+    }
 
-    pub(crate) fn run_view(&self, id: RunId, cx: &mut Context<Self>) -> AnyElement {
+    fn left(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let items = self.items();
+        let mut pane = div().id("left").w(px(LEFT)).flex_none().h_full().overflow_y_scroll().border_r_1().border_color(rgb(LINE)).pb(px(20.)).font_family(MONO).text_size(px(12.));
+
+        // ── work
+        pane = pane.child(section("Work", format!("{} tasks & runs", items.len())));
+        pane = pane.child(
+            div().flex().items_center().h(px(20.)).pl(px(16.)).pr(px(14.)).gap(px(8.)).child(th(Some(14.), "")).child(th(Some(34.), "id")).child(th(None, "title")).child(th(Some(160.), "doing")).child(th(Some(86.), "diff")).child(th(Some(40.), "$")),
+        );
+        if items.is_empty() {
+            pane = pane.child(div().px(px(16.)).py(px(8.)).text_color(rgb(FAINT)).child(match &self.conn {
+                Conn::Online => "no tasks or runs. Describe one on the right.".to_string(),
+                Conn::Connecting => format!("reaching {}…", self.host),
+                Conn::Lost(_) => format!("lost {}; reconnecting. Work there continues.", self.host),
+            }));
+        }
+        for (n, it) in items.iter().enumerate() {
+            let run = it.run;
+            let sel = run.is_some() && self.view == View::Run(run.unwrap());
+            let mut row = div()
+                .id(ElementId::Name(format!("w{n}").into()))
+                .flex()
+                .flex_col()
+                .cursor_pointer()
+                .border_l_2()
+                .border_color(if sel { rgb(ACCENT) } else { alpha(BG, 0.0).into() })
+                .bg(if sel { alpha(PANEL_HI, 1.0) } else { alpha(BG, 0.0) })
+                .hover(|d| d.bg(rgb(PANEL)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(r) = run {
+                        this.go(View::Run(r));
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(26.))
+                        .pl(px(14.))
+                        .pr(px(14.))
+                        .gap(px(8.))
+                        .child(div().w(px(14.)).flex_none().text_size(px(9.)).text_color(rgb(status_color(it.status))).child("■"))
+                        .child(div().w(px(34.)).flex_none().text_color(rgb(FAINT)).child(it.tag.clone()))
+                        .child(div().flex_1().truncate().text_color(rgb(if sel { 0xf1ede6 } else { FG })).child(it.title.clone()))
+                        .child(div().w(px(160.)).flex_none().truncate().text_color(rgb(if it.status == AgentStatus::NeedsYou { RED } else { AMBER })).child(it.activity.clone()))
+                        .child(
+                            div().w(px(86.)).flex_none().flex().gap(px(6.)).justify_end().children(it.stats.map(|(a, r, _)| {
+                                div().flex().gap(px(6.)).children((a > 0).then(|| div().text_color(rgb(GREEN)).child(format!("+{a}")))).children((r > 0).then(|| div().text_color(rgb(RED)).child(format!("−{r}"))))
+                            })),
+                        )
+                        .child(div().w(px(40.)).flex_none().text_color(rgb(FAINT)).flex().justify_end().child(if it.cost > 0.0 { format!("{:.2}", it.cost) } else { String::new() })),
+                );
+            if let Some((idx, Block::Ask { title, options, .. })) = run.and_then(|r| self.pending_ask(r)) {
+                let r = run.unwrap();
+                let mut keys = div().flex().items_center().gap(px(6.)).pl(px(70.)).pb(px(7.));
+                keys = keys.child(div().max_w(px(220.)).truncate().text_color(rgb(0xffa3b0)).child(format!("? {title}")));
+                for (k, o) in options.iter().enumerate() {
+                    let deny = matches!(o.to_lowercase().as_str(), "deny" | "reject" | "no");
+                    keys = keys.child(keycap(ElementId::Name(format!("ak{r}-{k}").into()), o.clone(), (k < 9).then(|| format!("{}", k + 1)), k == 0, deny).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.answer(r, idx, k as u8);
+                        cx.notify();
+                    })));
+                }
+                row = row.child(keys);
+            }
+            pane = pane.child(row);
+        }
+
+        // ── terminals: real shells on the VM
+        let alive: Vec<&bramble_proto::SessionInfo> = self.sessions.iter().filter(|s| s.alive).collect();
+        pane = pane.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(26.))
+                .px(px(14.))
+                .mt(px(10.))
+                .border_b_1()
+                .border_color(rgb(LINE))
+                .child(div().flex().gap(px(10.)).child(small_caps("Terminals", MUTED)).child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{}", alive.len()))))
+                .child(keycap("new-shell", "new shell".into(), Some("⌘T".into()), false, false).on_click(cx.listener(|this, _, _, cx| {
+                    this.spawn_shell();
+                    cx.notify();
+                }))),
+        );
+        if alive.is_empty() {
+            pane = pane.child(div().px(px(16.)).py(px(6.)).text_color(rgb(FAINT)).child("no shells. ⌘T opens one on the VM."));
+        }
+        for s in alive {
+            let id = s.id;
+            let sel = self.view == View::Term(id);
+            let c = if s.status == AgentStatus::Unknown { 0x5aa66f } else { status_color(s.status) };
+            let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.cwd.replace("/home/herd", "~"));
+            pane = pane.child(
+                div()
+                    .id(ElementId::Name(format!("tm{id}").into()))
+                    .flex()
+                    .items_center()
+                    .h(px(24.))
+                    .pl(px(14.))
+                    .pr(px(14.))
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .border_l_2()
+                    .border_color(if sel { rgb(ACCENT) } else { alpha(BG, 0.0).into() })
+                    .bg(if sel { alpha(PANEL_HI, 1.0) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.go(View::Term(id));
+                        cx.notify();
+                    }))
+                    .child(div().w(px(14.)).flex_none().text_size(px(9.)).text_color(rgb(c)).child("■"))
+                    .child(div().w(px(34.)).flex_none().text_color(rgb(FAINT)).child(format!("s{id}")))
+                    .child(div().w(px(80.)).flex_none().truncate().text_color(rgb(if sel { 0xf1ede6 } else { FG })).child(s.name.clone()))
+                    .child(div().flex_1().truncate().text_color(rgb(MUTED)).child(title))
+                    .child(div().w(px(64.)).flex_none().text_color(rgb(FAINT)).flex().justify_end().child(format!("{}×{}", s.cols, s.rows))),
+            );
+        }
+
+        // ── repos
+        let shown = self.repos.len().min(9);
+        pane = pane.child(section("Repos", format!("{} on {}  ·  ↵ starts a task in the marked one", self.repos.len(), self.host)));
+        for (n, r) in self.repos.iter().take(shown).enumerate() {
+            let picked = n == self.repo_pick;
+            pane = pane.child(
+                div()
+                    .id(ElementId::Name(format!("rp{n}").into()))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .pl(px(14.))
+                    .pr(px(14.))
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.repo_pick = n;
+                        cx.notify();
+                    }))
+                    .child(div().w(px(14.)).flex_none().text_color(rgb(ACCENT)).child(if picked { "▸" } else { "" }))
+                    .child(div().w(px(150.)).flex_none().truncate().text_color(rgb(if picked { 0xf1ede6 } else { FG })).child(r.name.clone()))
+                    .child(div().w(px(96.)).flex_none().truncate().text_color(rgb(MUTED)).child(r.branch.clone()))
+                    .child(div().w(px(34.)).flex_none().text_color(rgb(AMBER)).child(if r.dirty > 0 { format!("±{}", r.dirty) } else { String::new() }))
+                    .child(div().w(px(46.)).flex_none().text_color(rgb(FAINT)).child(if r.ahead + r.behind > 0 { format!("↑{}↓{}", r.ahead, r.behind) } else { String::new() }))
+                    .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(r.last_commit.clone())),
+            );
+        }
+        if self.repos.len() > shown {
+            pane = pane.child(div().pl(px(36.)).h(px(20.)).text_color(rgb(FAINT)).child(format!("+{} more", self.repos.len() - shown)));
+        }
+
+        // ── ports
+        pane = pane.child(section("Listening", format!("{}", self.ports.len())));
+        for p in self.ports.iter().take(10) {
+            pane = pane.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .pl(px(36.))
+                    .pr(px(14.))
+                    .gap(px(8.))
+                    .child(div().w(px(54.)).flex_none().text_color(rgb(FG)).child(format!(":{}", p.port)))
+                    .child(div().w(px(110.)).flex_none().truncate().text_color(rgb(MUTED)).child(p.process.clone()))
+                    .child(div().w(px(44.)).flex_none().text_color(rgb(if p.local_only { FAINT } else { AMBER })).child(if p.local_only { "local" } else { "open" }))
+                    .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(p.cwd.clone())),
+            );
+        }
+        pane
+    }
+
+    fn right(&self, cx: &mut Context<Self>) -> Div {
+        if let View::Term(id) = self.view {
+            return self.terminal_pane(id, cx);
+        }
+        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let View::Run(id) = self.view else {
+            let repo = self.repos.get(self.repo_pick);
+            let hint = match repo {
+                Some(r) => format!("↵ new task in {} · its own worktree, your checkout untouched until you merge", r.name),
+                None => "waiting for the repo list…".into(),
+            };
+            return pane.px(px(28.)).pt(px(22.)).gap(px(10.)).child(small_caps("New task", MUTED)).child(self.composer("Describe the work.", &hint, true));
+        };
         let info = self.runs.iter().find(|r| r.id == id);
         let blocks = self.blocks.get(&id);
         let title = info.map_or("Run".to_string(), |r| r.title.clone());
@@ -444,10 +596,9 @@ impl Brambler {
                 AgentStatus::Unknown => String::new(),
             },
         };
-        let meta = info.map(|r| format!("{} · {}", r.model, r.cwd.rsplit('/').next().unwrap_or(""))).unwrap_or_default();
-        let cost = info.filter(|r| r.cost_usd > 0.0).map(|r| format!("${:.2}", r.cost_usd)).unwrap_or_default();
+        let meta = info.map(|r| format!("{} · {} · {}", r.model, r.cwd.replace("/home/herd", "~"), if r.cost_usd > 0.0 { format!("${:.2}", r.cost_usd) } else { "$0".into() })).unwrap_or_default();
 
-        let mut flow = div().w_full().max_w(px(COL)).mx_auto().flex().flex_col().gap(px(14.)).pt_4().pb(px(28.));
+        let mut flow = div().w_full().max_w(px(COL)).flex().flex_col().gap(px(14.)).pt(px(14.)).pb(px(24.));
         match blocks {
             None => {
                 flow = flow.child(div().font_family(SERIF).italic().text_color(rgb(MUTED)).child(match &self.conn {
@@ -466,81 +617,56 @@ impl Brambler {
             }
         }
 
-        // The plan stays in view, quietly, above the page.
         let plan = blocks.and_then(|v| v.iter().rev().find_map(|b| if let Block::Plan { items } = b { Some(items) } else { None }));
         let mut plan_el = div();
         if let Some(items) = plan {
             let done = items.iter().filter(|p| p.state == "completed").count();
-            let mut l = div().w_full().max_w(px(COL)).mx_auto().flex().flex_col().gap(px(3.)).py_2().border_y_1().border_color(rgb(LINE));
+            let mut l = div().flex().flex_col().gap(px(2.)).py(px(8.)).border_b_1().border_color(rgb(LINE)).font_family(MONO).text_size(px(11.5));
             l = l.child(div().flex().gap_2().child(small_caps("Plan", MUTED)).child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{done}/{}", items.len()))));
             for p in items {
                 let (g, c) = match p.state.as_str() {
-                    "completed" => ("●", GREEN),
-                    "in_progress" => ("◐", AMBER),
-                    _ => ("○", FAINT),
+                    "completed" => ("■", GREEN),
+                    "in_progress" => ("▶", AMBER),
+                    _ => ("□", FAINT),
                 };
-                let mut t = div().flex_1().truncate().text_size(px(13.)).text_color(rgb(if p.state == "completed" { FAINT } else { 0xb9bcc6 })).child(p.text.clone());
+                let mut t = div().flex_1().truncate().text_color(rgb(if p.state == "completed" { FAINT } else { 0xb9bcc6 })).child(p.text.clone());
                 if p.state == "completed" {
                     t = t.line_through();
                 }
-                l = l.child(div().flex().gap_2().child(div().w(px(14.)).text_size(px(11.)).text_color(rgb(c)).child(g)).child(t));
+                l = l.child(div().flex().gap_2().child(div().w(px(14.)).text_size(px(9.)).text_color(rgb(c)).child(g)).child(t));
             }
-            plan_el = div().flex_none().px(px(40.)).child(l);
+            plan_el = div().flex_none().px(px(28.)).child(l);
         }
 
         let working = status == AgentStatus::Working;
-        let hint = if working { "↵ send · ⌘. interrupt · esc back" } else { "↵ send · ⇧↵ newline · esc back" };
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .window_control_area(WindowControlArea::Drag)
-                    .pt(px(INSET))
-                    .px(px(40.))
-                    .pb(px(10.))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(COL))
-                            .mx_auto()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("back")
-                                    .cursor_pointer()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(MUTED))
-                                    .hover(|d| d.text_color(rgb(ACCENT)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.go(View::Board);
-                                        cx.notify();
-                                    }))
-                                    .child("‹ Board"),
-                            )
-                            .child(div().font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(23.)).line_height(relative(1.25)).text_color(rgb(0xf1ede6)).child(title))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .text_size(px(12.))
-                                    .child(div().size(px(6.)).rounded_full().bg(rgb(status_color(status))))
-                                    .child(div().text_color(rgb(if working { AMBER } else { MUTED })).child(activity))
-                                    .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(meta))
-                                    .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(cost)),
-                            ),
-                    ),
-            )
-            .child(plan_el)
-            .child(div().id("run-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).px(px(40.)).child(flow))
-            .child(div().flex_none().px(px(40.)).pb(px(22.)).pt_2().child(div().w_full().max_w(px(COL)).mx_auto().child(self.composer("Tell it what to do next…", hint, false))))
-            .into_any_element()
+        let hint = if working { "↵ send · ⌘. interrupt" } else { "↵ send · ⇧↵ newline" };
+        pane.child(
+            div()
+                .flex_none()
+                .px(px(28.))
+                .pt(px(16.))
+                .pb(px(10.))
+                .border_b_1()
+                .border_color(rgb(LINE))
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(div().font_family(SERIF).font_weight(FontWeight::SEMIBOLD).text_size(px(21.)).line_height(relative(1.25)).text_color(rgb(0xf1ede6)).child(title))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .font_family(MONO)
+                        .text_size(px(11.))
+                        .child(div().size(px(7.)).bg(rgb(status_color(status))))
+                        .child(div().text_color(rgb(if working { AMBER } else { MUTED })).child(activity))
+                        .child(div().text_color(rgb(FAINT)).child(meta)),
+                ),
+        )
+        .child(plan_el)
+        .child(div().id("run-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).px(px(28.)).child(flow))
+        .child(div().flex_none().px(px(28.)).pb(px(14.)).pt(px(8.)).border_t_1().border_color(rgb(LINE)).child(self.composer("Tell it what to do next.", hint, false)))
     }
 
     fn block(&self, run: RunId, i: u32, b: &Block, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -612,7 +738,7 @@ impl Brambler {
                 for (k, o) in options.iter().enumerate() {
                     let deny = matches!(o.to_lowercase().as_str(), "deny" | "reject" | "no");
                     let chosen = *answered == Some(k as u8);
-                    let b = pill(ElementId::Name(format!("ask{run}-{i}-{k}").into()), o.clone(), answered.is_none().then(|| format!("⌘{}", k + 1)), chosen || (answered.is_none() && k == 0), deny);
+                    let b = keycap(ElementId::Name(format!("ask{run}-{i}-{k}").into()), o.clone(), answered.is_none().then(|| format!("{}", k + 1)), chosen || (answered.is_none() && k == 0), deny);
                     btns = btns.child(if answered.is_some() {
                         b.opacity(if chosen { 1.0 } else { 0.35 })
                     } else {

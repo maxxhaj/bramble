@@ -10,6 +10,10 @@ pub struct Screen {
     pub lines: Vec<Row>,
     pub cursor: Cursor,
     pub title: String,
+    pub offset: u32,
+    pub history: u32,
+    pub alt_screen: bool,
+    pub mouse: bool,
 }
 
 impl Screen {
@@ -25,6 +29,10 @@ impl Screen {
             }
         }
         self.cursor = f.cursor;
+        self.offset = f.offset;
+        self.history = f.history;
+        self.alt_screen = f.alt_screen;
+        self.mouse = f.mouse;
         if let Some(t) = f.title {
             self.title = t;
         }

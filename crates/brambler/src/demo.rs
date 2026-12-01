@@ -59,6 +59,13 @@ pub fn fill(s: &mut Brambler) {
         last_commit: "demo".into(),
         last_commit_at: 0,
     }];
+    s.machine = Some(Machine { host: "bramble".into(), cpu: 0.18, cores: 4, load1: 0.66, mem_used: 14_800_000_000, mem_total: 25_100_000_000, disk_used: 32_800_000_000, disk_total: 154_900_000_000, uptime_s: 213_794 });
+    s.ports = vec![
+        Port { port: 22, local_only: false, pid: Some(812), process: "sshd".into(), cwd: "/".into() },
+        Port { port: 3000, local_only: true, pid: Some(4410), process: "node".into(), cwd: "/home/herd/work/bramble/web".into() },
+        Port { port: 8443, local_only: false, pid: Some(977), process: "caddy".into(), cwd: "/etc/caddy".into() },
+    ];
+    s.repos.push(Repo { path: "/home/herd/work/herd-vm".into(), name: "herd-vm".into(), branch: "main".into(), dirty: 3, ahead: 1, behind: 0, last_commit: "patch cockpit scan timeout".into(), last_commit_at: 0 });
     s.runs = vec![
         run(1, Some(1), Role::Lead, "Make scrollback anchor while output streams", AgentStatus::NeedsYou, "Waiting for permission", 0.31, 9),
         run(2, Some(2), Role::Lead, "Port the phone client to protocol v4", AgentStatus::Working, "Edit crates/phone/src/main.rs", 0.12, 4),

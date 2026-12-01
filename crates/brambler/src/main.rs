@@ -4,15 +4,15 @@
 
 mod demo;
 mod doc;
-#[allow(dead_code)] // terminal cards come back later as one kind of card
 mod term;
+mod termview;
 mod transport;
 mod view;
 
 use std::collections::{HashMap, HashSet};
 
 use bramble_proto::{
-    AgentKind, AgentStatus, Block, ClientMsg, Repo, RunId, RunInfo, ServerMsg, TaskAction, TaskId, TaskInfo, VERSION,
+    AgentKind, AgentStatus, Block, ClientMsg, Machine, Port, Repo, RunId, RunInfo, ServerMsg, SessionId, SessionInfo, TaskAction, TaskId, TaskInfo, VERSION,
 };
 use futures::StreamExt;
 use gpui_kit::*;
@@ -30,6 +30,7 @@ enum Conn {
 enum View {
     Board,
     Run(RunId),
+    Term(SessionId),
 }
 
 struct Brambler {
@@ -41,6 +42,18 @@ struct Brambler {
     runs: Vec<RunInfo>,
     tasks: Vec<TaskInfo>,
     repos: Vec<Repo>,
+    ports: Vec<Port>,
+    machine: Option<Machine>,
+    /// Real terminals on the VM (PTYs), drawn as cells.
+    sessions: Vec<SessionInfo>,
+    screens: HashMap<SessionId, term::Screen>,
+    sent_size: Option<(SessionId, u16, u16)>,
+    font: String,
+    font_size: f32,
+    cell: (f32, f32),
+    sel: Option<((u16, u16), (u16, u16))>,
+    dragging: bool,
+    wheel_acc: f32,
     /// Transcripts, only for runs this device has opened.
     blocks: HashMap<RunId, Vec<Block>>,
     opened: HashSet<RunId>,
@@ -89,6 +102,17 @@ impl Brambler {
             runs: Vec::new(),
             tasks: Vec::new(),
             repos: Vec::new(),
+            ports: Vec::new(),
+            machine: None,
+            sessions: Vec::new(),
+            screens: HashMap::new(),
+            sent_size: None,
+            font: std::env::var("BRAMBLER_FONT").unwrap_or("Menlo".into()),
+            font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.5),
+            cell: (8.0, 18.0),
+            sel: None,
+            dragging: false,
+            wheel_acc: 0.0,
             blocks: HashMap::new(),
             opened: HashSet::new(),
             view: View::Board,
@@ -103,6 +127,14 @@ impl Brambler {
         if demo {
             demo::fill(&mut s);
         }
+        // BRAMBLER_VIEW=run:N|term:N opens that directly (used to check screens)
+        if let Some(v) = std::env::var("BRAMBLER_VIEW").ok() {
+            match v.split_once(':').and_then(|(k, n)| Some((k, n.parse::<u32>().ok()?))) {
+                Some(("term", n)) => s.go(View::Term(n)),
+                Some(("run", n)) => s.go(View::Run(n)),
+                _ => {}
+            }
+        }
         s
     }
 
@@ -111,6 +143,16 @@ impl Brambler {
     }
 
     fn on_event(&mut self, ev: Event) {
+        if std::env::var("BRAMBLER_LOG").is_ok() {
+            // ponytail: ground truth for tests when the window is covered and not repainting
+            let what = match &ev {
+                Event::Connecting => "connecting".to_string(),
+                Event::Connected => "connected".to_string(),
+                Event::Lost(e) => format!("lost: {e}"),
+                Event::Msg(m) => format!("{:?}", m).chars().take(60).collect(),
+            };
+            eprintln!("[brambler] {what}");
+        }
         match ev {
             Event::Connecting => {
                 if !matches!(self.conn, Conn::Lost(_)) {
@@ -121,6 +163,10 @@ impl Brambler {
                 self.conn = Conn::Online;
                 // The server forgot what this device had open.
                 self.opened.clear();
+                self.sent_size = None;
+                if let View::Term(id) = self.view {
+                    self.send(ClientMsg::Subscribe { session: id });
+                }
                 self.open_needed();
             }
             Event::Lost(e) => self.conn = Conn::Lost(e),
@@ -137,8 +183,21 @@ impl Brambler {
                     }
                     self.open_needed();
                 }
+                ServerMsg::Sessions(v) => {
+                    self.sessions = v;
+                    if let View::Term(id) = self.view {
+                        if !self.sessions.iter().any(|s| s.id == id && s.alive) {
+                            self.go(View::Board);
+                        }
+                    }
+                }
+                ServerMsg::Spawned { session } => self.go(View::Term(session)),
+                ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
+                ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
                 ServerMsg::Tasks(t) => self.tasks = t,
                 ServerMsg::Repos(r) => self.repos = r,
+                ServerMsg::Ports(p) => self.ports = p,
+                ServerMsg::Machine(m) => self.machine = Some(m),
                 ServerMsg::Transcript { run, start, blocks } => {
                     let stick = self.at_bottom();
                     let v = self.blocks.entry(run).or_default();
@@ -164,7 +223,7 @@ impl Brambler {
                     self.view = View::Run(run);
                 }
                 ServerMsg::Error(e) => self.toast = Some(e),
-                _ => {} // sessions, frames, machine, ports, layout: later cards
+                _ => {} // layout: later
             },
         }
     }
@@ -203,6 +262,18 @@ impl Brambler {
                 self.send(ClientMsg::CloseRun { run: old });
             }
         }
+        if let View::Term(old) = self.view {
+            if v != View::Term(old) {
+                self.send(ClientMsg::Unsubscribe { session: old });
+            }
+        }
+        if let View::Term(id) = v {
+            if self.view != v {
+                self.sent_size = None;
+                self.sel = None;
+                self.send(ClientMsg::Subscribe { session: id });
+            }
+        }
         self.view = v;
         if let View::Run(id) = v {
             self.open(id);
@@ -229,6 +300,7 @@ impl Brambler {
             return;
         }
         match self.view {
+            View::Term(_) => return, // a terminal has no composer; keys go straight to the shell
             View::Run(run) => {
                 self.blocks.entry(run).or_default().push(Block::User { text: text.clone() }); // shown at once; the server's copy replaces by index
                 self.send(ClientMsg::Prompt { run, text });
@@ -256,14 +328,58 @@ impl Brambler {
         self.send(ClientMsg::TaskAction { task, action });
     }
 
+    fn spawn_shell(&mut self) {
+        self.send(ClientMsg::Spawn { name: "shell".into(), cwd: None, cmd: Vec::new() });
+    }
+
+    fn step(&mut self, down: bool) {
+        let order = self.order();
+        let cur = order.iter().position(|x| *x == self.view);
+        let next = match (down, cur) {
+            (true, None) => 0,
+            (true, Some(i)) => (i + 1).min(order.len().saturating_sub(1)),
+            (false, None) => order.len().saturating_sub(1),
+            (false, Some(i)) => i.saturating_sub(1),
+        };
+        if let Some(v) = order.get(next) {
+            self.go(*v);
+        }
+    }
+
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        // In a terminal every key belongs to the shell, Esc included.
+        if let (View::Term(id), false) = (self.view, m.platform) {
+            if let Some(data) = term::key_bytes(ev) {
+                self.sel = None;
+                self.send(ClientMsg::Input { session: id, data });
+                cx.stop_propagation();
+            }
+            return;
+        }
         if m.platform {
             match k.key.as_str() {
+                "t" => self.spawn_shell(),
+                "up" => self.step(false),
+                "down" => self.step(true),
+                "c" => match self.selected_text() {
+                    Some(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
+                    None => return,
+                },
+                "=" | "+" => self.font_size = (self.font_size + 1.0).min(28.0),
+                "-" => self.font_size = (self.font_size - 1.0).max(9.0),
                 "v" => {
                     if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        self.draft.push_str(&t);
+                        match self.view {
+                            View::Term(id) => {
+                                let mut data = b"\x1b[200~".to_vec();
+                                data.extend_from_slice(t.as_bytes());
+                                data.extend_from_slice(b"\x1b[201~");
+                                self.send(ClientMsg::Input { session: id, data });
+                            }
+                            _ => self.draft.push_str(&t),
+                        }
                     }
                 }
                 "." => {
@@ -272,11 +388,11 @@ impl Brambler {
                     }
                 }
                 d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" => {
-                    // ⌘1…9 answers the open question of the run on screen, or the first one on the Board
+                    // 1…9 answers the open question of the run on screen, or the first one waiting
                     let n = d.parse::<u8>().unwrap() - 1;
                     let run = match self.view {
                         View::Run(r) => Some(r),
-                        View::Board => self.runs.iter().find(|r| r.status == AgentStatus::NeedsYou).map(|r| r.id),
+                        _ => self.runs.iter().find(|r| r.status == AgentStatus::NeedsYou).map(|r| r.id),
                     };
                     if let Some(r) = run {
                         if let Some((idx, Block::Ask { options, .. })) = self.pending_ask(r) {
@@ -295,11 +411,12 @@ impl Brambler {
                 "backspace" => {
                     self.draft.pop();
                 }
+                "up" | "down" if self.draft.is_empty() => self.step(k.key == "down"),
                 "escape" => {
-                    if self.view != View::Board {
-                        self.go(View::Board);
-                    } else {
+                    if !self.draft.is_empty() {
                         self.draft.clear();
+                    } else {
+                        self.go(View::Board);
                     }
                 }
                 _ => match k.key_char.as_deref() {
@@ -314,11 +431,11 @@ impl Brambler {
 }
 
 impl Render for Brambler {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.view {
-            View::Board => self.board(cx),
-            View::Run(id) => self.run_view(id, cx),
-        };
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let View::Term(id) = self.view {
+            self.fit_terminal(window, id);
+        }
+        let body = self.workbench(cx);
         let mut root = div()
             .size_full()
             .relative()
@@ -326,7 +443,31 @@ impl Render for Brambler {
             .text_color(rgb(view::FG))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.term_mouse_down(ev);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if this.term_mouse_move(ev) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.term_mouse_up();
+                    cx.notify();
+                }),
+            )
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                if this.term_wheel(ev) {
+                    cx.notify();
+                }
+            }))
             .child(body);
         if let Some(t) = self.toast.clone() {
             root = root.child(self.toast_view(t, cx));
@@ -339,13 +480,13 @@ fn main() {
     let _ = VERSION; // the transport sends it in Hello
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         gpui_kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1180.), px(820.)), cx);
+        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some("bramble".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(18.), px(18.))),
+                traffic_light_position: Some(point(px(18.), px(11.))),
             }),
             ..Default::default()
         };

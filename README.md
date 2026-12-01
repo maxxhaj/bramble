@@ -9,17 +9,23 @@ All-Rust remote OS for agents and code.
 ## Run brambler on the Mac
 
 ```sh
-# once: Rust + the code (cloned straight from the VM over ssh, no GitHub needed)
+# once: Rust + the code
 curl https://sh.rustup.rs -sSf | sh
-git clone bramble:work/bramble ~/code/bramble
+git clone https://github.com/mdminhaj-2106/bramble ~/code/bramble
 
-# build + run (the first build takes a few minutes)
-cd ~/code/bramble && git pull && cargo run --release -p brambler -- bramble
+# build the app bundle and launch it (first build takes a few minutes)
+cd ~/code/bramble && git pull && ./scripts/bundle.sh && open target/Brambler.app
 ```
+
+Launch it with `open`, not by running the binary: a bare binary started from a script is never a foreground app, so macOS does not repaint its window.
 
 brambler connects with `ssh bramble ~/.local/bin/brambled bridge`, so it works wherever `ssh bramble` works (campus :443 included). If the network drops, it reconnects by itself and your sessions keep running.
 
-Keys: ⌘T new shell · ⌘1–9 switch session · ⌘V paste · ⌘= / ⌘- font size.
+One window: vitals on top, a table of work, terminals, repos and listening ports on the left, and whatever you select on the right (an agent transcript or a real terminal).
+
+Keys: ↑↓ select · ↵ send · ⌘T new shell · ⌘↑↓ switch · ⌘C / ⌘V copy and paste · 1–9 answer an agent's question · ⌘. interrupt · ⌘= / ⌘- font size. In a terminal every key, Esc included, goes to the shell.
+
+Check screens without a server: `BRAMBLER_DEMO=1` (clearly labelled sample data), `BRAMBLER_VIEW=run:1` or `term:1` to open one directly, `BRAMBLER_LOG=1` to print events to stderr.
 
 ## Server
 
