@@ -226,7 +226,7 @@ impl Brambler {
                 .gap(px(8.))
                 .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(FAINT)).child(label.to_string()))
                 .child(bar)
-                .child(div().w(px(70.)).font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FG)).child(val))
+                .child(div().flex_none().whitespace_nowrap().font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FG)).child(val))
         };
         let mut v = div().flex().items_center().gap(px(18.));
         match &self.machine {
