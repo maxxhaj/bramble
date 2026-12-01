@@ -3,7 +3,7 @@
 //! what the server said, including every refusal.
 
 use bramble_proto::{ClientMsg, DirEntry, EntryKind, Proc, Sig, Unit, UnitOp, UnitScope};
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::*;
 
 use crate::view::{alpha, hs, keycap, small_caps, th, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
@@ -58,8 +58,29 @@ pub struct Sys {
     pub dir: Option<(String, Vec<DirEntry>)>,
     pub file_sel: usize,
     pub file: Option<OpenFile>,
-    pub editor: Option<Entity<TextareaState>>,
+    pub editor: Option<Entity<EditorState>>,
     pub list_scroll: ScrollHandle,
+}
+
+/// tree-sitter language name from a path's extension (plain text when unknown).
+fn lang_for(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "rs" => "rust",
+        "py" => "python",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "json" => "json",
+        "toml" => "toml",
+        "yml" | "yaml" => "yaml",
+        "md" => "markdown",
+        "sh" | "bash" | "zsh" => "bash",
+        "go" => "go",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "hpp" | "cxx" => "cpp",
+        "html" | "htm" => "html",
+        "css" => "css",
+        _ => "text",
+    }
 }
 
 fn size(b: u64) -> String {
@@ -264,7 +285,8 @@ impl Brambler {
             return;
         }
         let text = f.text.clone();
-        let st = cx.new(|cx| TextareaState::new(window, cx));
+        let lang = lang_for(&f.path);
+        let st = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true));
         st.update(cx, |s, cx| s.set_value(text, window, cx));
         st.update(cx, |s, cx| s.focus(window, cx));
         self.sys.editor = Some(st);
@@ -680,7 +702,7 @@ impl Brambler {
                         }),
                 );
                 if let Some(ed) = ed {
-                    right = right.child(div().flex_1().min_h_0().p(px(8.)).font_family(MONO).text_size(px(12.5)).child(Textarea::new(ed).h_full().appearance(false)));
+                    right = right.child(div().flex_1().min_h_0().p(px(8.)).font_family(MONO).text_size(px(12.5)).child(Editor::new(ed).h_full()));
                 } else if f.binary {
                     right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child(format!("binary file, {}", size(f.size))));
                 } else {

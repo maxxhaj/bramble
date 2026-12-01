@@ -387,6 +387,14 @@ impl Brambler {
                     }
                     self.say(false, format!("saved {}", path.replace("/home/herd", "~")));
                 }
+                ServerMsg::Notify { title, body, tmux } => {
+                    // a real macOS notification, so an agent that finished or needs you reaches you anywhere
+                    let esc = |t: &str| t.replace('\\', "").replace('"', "'");
+                    let script = format!("display notification \"{}\" with title \"bramble\" subtitle \"{}\"", esc(&body), esc(&title));
+                    let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
+                    self.say(title.to_lowercase().contains("need"), format!("{title}: {body}"));
+                    let _ = tmux;
+                }
                 ServerMsg::SizeOwner { session, you, device } => {
                     self.size_owner.insert(session, (you, device));
                 }

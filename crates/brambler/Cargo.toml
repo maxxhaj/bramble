@@ -12,5 +12,6 @@ path = "src/main.rs"
 bramble-proto.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
-gpui-kit = "0.12"
+# tree-sitter grammars for the code editor (json comes with the base tree-sitter feature)
+gpui-kit = { version = "0.12", features = ["tree-sitter", "tree-sitter-rust", "tree-sitter-python", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-toml", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash", "tree-sitter-go", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-html", "tree-sitter-css"] }
 futures = "0.3"
