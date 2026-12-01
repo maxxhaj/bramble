@@ -10,6 +10,7 @@ mod doc;
 mod side;
 mod sys;
 mod term;
+mod termrender;
 mod termview;
 mod transport;
 mod view;
@@ -17,7 +18,7 @@ mod view;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use bramble_proto::{
-    AgentKind, AgentStatus, Block, ClientMsg, Machine, Port, Repo, RunId, RunInfo, ServerMsg, SessionId, SessionInfo, TaskAction, TmuxSession, TaskId, TaskInfo, VERSION,
+    AgentKind, AgentStatus, Block, ClientMsg, Machine, Port, Repo, RunId, RunInfo, ServerMsg, SessionId, SessionInfo, TmuxSession, TaskInfo, VERSION,
 };
 use futures::StreamExt;
 use gpui_kit::*;
@@ -58,7 +59,6 @@ struct Brambler {
     sent_sizes: HashMap<SessionId, (u16, u16)>,
     win_h: f32,
     auto_opened: bool,
-    repos_all: bool,
     tmux: Vec<TmuxSession>,
     /// tmux session name → the PTY session attached to it from this app.
     tmux_att: HashMap<String, SessionId>,
@@ -70,16 +70,16 @@ struct Brambler {
     win_w: f32,
     /// "quic" or "ssh": the link this connection uses.
     via: &'static str,
-    left_hidden: bool,
     drawer_open: bool,
     started: std::time::Instant,
     /// The home feed: (seconds since start, colour, text), newest first.
     events: VecDeque<(f32, u32, String)>,
     cpu_hist: VecDeque<f32>,
-    mem_hist: VecDeque<f32>,
     net_hist: VecDeque<f32>,
-    load_hist: VecDeque<f32>,
     net_rate: Option<(u64, u64)>,
+    anim: home::Anim,
+    /// When the last vitals sample arrived (the graph slides between samples).
+    sampled: Option<std::time::Instant>,
     prev_status: HashMap<String, AgentStatus>,
     _home_tick: Option<Task<()>>,
     boot: Option<boot::Boot>,
@@ -87,11 +87,19 @@ struct Brambler {
     font: String,
     font_size: f32,
     cell: (f32, f32),
-    sel: Option<((u16, u16), (u16, u16))>,
-    dragging: bool,
+    /// Selection in the focused pane: (anchor, head) cells of its buffer.
+    sel: Option<(termview::Cell, termview::Cell)>,
+    /// Button held in a pane since this cell: a drag selects, a click goes to the program.
+    press: Option<(SessionId, termview::Cell)>,
+    pstate: HashMap<SessionId, termview::PaneState>,
+    /// Commands run on the VM for the panes (tmux info and history).
+    execs: HashMap<u32, (termview::Ask, Vec<u8>)>,
+    next_exec: u32,
+    new_menu: bool,
+    notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
-    last_motion: Option<(u16, u16)>,
+    last_motion: Option<termview::Cell>,
     wheel_acc: f32,
     /// Transcripts, only for runs this device has opened.
     blocks: HashMap<RunId, Vec<Block>>,
@@ -181,7 +189,6 @@ impl Brambler {
             sent_sizes: HashMap::new(),
             win_h: 860.0,
             auto_opened: false,
-            repos_all: false,
             tmux: Vec::new(),
             tmux_att: HashMap::new(),
             attach_q: VecDeque::new(),
@@ -189,14 +196,13 @@ impl Brambler {
             ask_sel: 0,
             win_w: 1360.0,
             via: "",
-            left_hidden: false,
             drawer_open: false,
             started: std::time::Instant::now(),
             events: VecDeque::new(),
             cpu_hist: VecDeque::new(),
-            mem_hist: VecDeque::new(),
             net_hist: VecDeque::new(),
-            load_hist: VecDeque::new(),
+            anim: home::Anim::default(),
+            sampled: None,
             net_rate: None,
             prev_status: HashMap::new(),
             _home_tick: None,
@@ -206,7 +212,12 @@ impl Brambler {
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(12.0),
             cell: (8.0, 18.0),
             sel: None,
-            dragging: false,
+            press: None,
+            pstate: HashMap::new(),
+            execs: HashMap::new(),
+            next_exec: 0,
+            new_menu: false,
+            notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,
             wheel_acc: 0.0,
@@ -260,6 +271,7 @@ impl Brambler {
 
     pub(crate) fn say(&mut self, err: bool, text: String) {
         self.notice = Some((err, text));
+        self.notice_at = std::time::Instant::now();
     }
 
     fn send(&self, m: ClientMsg) {
@@ -303,6 +315,11 @@ impl Brambler {
                 self.opened.clear();
                 self.attach_q.clear();
                 self.sent_sizes.clear();
+                self.execs.clear();
+                self.pstate.clear();
+                for id in self.panes.clone() {
+                    self.query_info(id);
+                }
                 for id in self.panes.clone() {
                     self.send(ClientMsg::Subscribe { session: id });
                 }
@@ -400,10 +417,11 @@ impl Brambler {
                         }
                     };
                     push(&mut self.cpu_hist, m.cpu);
-                    push(&mut self.mem_hist, m.mem_used as f32 / m.mem_total.max(1) as f32);
-                    push(&mut self.load_hist, m.load1 / m.cores.max(1) as f32);
+                    self.sampled = Some(std::time::Instant::now());
                     self.machine = Some(m);
                 }
+                ServerMsg::ExecOut { id, data, stderr: false } => self.exec_out(id, data),
+                ServerMsg::ExecDone { id, .. } => self.exec_done(id),
                 ServerMsg::Net(n) => {
                     // log scale so a quiet link still shows and a burst doesn't flatten history
                     let f = ((1.0 + (n.rx_bps + n.tx_bps) as f32).ln() / (1.0 + 50e6f32).ln()).clamp(0.0, 1.0);
@@ -518,6 +536,7 @@ impl Brambler {
             if !self.panes.contains(&id) {
                 self.panes.push(id);
                 self.send(ClientMsg::Subscribe { session: id });
+                self.query_info(id);
                 if self.panes.len() > 9 {
                     let drop = self.panes[0];
                     self.close_pane(drop);
@@ -588,16 +607,7 @@ impl Brambler {
         true
     }
 
-    fn task_action(&mut self, task: TaskId, action: TaskAction) {
-        self.send(ClientMsg::TaskAction { task, action });
-    }
 
-    /// Open claude/agy as a real terminal session in the marked repo (the old bramble way).
-    pub(crate) fn spawn_cli(&mut self, cli: &str) {
-        self.set_mode(sys::Mode::Work);
-        let cwd = self.repos.get(self.repo_pick).map(|r| r.path.clone());
-        self.send(ClientMsg::Spawn { name: cli.into(), cwd, cmd: vec![cli.into()] });
-    }
 
     fn spawn_shell(&mut self) {
         self.new_session(None);
@@ -697,8 +707,25 @@ impl Brambler {
             }
         }
         // In a terminal every key belongs to the shell, Esc included.
+        if let View::Term(id) = self.view {
+            // cmd+left/right/backspace: line start, line end, delete line (as in a Mac terminal)
+            let line_edit: Option<&[u8]> = match (m.platform, k.key.as_str()) {
+                (true, "left") => Some(b"\x01"),
+                (true, "right") => Some(b"\x05"),
+                (true, "backspace") => Some(b"\x15"),
+                _ => None,
+            };
+            if let Some(data) = line_edit {
+                self.leave_history(id);
+                self.send(ClientMsg::Input { session: id, data: data.to_vec() });
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         if let (View::Term(id), false) = (self.view, m.platform) {
             if let Some(data) = term::key_bytes(ev) {
+                self.leave_history(id);
                 self.sel = None;
                 self.send(ClientMsg::Input { session: id, data });
                 cx.stop_propagation();
@@ -737,6 +764,7 @@ impl Brambler {
                     if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
                         match self.view {
                             View::Term(id) => {
+                                self.leave_history(id);
                                 let mut data = b"\x1b[200~".to_vec();
                                 data.extend_from_slice(t.as_bytes());
                                 data.extend_from_slice(b"\x1b[201~");
@@ -836,14 +864,10 @@ impl Render for Brambler {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    // only a click in the terminal takes keyboard focus; buttons and
-                    // text boxes keep theirs
-                    this.term_mouse_down(ev);
-                    if this.in_terminal(ev.position) {
-                        window.focus(&this.focus, cx);
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    if this.boot.take().is_some() || std::mem::take(&mut this.new_menu) {
+                        cx.notify();
                     }
-                    cx.notify();
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
@@ -858,11 +882,6 @@ impl Render for Brambler {
                     cx.notify();
                 }),
             )
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                if this.term_wheel(ev) {
-                    cx.notify();
-                }
-            }))
             .child(body);
         root
     }
@@ -874,29 +893,44 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xd8e6dc).into();
+    let mut sel: Hsla = rgb(0xdbe2ea).into();
     sel.a = 0.28;
-    t.colors.background = c(0x101511);
-    t.colors.foreground = c(0xd8e6dc);
-    t.colors.caret = c(0xd8e6dc);
+    t.colors.background = c(0x12161c);
+    t.colors.foreground = c(0xdbe2ea);
+    t.colors.caret = c(0xdbe2ea);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x5c7064);
-    t.colors.input = c(0x1e2a21);
-    t.colors.border = c(0x1e2a21);
-    t.colors.ring = c(0xd8e6dc);
-    t.colors.primary = c(0xd8e6dc);
-    t.colors.accent = c(0x162019);
+    t.colors.muted_foreground = c(0x5a6675);
+    t.colors.input = c(0x222a35);
+    t.colors.border = c(0x222a35);
+    t.colors.ring = c(0xdbe2ea);
+    t.colors.primary = c(0xdbe2ea);
+    t.colors.accent = c(0x1a2029);
+}
+
+/// Our wolf art, then the bundled icon set.
+struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(match path {
+            "brand/wolf-howl.svg" => Some(include_bytes!("../assets/brand/wolf-howl.svg").as_slice().into()),
+            "brand/direwolf.svg" => Some(include_bytes!("../assets/brand/direwolf.svg").as_slice().into()),
+            _ => return gpui_kit::assets::AllAssets.load(path),
+        })
+    }
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        gpui_kit::assets::AllAssets.list(path)
+    }
 }
 
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
-    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
+    gpui_kit::application().with_assets(Assets).run(|cx| {
         gpui_kit::init(cx);
         // one font for everything ships inside the app (JetBrains Mono, OFL, see assets/fonts)
         let _ = cx.text_system().add_fonts(vec![
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice()),
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/RubikGlitch-Regular.ttf").as_slice()),
         ]);
         let (w, h) = std::env::args()
             .find_map(|a| a.strip_prefix("--size=").and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))))

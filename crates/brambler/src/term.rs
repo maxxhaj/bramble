@@ -1,6 +1,6 @@
 //! Terminal helpers: the screen model, colours, and key → bytes.
 
-use bramble_proto::{Color, Cursor, Frame, Row, Style};
+use bramble_proto::{Color, Cursor, Frame, Row};
 use gpui_kit::{self as gpui, KeyDownEvent, Rgba};
 
 #[derive(Default)]
@@ -37,54 +37,20 @@ impl Screen {
             self.title = t;
         }
     }
-
-    /// Text between two (row, col) cells, inclusive, in reading order.
-    /// A wide run is one cell of width 2 (the server decides widths).
-    pub fn text_between(&self, a: (u16, u16), b: (u16, u16)) -> String {
-        let (s, e) = if a <= b { (a, b) } else { (b, a) };
-        let mut out = String::new();
-        for r in s.0..=e.0 {
-            let Some(row) = self.lines.get(r as usize) else { break };
-            let c0 = if r == s.0 { s.1 } else { 0 };
-            let c1 = if r == e.0 { e.1 } else { u16::MAX };
-            let (mut line, mut col) = (String::new(), 0u16);
-            for run in &row.runs {
-                if run.style.flags & Style::WIDE != 0 {
-                    if col + 2 > c0 && col <= c1 {
-                        line.push_str(&run.text);
-                    }
-                    col += 2;
-                } else {
-                    for ch in run.text.chars() {
-                        if col >= c0 && col <= c1 {
-                            line.push(ch);
-                        }
-                        col += 1;
-                    }
-                }
-            }
-            out.push_str(line.trim_end());
-            if r != e.0 {
-                out.push('\n');
-            }
-        }
-        out
-    }
 }
 
-/// Theme: phosphor console.
+/// Theme: moonlit steel.
 pub mod theme {
-    pub const BG: u32 = 0x0a0d0b;
-    pub const FG: u32 = 0xd2e0d6;
-    pub const MUTED: u32 = 0x93a89a;
-    pub const LINE: u32 = 0x1e2a21;
-    pub const ACCENT: u32 = 0x3dff9a;
+    pub const BG: u32 = 0x0b0d11;
+    pub const FG: u32 = 0xd3dbe4;
+    pub const MUTED: u32 = 0x93a1b1;
+    pub const ACCENT: u32 = 0x6fc3e8;
 }
 
-// Phosphor: red/green/yellow keep their hue so diffs and errors stay readable.
+// Moonlit steel: red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x1e2a21, 0xff5555, 0x3dff9a, 0xffb000, 0x4dd2ff, 0xff9e64, 0x5fe0d0, 0xc5d4ca, //
-    0x5c7064, 0xff7777, 0x7dffb8, 0xffc840, 0x80e0ff, 0xffb488, 0x8ff0e4, 0xf0f8f2,
+    0x222a35, 0xee6f6a, 0x74cfa0, 0xe3b062, 0x7ea6f0, 0xd89a7a, 0x6fc3e8, 0xc3ccd6, //
+    0x5a6675, 0xf58c88, 0x93e0b8, 0xf0c684, 0x9dbcf5, 0xe8b49a, 0x94d7f2, 0xeef3f8,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {
@@ -111,6 +77,13 @@ pub fn key_bytes(ev: &KeyDownEvent) -> Option<Vec<u8>> {
     let m = &k.modifiers;
     if m.platform {
         return None;
+    }
+    // shift/option+enter is "newline" in Claude Code and agy; option+arrows move by word
+    match k.key.as_str() {
+        "enter" if m.shift || m.alt => return Some(b"\x1b\r".to_vec()),
+        "left" if m.alt => return Some(b"\x1bb".to_vec()),
+        "right" if m.alt => return Some(b"\x1bf".to_vec()),
+        _ => {}
     }
     let s: &[u8] = match k.key.as_str() {
         "enter" => b"\r",
@@ -159,22 +132,4 @@ pub fn key_bytes(ev: &KeyDownEvent) -> Option<Vec<u8>> {
     }
     v.extend_from_slice(text.as_bytes());
     Some(v)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bramble_proto::Run;
-
-    fn row(parts: &[(&str, u8)]) -> Row {
-        Row { runs: parts.iter().map(|(t, f)| Run { text: t.to_string(), style: Style { flags: *f, ..Default::default() } }).collect() }
-    }
-
-    #[test]
-    fn selection_text() {
-        let s = Screen { lines: vec![row(&[("hello world  ", 0)]), row(&[("a", 0), ("漢", Style::WIDE), ("b", 0)])], ..Default::default() };
-        assert_eq!(s.text_between((0, 6), (0, 10)), "world");
-        assert_eq!(s.text_between((0, 6), (1, 0)), "world  \na".replace("  \n", "\n"));
-        assert_eq!(s.text_between((1, 3), (1, 0)), "a漢b"); // reversed, wide = 2 cols
-    }
 }

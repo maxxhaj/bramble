@@ -1,17 +1,44 @@
-//! Live panes: every attached session (Claude Code, agy, shells) streams at
-//! once, tiled like herdr — the lead big on the left, workers beside it.
-//! Keys go to the focused pane, Esc included. Each pane is sized to its own
-//! rectangle, the wheel scrolls that pane's history, and borders carry status.
+//! Live panes: Claude Code, agy and shells, tiled. Rows are painted on the GPU.
+//! Selection, copy, links and clicks behave like a native app; scrolling a pane
+//! opens its history as a native list (smooth, momentum and all) unless the
+//! program draws full screen, in which case the wheel goes to the program.
 
-use bramble_proto::{AgentStatus, ClientMsg, SessionId, Style};
+use std::rc::Rc;
+use std::time::Instant;
+
+use bramble_proto::{AgentStatus, ClientMsg, Row, SessionId};
 use gpui_kit::*;
 
-use crate::term::{self, theme};
-use crate::view::{alpha, hs, ACCENT, AMBER, DISPLAY, FAINT, LINE, MONO, MUTED, PAD, RED, STATUS, TOPBAR};
+use crate::term::theme;
+use crate::termrender::{self, Painter};
+use crate::view::{alpha, hs, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, RED, TOPBAR, UI};
 use crate::{Brambler, Conn, View};
 
 const HEAD: f32 = 26.0;
-const GAP: f32 = 1.0;
+const PADX: f32 = 8.0;
+const PADY: f32 = 3.0;
+const MARK: &str = "@@br@@";
+
+/// A (row, column) in a pane's buffer: the live screen, or its history list.
+pub type Cell = (usize, u16);
+
+#[derive(Default)]
+pub struct PaneState {
+    /// Is the program inside tmux drawing full screen? (None until asked.)
+    alt: Option<bool>,
+    /// tmux status-bar rows hidden at the top and bottom of the pane.
+    skip: (u16, u16),
+    pub hist: Option<Rc<Vec<Row>>>,
+    hist_scroll: UniformListScrollHandle,
+    waiting_history: bool,
+    asked: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Ask {
+    Info(SessionId),
+    History(SessionId),
+}
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
 /// stacked, 4+ a grid. The first pane is the lead and gets the most room.
@@ -33,35 +60,49 @@ pub fn tile(n: usize, x: f32, y: f32, w: f32, h: f32) -> Vec<(f32, f32, f32, f32
     }
 }
 
+/// Single-quote for the remote shell.
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 impl Brambler {
+    // ───────────────────────── geometry ─────────────────────────
+
     /// Pane rectangles in window coordinates, in pane order (zoom shows one).
     pub(crate) fn pane_rects(&self) -> Vec<(SessionId, f32, f32, f32, f32)> {
-        let (x, y, w, h) = (self.left_w(), TOPBAR, self.win_w - self.left_w(), self.win_h - TOPBAR - STATUS);
-        let focus = match self.view {
-            View::Term(id) => Some(id),
-            _ => None,
-        };
+        let (x, y, w, h) = (0.0, TOPBAR, self.win_w, self.win_h - TOPBAR);
         if self.zoom {
-            if let Some(f) = focus.filter(|f| self.panes.contains(f)) {
-                return vec![(f, x, y, w, h)];
+            if let View::Term(f) = self.view {
+                if self.panes.contains(&f) {
+                    return vec![(f, x, y, w, h)];
+                }
             }
         }
         self.panes.iter().zip(tile(self.panes.len(), x, y, w, h)).map(|(id, (a, b, c, d))| (*id, a, b, c, d)).collect()
     }
 
-    /// Size every visible pane to its rectangle (the server keeps one size per session).
+    /// Top-left of a pane's first visible cell.
+    fn origin(&self, id: SessionId) -> Option<(f32, f32)> {
+        self.pane_rects().into_iter().find(|r| r.0 == id).map(|(_, x, y, _, _)| (x + 1.0 + PADX, y + 1.0 + HEAD + PADY))
+    }
+
+    fn skip(&self, id: SessionId) -> (u16, u16) {
+        self.pstate.get(&id).map_or((0, 0), |p| p.skip)
+    }
+
+    /// Size every visible pane to its rectangle (hidden status rows are extra).
     pub(crate) fn fit_panes(&mut self, window: &mut Window) {
         let fid = window.text_system().resolve_font(&font(self.font.clone()));
         let cw: f32 = window.text_system().advance(fid, px(self.font_size), 'm').map(|s| s.width.into()).unwrap_or(self.font_size * 0.6);
-        let lh = (self.font_size * 1.32).round();
+        let lh = (self.font_size * 1.38).round();
         self.cell = (cw, lh);
         if self.conn != Conn::Online {
             return;
         }
         for (id, _, _, w, h) in self.pane_rects() {
-            // pane = gap + 1px border on each side + padding
-            let cols = (((w - GAP * 2.0 - 2.0 - PAD * 2.0) / cw).floor() as u16).max(20);
-            let rows = (((h - GAP * 2.0 - 2.0 - HEAD - 4.0) / lh).floor() as u16).max(4);
+            let (top, bot) = self.skip(id);
+            let cols = (((w - 2.0 - PADX * 2.0) / cw).floor() as u16).max(20);
+            let rows = (((h - 2.0 - HEAD - PADY * 2.0) / lh).floor() as u16).max(4) + top + bot;
             if self.sent_sizes.get(&id) != Some(&(cols, rows)) {
                 self.sent_sizes.insert(id, (cols, rows));
                 self.send(ClientMsg::Resize { session: id, cols, rows });
@@ -69,23 +110,116 @@ impl Brambler {
         }
     }
 
-    fn pane_at(&self, p: Point<Pixels>) -> Option<(SessionId, f32, f32)> {
-        if !matches!(self.view, View::Term(_)) {
-            return None;
+    /// The rows the pointer selects in: history when open, else the live screen.
+    fn buffer(&self, id: SessionId) -> Option<&[Row]> {
+        match self.pstate.get(&id).and_then(|p| p.hist.as_ref()) {
+            Some(h) => Some(h.as_slice()),
+            None => self.screens.get(&id).map(|s| s.lines.as_slice()),
         }
-        let (px_, py_) = (f32::from(p.x), f32::from(p.y));
-        self.pane_rects().into_iter().find(|(_, x, y, w, h)| px_ >= *x && px_ < x + w && py_ >= *y && py_ < y + h).map(|(id, x, y, _, _)| (id, x, y))
     }
 
-    fn cell_in(&self, id: SessionId, ox: f32, oy: f32, p: Point<Pixels>) -> Option<(u16, u16)> {
-        let sc = self.screens.get(&id)?;
-        let col = ((f32::from(p.x) - ox - PAD) / self.cell.0).floor().clamp(0.0, sc.cols.saturating_sub(1) as f32);
-        let row = ((f32::from(p.y) - oy - HEAD) / self.cell.1).floor().clamp(0.0, sc.rows.saturating_sub(1) as f32);
-        Some((row as u16, col as u16))
+    fn cell_at(&self, id: SessionId, p: Point<Pixels>) -> Option<Cell> {
+        let (ox, oy) = self.origin(id)?;
+        let (cw, lh) = self.cell;
+        let cols = self.screens.get(&id)?.cols;
+        let n = self.buffer(id)?.len();
+        let col = ((f32::from(p.x) - ox) / cw).floor().clamp(0.0, cols.saturating_sub(1) as f32) as u16;
+        let row = match self.pstate.get(&id).filter(|s| s.hist.is_some()) {
+            // history scrolls by pixels: the offset is negative as you go down
+            Some(s) => (f32::from(p.y) - (oy - PADY) - f32::from(s.hist_scroll.0.borrow().base_handle.offset().y)) / lh,
+            None => (f32::from(p.y) - oy) / lh + self.skip(id).0 as f32,
+        };
+        Some((row.floor().clamp(0.0, n.saturating_sub(1) as f32) as usize, col))
     }
+
+    // ───────────────────────── tmux questions ─────────────────────────
+
+    fn tmux_name(&self, id: SessionId) -> Option<String> {
+        self.tmux_att.iter().find(|(_, v)| **v == id).map(|(n, _)| n.clone())
+    }
+
+    fn ask_vm(&mut self, ask: Ask, script: String) {
+        self.next_exec += 1;
+        let id = self.next_exec;
+        self.execs.insert(id, (ask, Vec::new()));
+        self.send(ClientMsg::Exec { id, cwd: "/".into(), cmd: format!("echo {MARK}; {script}"), timeout_s: 10 });
+    }
+
+    pub(crate) fn query_info(&mut self, id: SessionId) {
+        let Some(name) = self.tmux_name(id) else { return };
+        self.pstate.entry(id).or_default().asked = Some(Instant::now());
+        let t = quote(&format!("={name}:"));
+        self.ask_vm(Ask::Info(id), format!("tmux display -p -t {t} '#{{alternate_on}} #{{status}} #{{status-position}}'"));
+    }
+
+    fn query_history(&mut self, id: SessionId) {
+        let Some(name) = self.tmux_name(id) else { return };
+        let p = self.pstate.entry(id).or_default();
+        if p.waiting_history {
+            return;
+        }
+        p.waiting_history = true;
+        let t = quote(&format!("={name}:"));
+        self.ask_vm(Ask::History(id), format!("tmux display -p -t {t} '#{{alternate_on}}'; tmux capture-pane -p -e -t {t} -S -5000"));
+    }
+
+    pub(crate) fn exec_out(&mut self, id: u32, data: Vec<u8>) {
+        if let Some((_, buf)) = self.execs.get_mut(&id) {
+            buf.extend(data);
+        }
+    }
+
+    pub(crate) fn exec_done(&mut self, id: u32) {
+        let Some((ask, buf)) = self.execs.remove(&id) else { return };
+        let text = String::from_utf8_lossy(&buf);
+        let body = text.split_once(&format!("{MARK}\n")).map(|x| x.1);
+        match ask {
+            Ask::Info(pane) => {
+                let Some(body) = body else { return };
+                let mut f = body.split_whitespace();
+                let alt = f.next() == Some("1");
+                let rows = match f.next() {
+                    Some("on") => 1,
+                    Some(n) => n.parse().unwrap_or(0),
+                    None => 0,
+                };
+                let top = f.next() == Some("top");
+                let p = self.pstate.entry(pane).or_default();
+                p.alt = Some(alt);
+                p.skip = if top { (rows, 0) } else { (0, rows) };
+            }
+            Ask::History(pane) => {
+                let visible = self.screens.get(&pane).map_or(0, |s| s.rows as usize);
+                let p = self.pstate.entry(pane).or_default();
+                p.waiting_history = false;
+                let Some((alt, rest)) = body.and_then(|b| b.split_once('\n')) else { return };
+                p.alt = Some(alt.trim() == "1");
+                let rows = termrender::parse_ansi(rest);
+                if p.alt == Some(false) && rows.len() + 2 > visible {
+                    p.hist = Some(Rc::new(rows));
+                    p.hist_scroll = UniformListScrollHandle::new();
+                    p.hist_scroll.scroll_to_bottom();
+                    if self.view == View::Term(pane) {
+                        self.sel = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Back to the live screen.
+    pub(crate) fn leave_history(&mut self, id: SessionId) {
+        if let Some(p) = self.pstate.get_mut(&id) {
+            if p.hist.take().is_some() {
+                self.sel = None;
+            }
+        }
+    }
+
+    // ───────────────────────── mouse ─────────────────────────
 
     /// SGR mouse report (what iTerm sends): b = button code, cell 0-based.
-    fn report(&self, id: SessionId, b: u8, cell: (u16, u16), press: bool) {
+    fn report(&self, id: SessionId, b: u8, cell: Cell, press: bool) {
         let data = format!("\x1b[<{};{};{}{}", b, cell.1 + 1, cell.0 + 1, if press { 'M' } else { 'm' }).into_bytes();
         self.send(ClientMsg::Input { session: id, data });
     }
@@ -94,116 +228,155 @@ impl Brambler {
         self.screens.get(&id).map_or(false, |s| s.mouse)
     }
 
-    pub(crate) fn in_terminal(&self, p: Point<Pixels>) -> bool {
-        self.pane_at(p).is_some()
-    }
-
-    /// Mouse down in a pane focuses it and starts a selection there.
-    pub(crate) fn term_mouse_down(&mut self, ev: &MouseDownEvent) {
-        self.sel = None;
-        self.dragging = false;
-        if let Some((id, x, y)) = self.pane_at(ev.position) {
-            if self.view != View::Term(id) {
-                self.view = View::Term(id);
+    fn pane_down(&mut self, id: SessionId, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view != View::Term(id) {
+            self.view = View::Term(id);
+            self.sel = None;
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+        let Some(c) = self.cell_at(id, ev.position) else { return };
+        // alt-drag hands the whole gesture to the program
+        if ev.modifiers.alt && self.wants_mouse(id) {
+            self.report(id, 0, c, true);
+            self.mouse_down_in = Some(id);
+            return;
+        }
+        let Some(row) = self.buffer(id).and_then(|b| b.get(c.0)).cloned() else { return };
+        if ev.modifiers.platform {
+            if let Some(url) = termrender::url_at(&row, c.1) {
+                cx.open_url(&url);
             }
-            if f32::from(ev.position.y) > y + HEAD {
-                if let Some(c) = self.cell_in(id, x, y, ev.position) {
-                    // the program asked for the mouse: give it the click (⇧ still selects)
-                    if self.wants_mouse(id) && !ev.modifiers.shift {
-                        self.report(id, 0, c, true);
-                        self.mouse_down_in = Some(id);
-                        return;
-                    }
-                    self.sel = Some((c, c));
-                    self.dragging = true;
-                }
+            return;
+        }
+        match ev.click_count {
+            2 => self.sel = termrender::word_at(&row, c.1).map(|(a, b)| ((c.0, a), (c.0, b))),
+            3 => self.sel = Some(((c.0, 0), (c.0, u16::MAX - 1))),
+            _ if ev.modifiers.shift && self.sel.is_some() => self.sel = self.sel.map(|(a, _)| (a, c)),
+            _ => {
+                self.sel = None;
+                self.press = Some((id, c));
             }
         }
     }
 
     pub(crate) fn term_mouse_move(&mut self, ev: &MouseMoveEvent) -> bool {
         if let Some(id) = self.mouse_down_in {
-            if let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
-                if let Some(c) = self.cell_in(id, x, y, ev.position) {
-                    if self.last_motion != Some(c) {
-                        self.last_motion = Some(c);
-                        self.report(id, 32, c, true); // drag with the left button held
-                    }
+            if let Some(c) = self.cell_at(id, ev.position) {
+                if self.last_motion != Some(c) {
+                    self.last_motion = Some(c);
+                    self.report(id, 32, c, true);
                 }
             }
             return false;
         }
-        if !self.dragging {
+        let Some((id, anchor)) = self.press else { return false };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.press = None;
             return false;
         }
-        let View::Term(id) = self.view else { return false };
-        let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) else { return false };
-        if let (Some(c), Some((a, _))) = (self.cell_in(id, x, y, ev.position), self.sel) {
-            self.sel = Some((a, c));
-            return true;
+        // dragging past the top or bottom of history scrolls it
+        if let Some(p) = self.pstate.get(&id).filter(|p| p.hist.is_some()) {
+            if let Some((_, _, y, _, h)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
+                let py = f32::from(ev.position.y);
+                let step = if py < y + HEAD + 8.0 { 24.0 } else if py > y + h - 8.0 { -24.0 } else { 0.0 };
+                if step != 0.0 {
+                    let handle = p.hist_scroll.0.borrow().base_handle.clone();
+                    let (off, max) = (handle.offset(), handle.max_offset());
+                    handle.set_offset(point(off.x, (off.y + px(step)).clamp(-max.y, px(0.))));
+                }
+            }
         }
-        false
+        match self.cell_at(id, ev.position) {
+            Some(c) if c != anchor || self.sel.is_some() => {
+                self.sel = Some((anchor, c));
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn term_mouse_up(&mut self, ev: &MouseUpEvent) {
         if let Some(id) = self.mouse_down_in.take() {
             self.last_motion = None;
-            if let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
-                if let Some(c) = self.cell_in(id, x, y, ev.position) {
-                    self.report(id, 0, c, false);
-                }
+            if let Some(c) = self.cell_at(id, ev.position) {
+                self.report(id, 0, c, false);
             }
             return;
         }
-        self.dragging = false;
-        if self.sel.map_or(false, |(a, b)| a == b) {
-            self.sel = None; // a click, not a drag
+        // a click that never became a selection goes to the program
+        if let Some((id, c)) = self.press.take() {
+            let live = self.pstate.get(&id).map_or(true, |p| p.hist.is_none());
+            if self.sel.is_none() && live && self.wants_mouse(id) {
+                self.report(id, 0, c, true);
+                self.report(id, 0, c, false);
+            }
         }
     }
 
     pub(crate) fn selected_text(&self) -> Option<String> {
         let View::Term(id) = self.view else { return None };
         let (a, b) = self.sel?;
-        let t = self.screens.get(&id)?.text_between(a, b);
+        let t = termrender::text_between(self.buffer(id)?, a, b);
         (!t.is_empty()).then_some(t)
     }
 
-    /// Wheel over a pane: its server-side history, or arrows on the alt screen.
-    pub(crate) fn term_wheel(&mut self, ev: &ScrollEvent) -> bool {
-        let Some((id, _, _)) = self.pane_at(ev.position) else { return false };
-        let Some(sc) = self.screens.get(&id) else { return false };
-        let dy = f32::from(ev.delta.pixel_delta(px(self.cell.1)).y);
-        self.wheel_acc += dy / self.cell.1;
+    fn pane_wheel(&mut self, id: SessionId, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        let lh = self.cell.1.max(1.0);
+        let dy = f32::from(ev.delta.pixel_delta(px(lh)).y);
+        // history is a native list: it scrolls itself; we only close it at the bottom
+        if let Some(p) = self.pstate.get(&id).filter(|p| p.hist.is_some()) {
+            let handle = p.hist_scroll.0.borrow().base_handle.clone();
+            if dy < -1.0 && -handle.offset().y >= handle.max_offset().y - px(2.) {
+                self.leave_history(id);
+            }
+            cx.notify();
+            return;
+        }
+        let tmux = self.tmux_name(id).is_some();
+        let (alt, stale) = self.pstate.get(&id).map_or((None, true), |p| (p.alt, p.asked.map_or(true, |t| t.elapsed().as_secs() >= 3)));
+        if tmux && stale {
+            self.query_info(id);
+        }
+        if tmux && alt != Some(true) {
+            if dy > 0.5 {
+                self.query_history(id);
+                cx.notify();
+            }
+            return;
+        }
+        // whole lines from here: the program (or the server's scrollback) draws them
+        self.wheel_acc += dy / lh;
         let lines = self.wheel_acc.trunc();
         if lines == 0.0 {
-            return false;
+            return;
         }
         self.wheel_acc -= lines;
+        let Some(sc) = self.screens.get(&id) else { return };
+        let up = lines > 0.0;
         if sc.mouse {
-            if let Some((_, x, y, _, _)) = self.pane_rects().into_iter().find(|r| r.0 == id) {
-                if let Some(c) = self.cell_in(id, x, y, ev.position) {
-                    let b = if lines > 0.0 { 64 } else { 65 };
-                    for _ in 0..(lines.abs() as usize).min(10) {
-                        self.report(id, b, c, true);
-                    }
-                }
+            let cell = self.cell_at(id, ev.position).unwrap_or((0, 0));
+            for _ in 0..(lines.abs() as usize).min(6) {
+                self.report(id, if up { 64 } else { 65 }, cell, true);
             }
         } else if sc.alt_screen {
-            let key: &[u8] = if lines > 0.0 { b"\x1b[A" } else { b"\x1b[B" };
-            self.send(ClientMsg::Input { session: id, data: key.repeat(lines.abs() as usize) });
+            let key: &[u8] = if up { b"\x1b[A" } else { b"\x1b[B" };
+            self.send(ClientMsg::Input { session: id, data: key.repeat((lines.abs() as usize).min(6)) });
         } else {
             let off = (sc.offset as f32 + lines).round().clamp(0.0, sc.history as f32) as u32;
             if off != sc.offset {
                 self.send(ClientMsg::Scroll { session: id, offset: off });
             }
         }
-        true
     }
+
+    // ───────────────────────── panes ─────────────────────────
 
     /// Detach a pane (for tmux this never kills the session).
     pub(crate) fn close_pane(&mut self, id: SessionId) {
         self.panes.retain(|p| *p != id);
         self.sent_sizes.remove(&id);
+        self.pstate.remove(&id);
         self.send(ClientMsg::Unsubscribe { session: id });
         if self.tmux_att.values().any(|v| *v == id) {
             self.send(ClientMsg::Kill { session: id }); // kills the attach client only
@@ -211,141 +384,78 @@ impl Brambler {
         }
         if self.view == View::Term(id) {
             self.zoom = false;
-            match self.panes.first().copied() {
-                Some(next) => self.view = View::Term(next),
-                None => self.view = View::Board,
-            }
+            self.view = self.panes.first().map_or(View::Board, |p| View::Term(*p));
         }
     }
 
-    /// The tmux name and status behind a pane, if it is an attachment.
-    fn pane_meta(&self, id: SessionId) -> (String, String, Option<AgentStatus>, bool) {
-        if let Some((name, _)) = self.tmux_att.iter().find(|(_, v)| **v == id) {
-            if let Some(t) = self.tmux.iter().find(|t| &t.name == name) {
+    /// The name, status and agent flag behind a pane.
+    pub(crate) fn pane_meta(&self, id: SessionId) -> (String, Option<AgentStatus>, bool) {
+        if let Some(name) = self.tmux_name(id) {
+            if let Some(t) = self.tmux.iter().find(|t| t.name == name) {
                 let kind = match t.agent {
-                    Some(bramble_proto::AgentKind::Claude) => " · claude",
-                    Some(bramble_proto::AgentKind::Agy) => " · agy",
+                    Some(bramble_proto::AgentKind::Claude) => "  claude",
+                    Some(bramble_proto::AgentKind::Agy) => "  agy",
                     None => "",
                 };
-                return (format!("{}{kind}", crate::side::pretty(t)), t.cwd.replace("/home/herd", "~"), Some(t.status), t.agent.is_some());
+                return (format!("{}{kind}", crate::side::pretty(t)), Some(t.status), t.agent.is_some());
             }
-            return (name.clone(), String::new(), None, false);
+            return (name, None, false);
         }
-        let s = self.sessions.iter().find(|s| s.id == id);
-        (s.map_or("terminal".into(), |s| s.name.clone()), s.map_or(String::new(), |s| s.cwd.replace("/home/herd", "~")), None, false)
+        (self.sessions.iter().find(|s| s.id == id).map_or("terminal".into(), |s| s.name.clone()), None, false)
     }
 
-    fn pane_body(&self, id: SessionId, focused: bool) -> Div {
+    fn painter(&self) -> Painter {
+        Painter { font: font(self.font.clone()), size: self.font_size, cw: self.cell.0, lh: self.cell.1 }
+    }
+
+    fn pane_body(&self, id: SessionId, focused: bool) -> AnyElement {
         let Some(screen) = self.screens.get(&id) else {
-            return div().p(px(PAD)).font_family(MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(match &self.conn {
-                Conn::Online => "attaching...".to_string(),
-                _ => format!("waiting for {}...", self.host),
-            });
+            return div().px(px(PADX)).py(px(8.)).text_size(px(12.)).text_color(rgb(FAINT)).child(if self.conn == Conn::Online { "attaching..." } else { "waiting for the VM..." }).into_any_element();
         };
-        let (cw, lh) = self.cell;
-        let mut body = div().relative().font_family(self.font.clone()).text_size(px(self.font_size)).line_height(px(lh));
-        // Exact grid: every ASCII stretch sits at its column, and every other glyph gets
-        // its own fixed-width cell, so fallback glyphs (box drawing, symbols) can never
-        // push a row past the pane edge.
-        let row_w = screen.cols as f32 * cw;
-        for row in &screen.lines {
-            let mut line = div().relative().h(px(lh)).w(px(row_w)).overflow_hidden();
-            let mut col: u16 = 0;
-            for run in &row.runs {
-                let st = run.style;
-                let (mut fg, mut bg) = (term::color(st.fg, theme::FG), term::color(st.bg, theme::BG));
-                if st.flags & Style::INVERSE != 0 {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-                if st.flags & Style::DIM != 0 {
-                    fg.a = 0.6;
-                }
-                let has_bg = bg != rgb(theme::BG);
-                let cell = |text: String, at: u16, cells: u16| {
-                    let mut d = div()
-                        .absolute()
-                        .top_0()
-                        .left(px(at as f32 * cw))
-                        .w(px(cells as f32 * cw))
-                        .h(px(lh))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_color(fg);
-                    if has_bg {
-                        d = d.bg(bg);
-                    }
-                    if st.flags & Style::BOLD != 0 {
-                        d = d.font_weight(FontWeight::BOLD);
-                    }
-                    if st.flags & Style::ITALIC != 0 {
-                        d = d.italic();
-                    }
-                    d.child(text)
-                };
-                if st.flags & Style::WIDE != 0 {
-                    line = line.child(cell(run.text.clone(), col, 2));
-                    col += 2;
-                    continue;
-                }
-                let (mut seg, mut seg_at) = (String::new(), col);
-                let mut chars = run.text.chars().peekable();
-                while let Some(ch) = chars.next() {
-                    if matches!(ch, '\u{2500}' | '\u{2501}') {
-                        // a rule: draw it, so it has no seams between cells
-                        if !seg.is_empty() {
-                            let n = seg.chars().count() as u16;
-                            line = line.child(cell(std::mem::take(&mut seg), seg_at, n));
-                        }
-                        let mut n = 1u16;
-                        while chars.peek() == Some(&ch) {
-                            chars.next();
-                            n += 1;
-                        }
-                        let thick = if ch == '\u{2501}' { 2.0 } else { 1.0 };
-                        let mut rule = div().absolute().top_0().left(px(col as f32 * cw)).w(px(n as f32 * cw)).h(px(lh));
-                        if has_bg {
-                            rule = rule.bg(bg);
-                        }
-                        line = line.child(rule.child(div().absolute().left_0().w_full().top(px((lh / 2.0).floor())).h(px(thick)).bg(fg)));
-                        col += n;
-                        continue;
-                    }
-                    if ch.is_ascii() {
-                        if seg.is_empty() {
-                            seg_at = col;
-                        }
-                        seg.push(ch);
-                    } else {
-                        if !seg.is_empty() {
-                            let n = seg.chars().count() as u16;
-                            line = line.child(cell(std::mem::take(&mut seg), seg_at, n));
-                        }
-                        line = line.child(cell(ch.to_string(), col, 1));
-                    }
-                    col += 1;
-                }
-                if !seg.is_empty() {
-                    let n = seg.chars().count() as u16;
-                    line = line.child(cell(seg, seg_at, n));
-                }
-            }
-            body = body.child(line);
+        let painter = self.painter();
+        let sel = if focused { self.sel } else { None };
+        let cols = screen.cols;
+        if let Some((p, hist)) = self.pstate.get(&id).and_then(|p| p.hist.clone().map(|h| (p, h))) {
+            let rows = hist.clone();
+            let (cw, lh) = self.cell;
+            return uniform_list(ElementId::Name(format!("hist{id}").into()), hist.len(), move |range, _, _| {
+                range
+                    .map(|i| {
+                        let (rows, painter) = (rows.clone(), painter.clone());
+                        canvas(|_, _, _| {}, move |b, _, window, cx| painter.row(&rows[i], b.origin + point(px(PADX), px(0.)), termrender::sel_on_row(sel, i, cols), window, cx))
+                            .h(px(lh))
+                            .w(px(cols as f32 * cw + PADX))
+                    })
+                    .collect()
+            })
+            .track_scroll(&p.hist_scroll)
+            .size_full()
+            .into_any_element();
         }
-        if focused {
-            if let Some((a, b)) = self.sel {
-                let (s, e) = if a <= b { (a, b) } else { (b, a) };
-                for r in s.0..=e.0.min(screen.rows.saturating_sub(1)) {
-                    let c0 = if r == s.0 { s.1 } else { 0 };
-                    let c1 = if r == e.0 { e.1 } else { screen.cols.saturating_sub(1) };
-                    body = body.child(div().absolute().left(px(c0 as f32 * cw)).top(px(r as f32 * lh)).w(px((c1 - c0 + 1) as f32 * cw)).h(px(lh)).bg(alpha(ACCENT, 0.28)));
+        let (top, bot) = self.skip(id);
+        let keep = screen.lines.len().saturating_sub((top + bot) as usize);
+        let lines: Vec<(usize, Row)> = screen.lines.iter().cloned().enumerate().skip(top as usize).take(keep).collect();
+        let cursor = screen.cursor.visible.then(|| (screen.cursor.row, screen.cursor.col));
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, cx| {
+                let (ox, oy) = (b.origin.x + px(PADX), b.origin.y + px(PADY));
+                for (n, (i, row)) in lines.iter().enumerate() {
+                    let y = oy + px(n as f32 * painter.lh);
+                    painter.row(row, point(ox, y), termrender::sel_on_row(sel, *i, cols), window, cx);
+                    if let Some((_, c)) = cursor.filter(|(r, _)| *r as usize == *i) {
+                        let at = Bounds::new(point(ox + px(c as f32 * painter.cw), y), size(px(painter.cw), px(painter.lh)));
+                        if focused {
+                            window.paint_quad(fill(at, alpha(theme::ACCENT, 0.55)));
+                        } else {
+                            window.paint_quad(outline(at, alpha(theme::MUTED, 0.5), BorderStyle::Solid));
+                        }
+                    }
                 }
-            }
-        }
-        if screen.cursor.visible {
-            let c = if focused { alpha(ACCENT, 0.7) } else { alpha(MUTED, 0.35) };
-            body = body.child(div().absolute().left(px(screen.cursor.col as f32 * cw)).top(px(screen.cursor.row as f32 * lh)).w(px(cw)).h(px(lh)).bg(c));
-        }
-        div().px(px(PAD)).child(body)
+            },
+        )
+        .size_full()
+        .into_any_element()
     }
 
     pub(crate) fn panes_view(&self, cx: &mut Context<Self>) -> Div {
@@ -353,89 +463,98 @@ impl Brambler {
             View::Term(id) => Some(id),
             _ => None,
         };
-        let (ox, oy) = (self.left_w(), TOPBAR);
-        let mut root = div().flex_1().min_w_0().h_full().relative().bg(rgb(0x0a0d0b));
-        for (n, (id, x, y, w, h)) in self.pane_rects().into_iter().enumerate() {
+        let oy = TOPBAR;
+        let mut root = div().size_full().relative().bg(rgb(BG)).font_family(UI);
+        for (id, x, y, w, h) in self.pane_rects() {
             let focused = focus == Some(id);
-            let (name, cwd, status, agent) = self.pane_meta(id);
-            let border = match status {
-                Some(AgentStatus::NeedsYou) => hs(RED),
-                Some(AgentStatus::Working) if !focused => alpha(AMBER, 0.6),
-                _ if focused => hs(ACCENT),
-                _ => hs(LINE),
-            };
+            let (name, status, agent) = self.pane_meta(id);
             let (dot, st) = match status {
                 Some(AgentStatus::NeedsYou) => (RED, "needs you"),
                 Some(AgentStatus::Working) => (AMBER, "working"),
-                Some(AgentStatus::Idle) if agent => (0x7ee2a8, "idle"),
-                _ => (0x5c7064, if agent { "ready" } else { "shell" }),
+                _ if agent => (GREEN, ""),
+                _ => (FAINT, ""),
             };
-            let size = self.screens.get(&id).map(|s| format!("{}×{}", s.cols, s.rows)).unwrap_or_default();
-            let lead = n == 0 && self.panes.len() > 1 && !self.zoom;
+            let history = self.pstate.get(&id).map_or(false, |p| p.hist.is_some());
+            let offset = self.screens.get(&id).map_or(0, |s| s.offset);
+            let button = |key: &str, ic: &str| {
+                div()
+                    .id(ElementId::Name(format!("{key}{id}").into()))
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(LINE)))
+                    .child(icon(ic, 12., if focused { MUTED } else { FAINT }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            };
             let header = div()
+                .id(ElementId::Name(format!("head{id}").into()))
                 .flex_none()
                 .h(px(HEAD))
-                .px(px(10.))
+                .px(px(PADX))
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(if focused { hs(0x131a15) } else { hs(0x0d110e) })
-                .border_b_1()
-                .border_color(rgb(LINE))
-                .font_family(MONO)
-                .text_size(px(11.5))
+                .gap(px(8.))
+                .bg(if focused { rgb(PANEL) } else { rgb(BG) })
+                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                    this.view = View::Term(id);
+                    if ev.click_count() == 2 {
+                        this.zoom = !this.zoom;
+                    }
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .min_w_0()
-                        .child(div().size(px(7.)).bg(rgb(dot)))
-                        .child(div().truncate().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.0)).text_color(rgb(if focused { 0xffffff } else { 0xc5d4ca })).child(name.to_uppercase()))
-                        .children(lead.then(|| div().px(px(4.)).bg(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.0)).text_color(rgb(0x0a0d0b)).child("LEAD")))
-                        .child(div().text_color(rgb(if status == Some(AgentStatus::NeedsYou) { RED } else { FAINT })).child(st))
-                        .child(div().truncate().text_color(rgb(0x3f5245)).child(cwd)),
+                        .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
+                        .child(div().truncate().text_size(px(12.)).text_color(rgb(if focused { FG } else { MUTED })).child(name))
+                        .children((!st.is_empty()).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st))),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
-                        .text_color(rgb(FAINT))
-                        .children((n < 9).then(|| div().child(format!("cmd+{}", n + 1))))
-                        .child(div().child(size))
-                        .child(
-                            div()
-                                .id(ElementId::Name(format!("zoom{id}").into()))
-                                .cursor_pointer()
-                                .hover(|d| d.text_color(rgb(0xffffff)))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.view = View::Term(id);
-                                    this.zoom = !this.zoom;
-                                    cx.notify();
-                                }))
-                                .child(crate::view::icon(if self.zoom { "minimize-2" } else { "maximize-2" }, 13., FAINT)),
-                        )
-                        .child(
-                            div()
-                                .id(ElementId::Name(format!("close{id}").into()))
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.close_pane(id);
-                                    cx.notify();
-                                }))
-                                .child(crate::view::icon("x", 14., FAINT)),
-                        ),
+                        .gap(px(2.))
+                        .child(button("zoom", if self.zoom { "minimize-2" } else { "maximize-2" }).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.view = View::Term(id);
+                            this.zoom = !this.zoom;
+                            cx.notify();
+                        })))
+                        .child(button("close", "x").on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_pane(id);
+                            cx.notify();
+                        }))),
                 );
+            let body = div()
+                .id(ElementId::Name(format!("body{id}").into()))
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .cursor(CursorStyle::IBeam)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.pane_down(id, ev, window, cx)))
+                .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| this.pane_wheel(id, ev, cx)))
+                .child(self.pane_body(id, focused));
+            let border = match status {
+                Some(AgentStatus::NeedsYou) => alpha(RED, 0.8),
+                _ if focused && self.panes.len() > 1 => alpha(ACCENT, 0.55),
+                _ => hs(LINE),
+            };
             root = root.child(
                 div()
                     .absolute()
-                    .left(px(x - ox + GAP))
-                    .top(px(y - oy + GAP))
-                    .w(px(w - GAP * 2.0))
-                    .h(px(h - GAP * 2.0))
+                    .left(px(x))
+                    .top(px(y - oy))
+                    .w(px(w))
+                    .h(px(h))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -443,44 +562,50 @@ impl Brambler {
                     .border_1()
                     .border_color(border)
                     .child(header)
-                    .child(div().flex_1().min_h_0().overflow_hidden().child(self.pane_body(id, focused))),
+                    .child(body),
             );
-            if focused && self.panes.len() > 1 {
-                // HUD brackets on the focused pane
-                let (l, t, r, b) = (x - ox + GAP, y - oy + GAP, x - ox + w - GAP, y - oy + h - GAP);
-                let (len, th) = (14.0, 2.0);
-                for (bx, by, horiz) in [(l, t, true), (l, t, false), (r - len, t, true), (r - th, t, false), (l, b - th, true), (l, b - len, false), (r - len, b - th, true), (r - th, b - len, false)] {
-                    root = root.child(div().absolute().left(px(bx)).top(px(by)).w(px(if horiz { len } else { th })).h(px(if horiz { th } else { len })).bg(rgb(ACCENT)));
-                }
-            }
-            if let Some(sc) = self.screens.get(&id).filter(|s| s.offset > 0) {
-                let off = sc.offset;
+            if history || offset > 0 {
                 root = root.child(
                     div()
                         .id(ElementId::Name(format!("live{id}").into()))
                         .absolute()
-                        .left(px(x - ox + w - 130.))
-                        .top(px(y - oy + h - 34.))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .bg(rgb(0x162019))
+                        .left(px(x + w - 128.))
+                        .top(px(y - oy + h - 36.))
+                        .h(px(24.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded_full()
+                        .bg(rgb(PANEL))
                         .border_1()
-                        .border_color(rgb(ACCENT))
-                        .font_family(MONO)
+                        .border_color(alpha(ACCENT, 0.7))
                         .text_size(px(11.))
-                        .text_color(rgb(0xffffff))
+                        .text_color(rgb(FG))
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.leave_history(id);
                             this.send(ClientMsg::Scroll { session: id, offset: 0 });
                             cx.notify();
                         }))
-                        .child(format!("down live  -{off}")),
+                        .child(icon("arrow-down", 11., ACCENT))
+                        .child("back to live"),
                 );
             }
         }
         if self.panes.is_empty() {
-            root = root.child(div().p(px(24.)).font_family(MONO).text_size(px(12.5)).text_color(rgb(MUTED)).child("No panes. Pick a session on the left, or + shell / + claude / + agy / + team."));
+            root = root.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14.))
+                    .child(svg().path("brand/direwolf.svg").size(px(120.)).text_color(rgb(LINE)))
+                    .child(div().text_size(px(13.)).text_color(rgb(FAINT)).child("no panes open. pick a session, or start one from + New")),
+            );
         }
         root
     }
@@ -488,7 +613,7 @@ impl Brambler {
 
 #[cfg(test)]
 mod tests {
-    use super::tile;
+    use super::{quote, tile};
 
     #[test]
     fn tiling() {
@@ -498,5 +623,10 @@ mod tests {
         let t5 = tile(5, 0., 0., 90., 60.);
         assert_eq!(t5.len(), 5);
         assert!(t5.iter().all(|r| r.0 + r.2 <= 90.01 && r.1 + r.3 <= 60.01));
+    }
+
+    #[test]
+    fn shell_quoting() {
+        assert_eq!(quote("a'b; rm"), "'a'\\''b; rm'");
     }
 }

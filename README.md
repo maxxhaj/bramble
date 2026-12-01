@@ -34,3 +34,7 @@ Check screens without a server: `BRAMBLER_DEMO=1` (clearly labelled sample data)
 ## License
 
 GPL-3.0-or-later (see LICENSE). bramble adapts code from GPL projects such as Zed, so the whole repo is GPL. Third-party code keeps its own notices.
+
+## Credits
+
+Wolf emblems by Lorc ([game-icons.net](https://game-icons.net), CC BY 3.0); see `crates/brambler/assets/brand/ATTRIBUTION.md`. JetBrains Mono (OFL).

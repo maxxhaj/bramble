@@ -5,8 +5,7 @@
 use bramble_proto::{AgentKind, AgentStatus, ClientMsg, SessionId, TmuxSession};
 use gpui_kit::*;
 
-use crate::sys::Mode;
-use crate::view::{alpha, small_caps, ACCENT, AMBER, BG, DISPLAY, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RAIL, RED};
+use crate::view::{alpha, small_caps, ACCENT, AMBER, BG, DISPLAY, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
 use crate::{Brambler, View};
 
 pub const SIDE: f32 = 272.0;
@@ -17,7 +16,7 @@ fn status_of(s: AgentStatus, agent: bool) -> (u32, &'static str) {
         (AgentStatus::Working, _) => (AMBER, "working"),
         (AgentStatus::Idle, true) => (GREEN, "idle"),
         (_, true) => (GREEN, "ready"),
-        _ => (0x5c7064, "shell"),
+        _ => (0x5a6675, "shell"),
     }
 }
 
@@ -128,7 +127,7 @@ impl Brambler {
                 let Some(s) = self.sessions.iter().find(|s| s.id == *id) else { continue };
                 let id = *id;
                 let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.cwd.replace("/home/herd", "~"));
-                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x5c7064, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
+                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x5a6675, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
                 continue;
             }
             let Some(t) = self.tmux.iter().find(|t| &t.name == name) else { continue };
@@ -188,7 +187,7 @@ impl Brambler {
                     }))
                     .flex()
                     .flex_col()
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.0)).text_color(rgb(RED)).child("NEEDS YOU"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::SEMIBOLD).text_size(px(10.0)).text_color(rgb(RED)).child("NEEDS YOU"))
                     .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(label)),
             );
         }
@@ -265,11 +264,11 @@ impl Brambler {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x0d110e))
+            .bg(rgb(0x0e1116))
             .border_r_1()
             .border_color(rgb(LINE))
             .child(div().pt(px(12.)).child(banner))
-            .child(div().px(px(18.)).pt(px(6.)).pb(px(6.)).child(small_caps("Sessions", FAINT)))
+            .child(div().px(px(18.)).pt(px(2.)).pb(px(8.)).flex().items_center().gap(px(8.)).child(svg().path("brand/wolf-howl.svg").size(px(18.)).text_color(rgb(ACCENT))).child(small_caps("Sessions", FAINT)))
             .child(
                 div()
                     .id("side-scroll")
@@ -300,7 +299,7 @@ impl Brambler {
                                 .font_family(DISPLAY)
                                 .font_weight(FontWeight::BOLD)
                                 .text_size(px(16.))
-                                .text_color(rgb(0x0a0d0b))
+                                .text_color(rgb(0x0b0d11))
                                 .cursor_pointer()
                                 .hover(|d| d.bg(rgb(0xffffff)))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -308,7 +307,7 @@ impl Brambler {
                                     cx.notify();
                                 }))
                                 .child("+ TEAM")
-                                .child(div().text_size(px(12.)).text_color(rgb(0x1d3a29)).child("LEAD · WORKER · SHELL")),
+                                .child(div().text_size(px(12.)).text_color(rgb(0x17303d)).child("LEAD · WORKER · SHELL")),
                         ),
                     ),
             )

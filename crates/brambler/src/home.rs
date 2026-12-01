@@ -1,44 +1,199 @@
-//! Home: a live console dashboard. Everything on it is real and moving —
-//! vitals as sparklines, agents with activity bars, the top processes, and
-//! an event feed of what just happened on the VM. Rules and labels, no boxes.
+//! Home: the machine, alive. A wolf core inside turning rings, CPU and memory
+//! dials either side, a flowing pulse graph, and the agents. Every number and
+//! every movement comes from the VM; values ease instead of jumping.
 
-use std::time::Instant;
+use std::collections::VecDeque;
+use std::f32::consts::{PI, TAU};
 
 use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
-use crate::view::{alpha, human_bytes, icon, label, pip, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, GLITCH, LINE, MONO, MUTED, PANEL, RED, SLATE};
+use crate::view::{alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED, SLATE, TOPBAR, UI};
 use crate::Brambler;
 
-pub const HIST: usize = 72;
-const ROW: f32 = 30.0;
+pub const HIST: usize = 90;
 
-/// Vertical-bar sparkline, newest on the right.
-fn spark(v: &std::collections::VecDeque<f32>, color: u32, h: f32) -> Div {
-    let mut d = div().h(px(h)).flex().items_end().gap(px(1.));
-    let pad = HIST.saturating_sub(v.len());
-    for _ in 0..pad {
-        d = d.child(div().flex_1().min_w_0().h(px(1.)).bg(rgb(LINE)));
-    }
-    let n = v.len();
-    for (i, x) in v.iter().enumerate() {
-        let f = x.clamp(0.0, 1.0);
-        let a = 0.35 + 0.65 * (i as f32 / n.max(1) as f32); // older bars fade
-        d = d.child(div().flex_1().min_w_0().h(px((f * h).max(1.0))).bg(alpha(color, a)));
-    }
-    d
+/// Displayed values chase the real ones, so dials sweep instead of snapping.
+#[derive(Default)]
+pub struct Anim {
+    pub cpu: f32,
+    pub mem: f32,
+    pub disk: f32,
+    pub load: f32,
 }
 
-fn tile(name: &str, big: String, sub: String, hist: &std::collections::VecDeque<f32>, color: u32, narrow: bool) -> Div {
+impl Anim {
+    pub fn ease(&mut self, cpu: f32, mem: f32, disk: f32, load: f32) {
+        for (v, t) in [(&mut self.cpu, cpu), (&mut self.mem, mem), (&mut self.disk, disk), (&mut self.load, load)] {
+            *v += (t - *v) * 0.09;
+        }
+    }
+}
+
+fn at(c: Point<Pixels>, r: f32, a: f32) -> Point<Pixels> {
+    point(c.x + px(r * a.cos()), c.y + px(r * a.sin()))
+}
+
+/// A smooth arc (angles in radians, clockwise from 3 o'clock).
+fn arc(window: &mut Window, c: Point<Pixels>, r: f32, a0: f32, a1: f32, width: f32, color: Hsla) {
+    if (a1 - a0).abs() < 0.002 {
+        return;
+    }
+    let steps = (((a1 - a0).abs() * r / 4.0) as usize).clamp(2, 180);
+    let mut p = PathBuilder::stroke(px(width));
+    p.move_to(at(c, r, a0));
+    for i in 1..=steps {
+        p.line_to(at(c, r, a0 + (a1 - a0) * i as f32 / steps as f32));
+    }
+    if let Ok(path) = p.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn tick(window: &mut Window, c: Point<Pixels>, r0: f32, r1: f32, a: f32, width: f32, color: Hsla) {
+    let mut p = PathBuilder::stroke(px(width));
+    p.move_to(at(c, r0, a));
+    p.line_to(at(c, r1, a));
+    if let Ok(path) = p.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn disc(window: &mut Window, c: Point<Pixels>, r: f32, color: Hsla) {
+    window.paint_quad(fill(Bounds::new(point(c.x - px(r), c.y - px(r)), size(px(r * 2.0), px(r * 2.0))), color).corner_radii(px(r)));
+}
+
+/// A 270° gauge with a soft glow and a bead at the value.
+fn dial(size_px: f32, value: f32, color: u32, big: String, name: &'static str, sub: String) -> Div {
+    let v = value.clamp(0.0, 1.0);
+    let paint = move |b: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let c = b.center();
+        let r = size_px / 2.0 - 12.0;
+        let (start, sweep) = (PI * 0.75, PI * 1.5);
+        for i in 0..=45 {
+            let a = start + sweep * i as f32 / 45.0;
+            let lit = i as f32 / 45.0 <= v;
+            tick(window, c, r + 7.0, r + if i % 5 == 0 { 12.0 } else { 10.0 }, a, 1.0, if lit { alpha(color, 0.8) } else { alpha(FAINT, 0.45) });
+        }
+        arc(window, c, r, start, start + sweep, 5.0, alpha(LINE, 1.0));
+        let end = start + sweep * v;
+        arc(window, c, r, start, end, 13.0, alpha(color, 0.12));
+        arc(window, c, r, start, end, 5.0, alpha(color, 1.0));
+        disc(window, at(c, r, end), 7.0, alpha(color, 0.22));
+        disc(window, at(c, r, end), 3.2, alpha(FG, 1.0));
+    };
     div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().flex().justify_between().gap(px(6.)).child(label(name, FAINT)).children((!narrow).then(|| div().min_w_0().truncate().text_size(px(10.)).text_color(rgb(FAINT)).child(sub))))
-        .child(div().font_family(GLITCH).whitespace_nowrap().overflow_hidden().text_size(px(if narrow { 24. } else { 46. })).line_height(px(if narrow { 30. } else { 50. })).text_color(rgb(color)).child(big))
-        .child(spark(hist, color, 56.))
+        .relative()
+        .flex_none()
+        .size(px(size_px))
+        .child(canvas(|_, _, _| {}, paint).absolute().size_full())
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(div().text_size(px(size_px * 0.17)).font_weight(FontWeight::LIGHT).text_color(rgb(FG)).child(big))
+                .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(name))
+                .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(sub)),
+        )
+}
+
+/// The core: the wolf in turning rings; the outer arc is the load on the pack.
+fn core(size_px: f32, t: f32, load: f32, mood: u32) -> Div {
+    let paint = move |b: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let c = b.center();
+        let r = size_px / 2.0 - 4.0;
+        let breath = 0.5 + 0.5 * (t * 1.4).sin();
+        for k in 0..4 {
+            disc(window, c, r * (0.74 - k as f32 * 0.11) + breath * 4.0, alpha(mood, 0.014 + k as f32 * 0.004));
+        }
+        // slow outer ticks, a counter-turning dashed ring, two sweeping arcs
+        for i in 0..72 {
+            let a = TAU * i as f32 / 72.0 + t * 0.05;
+            tick(window, c, r - if i % 6 == 0 { 9.0 } else { 5.0 }, r, a, 1.0, alpha(FAINT, if i % 6 == 0 { 0.8 } else { 0.4 }));
+        }
+        for i in 0..24 {
+            let a = TAU * i as f32 / 24.0 - t * 0.18;
+            arc(window, c, r - 18.0, a, a + TAU / 48.0, 1.5, alpha(mood, 0.35));
+        }
+        let spin = t * 0.45;
+        arc(window, c, r - 28.0, spin, spin + 1.5, 2.5, alpha(mood, 0.9));
+        arc(window, c, r - 28.0, spin + PI, spin + PI + 0.7, 2.5, alpha(mood, 0.45));
+        arc(window, c, r - 28.0, 0.0, TAU, 1.0, alpha(LINE, 1.0));
+        let top = -PI / 2.0;
+        arc(window, c, r - 11.0, top, top + TAU * load.clamp(0.0, 1.0), 3.0, alpha(mood, 0.85));
+        // two embers orbiting
+        for (speed, phase, rr) in [(0.8f32, 0.0f32, r - 18.0), (-0.5, 2.4, r - 40.0)] {
+            let a = t * speed + phase;
+            disc(window, at(c, rr, a), 5.0, alpha(mood, 0.18));
+            disc(window, at(c, rr, a), 2.0, alpha(mood, 0.95));
+        }
+    };
+    let glyph = size_px * 0.46;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size_px))
+        .child(canvas(|_, _, _| {}, paint).absolute().size_full())
+        .child(div().absolute().size_full().flex().items_center().justify_center().child(svg().path("brand/wolf-howl.svg").size(px(glyph)).text_color(rgb(FG))))
+}
+
+/// A flowing area graph: it slides left continuously between samples.
+fn pulse(cpu: Vec<f32>, net: Vec<f32>, slide: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                for k in 1..4 {
+                    let y = b.origin.y + px(h * k as f32 / 4.0);
+                    window.paint_quad(fill(Bounds::new(point(b.origin.x, y), size(b.size.width, px(1.))), alpha(LINE, 0.5)));
+                }
+                let step = w / (HIST - 2) as f32;
+                for (data, color) in [(&net, AMBER), (&cpu, ACCENT)] {
+                    if data.len() < 2 {
+                        continue;
+                    }
+                    let n = data.len();
+                    let pts: Vec<Point<Pixels>> = data
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            let x = w - ((n - 1 - i) as f32 + slide - 1.0) * step;
+                            point(b.origin.x + px(x), b.origin.y + px(h - 3.0 - v.clamp(0.0, 1.0) * (h - 10.0)))
+                        })
+                        .collect();
+                    let curve = |p: &mut PathBuilder| {
+                        for i in 1..pts.len() {
+                            let mid = point((pts[i - 1].x + pts[i].x) / 2.0, (pts[i - 1].y + pts[i].y) / 2.0);
+                            p.curve_to(mid, pts[i - 1]);
+                        }
+                        p.line_to(pts[pts.len() - 1]);
+                    };
+                    let floor = b.origin.y + px(h);
+                    let mut area = PathBuilder::fill();
+                    area.move_to(point(pts[0].x, floor));
+                    area.line_to(pts[0]);
+                    curve(&mut area);
+                    area.line_to(point(pts[pts.len() - 1].x, floor));
+                    area.close();
+                    if let Ok(path) = area.build() {
+                        window.paint_path(path, alpha(color, 0.10));
+                    }
+                    let mut line = PathBuilder::stroke(px(1.6));
+                    line.move_to(pts[0]);
+                    curve(&mut line);
+                    if let Ok(path) = line.build() {
+                        window.paint_path(path, alpha(color, 0.95));
+                    }
+                }
+            });
+        },
+    )
+    .size_full()
 }
 
 pub fn rate(bps: u64) -> String {
@@ -49,6 +204,22 @@ pub fn rate(bps: u64) -> String {
     }
 }
 
+fn heading(text: &'static str) -> Div {
+    div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FAINT)).child(text)
+}
+
+fn stat(name: &'static str, value: String, sub: String) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(110.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(heading(name))
+        .child(div().text_size(px(16.)).font_weight(FontWeight::LIGHT).text_color(rgb(FG)).whitespace_nowrap().child(value))
+        .child(div().truncate().text_size(px(10.5)).text_color(rgb(FAINT)).child(sub))
+}
+
 impl Brambler {
     /// Record something worth seeing in the feed.
     pub(crate) fn event(&mut self, color: u32, text: String) {
@@ -57,307 +228,251 @@ impl Brambler {
         self.events.truncate(60);
     }
 
-    fn mini_btn(&self, id: &'static str, ic: &'static str, text: &'static str, run: impl Fn(&mut Self) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id(id)
-            .h(px(22.))
-            .px(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgb(LINE))
-            .hover(|d| d.border_color(rgb(ACCENT)).bg(alpha(ACCENT, 0.08)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                run(this);
-                cx.notify();
-            }))
-            .child(icon(ic, 11., MUTED))
-            .child(div().text_size(px(11.)).text_color(rgb(FG)).child(text))
-    }
-
     pub(crate) fn home(&self, cx: &mut Context<Self>) -> Div {
         let t = self.started.elapsed().as_secs_f32();
-        // half-screen and smaller: smaller type, two columns instead of three
-        let narrow = self.win_w < 1100.0;
-        let (word_px, word_w) = if narrow { (52.0, 310.0) } else { (96.0, 560.0) };
+        let narrow = self.win_w < 1060.0;
+        let tall = self.win_h - TOPBAR;
         let host = if self.server.is_empty() { self.host.clone() } else { self.server.clone() };
 
-        // ── header: prompt with a live cursor, a scan line under it
-        let blink = (t * 2.0) as u32 % 2 == 0;
-        let up = self.machine.as_ref().map(|m| uptime(m.uptime_s)).unwrap_or_default();
-        let (dot, link) = self.conn_line();
-        let mut agents_v: Vec<_> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
-        agents_v.sort_by_key(|t| (t.status != AgentStatus::NeedsYou, t.status != AgentStatus::Working, t.name.clone()));
-        let need = agents_v.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
-        let working = agents_v.iter().filter(|t| t.status == AgentStatus::Working).count();
-        // a glitch burst every ~3 s: the colour ghosts jump apart for a moment
-        let burst = (t % 3.1) < 0.18;
-        let off = if burst { 6.0 } else { 2.0 };
-        let word = |c: u32, dx: f32, a: f32| div().absolute().top_0().left(px(dx)).font_family(GLITCH).whitespace_nowrap().text_size(px(word_px)).line_height(px(word_px)).text_color(alpha(c, a)).child("BRAMBLE");
-        let wordmark = div()
-            .relative()
-            .flex_none()
-            .h(px(word_px))
-            .w(px(word_w))
-            .child(word(RED, -off, 0.55))
-            .child(word(SLATE, off, 0.55))
-            .child(word(FG, 0.0, 1.0));
-        let header = div()
-            .flex_none()
+        let mut agents: Vec<_> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
+        agents.sort_by_key(|t| (t.status != AgentStatus::NeedsYou, t.status != AgentStatus::Working, t.name.clone()));
+        let need = agents.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
+        let working = agents.iter().filter(|t| t.status == AgentStatus::Working).count();
+        let mood = if need > 0 { RED } else if working > 0 { AMBER } else { ACCENT };
+        let state = match (&self.conn, need, working) {
+            (crate::Conn::Online, n, _) if n > 0 => format!("{n} agent{} waiting on you", if n == 1 { "" } else { "s" }),
+            (crate::Conn::Online, _, w) if w > 0 => format!("{w} agent{} hunting", if w == 1 { "" } else { "s" }),
+            (crate::Conn::Online, ..) => "the pack is resting".to_string(),
+            _ => self.conn_line().1,
+        };
+
+        let m = self.machine.as_ref();
+        let a = &self.anim;
+        let dial_size = if narrow { ((self.win_w - 90.0) / 2.0).min(190.0) } else { ((tall - 380.0) * 0.8).clamp(170.0, 230.0) };
+        let core_size = if narrow { 230.0 } else { (tall - 340.0).clamp(240.0, 350.0) };
+        let cpu_dial = dial(dial_size, a.cpu, if a.cpu > 0.9 { RED } else { ACCENT }, format!("{:.0}%", a.cpu * 100.0), "CPU", m.map_or("no data".into(), |m| format!("{} cores", m.cores)));
+        let mem_dial = dial(dial_size, a.mem, if a.mem > 0.9 { RED } else { SLATE }, format!("{:.0}%", a.mem * 100.0), "MEMORY", m.map_or("no data".into(), |m| format!("{} of {}", human_bytes(m.mem_used), human_bytes(m.mem_total))));
+        let heart = div()
             .flex()
-            .items_end()
-            .justify_between()
-            .child(wordmark)
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .child(core(core_size, t, a.load, mood))
+            .child(div().text_size(px(22.)).font_weight(FontWeight::LIGHT).text_color(rgb(FG)).child(host.clone()))
+            .child(div().text_size(px(12.)).text_color(rgb(if need > 0 { RED } else { MUTED })).child(state));
+
+        // ── left and right wings
+        let mut top: Vec<_> = self.sys.procs.iter().collect();
+        top.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
+        let mut procs = div().w_full().max_w(px(270.)).flex().flex_col().gap(px(3.)).child(heading("BUSIEST PROCESSES"));
+        for p in top.iter().take(4) {
+            let exe = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+            procs = procs.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .font_family(MONO)
+                    .text_size(px(11.))
+                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(MUTED)).child(exe))
+                    .child(div().w(px(52.)).h(px(3.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().w(relative(p.cpu.clamp(0.0, 1.0))).bg(rgb(ACCENT))))
+                    .child(div().w(px(36.)).flex().justify_end().text_color(rgb(FAINT)).child(format!("{:.0}%", p.cpu * 100.0))),
+            );
+        }
+        let mut feed = div().w_full().max_w(px(270.)).flex().flex_col().gap(px(3.)).child(heading("RECENT"));
+        for (k, (when, color, text)) in self.events.iter().take(4).enumerate() {
+            let ago = (t - when).max(0.0) as u64;
+            let ago = if ago < 60 { format!("{ago}s") } else { format!("{}m", ago / 60) };
+            feed = feed.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(11.))
+                    .opacity(1.0 - k as f32 * 0.18)
+                    .child(div().size(px(5.)).flex_none().rounded_full().bg(rgb(*color)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(MUTED)).child(text.clone()))
+                    .child(div().flex_none().text_color(rgb(FAINT)).child(ago)),
+            );
+        }
+        let wing = |dial: Div, list: Div| div().flex_1().min_w_0().flex().flex_col().items_center().justify_center().gap(px(18.)).child(dial).child(list);
+        let hero = if narrow {
+            div().flex().flex_col().items_center().gap(px(14.)).child(heart).child(div().flex().gap(px(18.)).child(cpu_dial).child(mem_dial))
+        } else {
+            div().flex().items_center().gap(px(10.)).child(wing(cpu_dial, procs)).child(heart).child(wing(mem_dial, feed))
+        };
+
+        // ── numbers strip
+        let (rx, tx) = self.net_rate.unwrap_or((0, 0));
+        let strip = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(18.))
+            .py(px(10.))
+            .border_t_1()
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(stat("DOWN", rate(rx), "network in".into()))
+            .child(stat("UP", rate(tx), "network out".into()))
+            .child(stat("LOAD", m.map_or("-".into(), |m| format!("{:.2}", m.load1)), m.map_or(String::new(), |m| format!("of {} cores", m.cores))))
+            .child(stat("DISK", format!("{:.0}%", a.disk * 100.0), m.map_or(String::new(), |m| format!("{} of {}", human_bytes(m.disk_used), human_bytes(m.disk_total)))))
+            .child(stat("UPTIME", m.map_or("-".into(), |m| uptime(m.uptime_s)), format!("{} ports open", self.ports.len())));
+
+        // ── pulse
+        let slide = self.sampled.map_or(1.0, |s| (s.elapsed().as_secs_f32() / 2.0).min(1.0));
+        let series = |q: &VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
+        let graph = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .text_size(px(15.))
-                            .child(div().text_color(rgb(ACCENT)).child(format!("herd@{host}")))
-                            .child(div().text_color(rgb(FAINT)).child(":~$ watch"))
-                            .child(div().ml(px(4.)).w(px(9.)).h(px(16.)).bg(if blink { rgb(ACCENT).into() } else { alpha(BG, 0.0) })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(14.))
-                            .text_size(px(11.))
-                            .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(div().text_color(rgb(MUTED)).child(link)))
-                            .child(div().text_color(rgb(FAINT)).child(format!("up {up}")))
-                            .child(div().text_color(rgb(AMBER)).child(format!("{working} working")))
-                            .child(div().px(px(5.)).bg(if need > 0 { rgb(RED).into() } else { alpha(BG, 0.0) }).text_color(rgb(if need > 0 { BG } else { FAINT })).child(format!("{need} need you"))),
-                    ),
-            );
-        let sweep = (t / 3.2).fract();
-        let scan = div().relative().h(px(1.)).bg(rgb(LINE)).child(div().absolute().top(px(-1.)).left(relative(sweep)).w(px(90.)).h(px(3.)).bg(alpha(ACCENT, 0.8)));
+                    .items_center()
+                    .gap(px(14.))
+                    .child(heading("PULSE"))
+                    .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(ACCENT))).child("cpu"))
+                    .child(div().flex().items_center().gap(px(5.)).text_size(px(10.5)).text_color(rgb(MUTED)).child(div().w(px(10.)).h(px(2.)).bg(rgb(AMBER))).child("network")),
+            )
+            .child(div().h(px(92.)).child(pulse(series(&self.cpu_hist), series(&self.net_hist), slide)));
 
-        // ── vitals: four live tiles
-        let vitals = match &self.machine {
-            Some(m) => {
-                let mem = m.mem_used as f32 / m.mem_total.max(1) as f32;
-                let (rx, tx) = self.net_rate.unwrap_or((0, 0));
-                div()
-                    .flex()
-                    .gap(px(if narrow { 12. } else { 28. }))
-                    .child(tile("cpu", format!("{:.0}%", m.cpu * 100.0), format!("{} cores", m.cores), &self.cpu_hist, if m.cpu > 0.9 { RED } else { ACCENT }, narrow))
-                    .child(tile("memory", format!("{:.0}%", mem * 100.0), format!("{} / {}", human_bytes(m.mem_used), human_bytes(m.mem_total)), &self.mem_hist, if mem > 0.9 { RED } else { SLATE }, narrow))
-                    .child(tile("network", rate(rx + tx), format!("in {}  out {}", rate(rx), rate(tx)), &self.net_hist, AMBER, narrow))
-                    .child(tile("load", format!("{:.2}", m.load1), format!("{} procs", self.sys.procs.len()), &self.load_hist, MUTED, narrow))
-            }
-            None => div().h(px(76.)).flex().items_center().text_size(px(12.)).text_color(rgb(FAINT)).child("waiting for vitals..."),
-        };
-
-        // ── agents with a moving activity bar
-        let mut agents = div().flex().flex_col();
-        for (i, a) in agents_v.iter().enumerate() {
-            let (c, st) = match a.status {
+        // ── the pack
+        let mut pack = div().flex().flex_wrap().gap(px(10.));
+        for (i, ag) in agents.iter().enumerate() {
+            let (c, st) = match ag.status {
                 AgentStatus::NeedsYou => (RED, "needs you"),
                 AgentStatus::Working => (AMBER, "working"),
                 AgentStatus::Idle => (GREEN, "idle"),
                 AgentStatus::Unknown => (FAINT, "ready"),
             };
-            let mut bar = div().flex().gap(px(2.));
-            let head = ((t * 9.0) as usize + i * 3) % 14;
-            for k in 0..14 {
-                let lit = match a.status {
-                    AgentStatus::Working => (k + 14 - head) % 14 < 4,
-                    AgentStatus::NeedsYou => blink,
-                    _ => false,
-                };
-                bar = bar.child(div().w(px(4.)).h(px(10.)).bg(if lit { rgb(c).into() } else { alpha(LINE, 1.0) }));
-            }
-            let kind = if a.agent == Some(AgentKind::Agy) { "agy" } else { "claude" };
-            let name = a.name.clone();
-            agents = agents.child(
+            let live = matches!(ag.status, AgentStatus::Working | AgentStatus::NeedsYou);
+            let glow = if live { 0.35 + 0.65 * (0.5 + 0.5 * (t * 3.0 + i as f32).sin()) } else { 1.0 };
+            let kind = if ag.agent == Some(AgentKind::Agy) { "agy" } else { "Claude Code" };
+            let name = ag.name.clone();
+            pack = pack.child(
                 div()
                     .id(ElementId::Name(format!("ha{i}").into()))
-                    .h(px(ROW))
+                    .relative()
+                    .w(px(230.))
+                    .h(px(60.))
+                    .px(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(12.))
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .bg(rgb(PANEL))
+                    .border_1()
+                    .border_color(if ag.status == AgentStatus::NeedsYou { alpha(RED, 0.8) } else { alpha(LINE, 1.0) })
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(PANEL)))
+                    .hover(|d| d.border_color(rgb(ACCENT)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_tmux(&name);
                         cx.notify();
                     }))
-                    .child(pip(6., c))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FG)).child(format!("{} / {kind}", crate::side::pretty(a))))
-                    .child(bar)
-                    .child(div().w(px(66.)).flex_none().text_size(px(10.)).text_color(rgb(c)).child(st)),
+                    .child(svg().path("brand/direwolf.svg").absolute().right(px(-6.)).bottom(px(-12.)).size(px(64.)).text_color(alpha(c, 0.10)))
+                    .child(div().size(px(9.)).flex_none().rounded_full().bg(alpha(c, glow)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(crate::side::pretty(ag)))
+                            .child(div().text_size(px(11.)).text_color(rgb(c)).child(format!("{st}  ·  {kind}"))),
+                    ),
             );
         }
-        if agents_v.is_empty() {
-            agents = agents.child(div().h(px(ROW)).flex().items_center().text_size(px(12.)).text_color(rgb(FAINT)).child("no agents. launch one ->"));
-        }
-        let launch = div()
-            .flex()
-            .gap(px(5.))
-            .child(self.mini_btn("hl-claude", "bot", "claude", |t| t.new_session(Some(AgentKind::Claude)), cx))
-            .child(self.mini_btn("hl-agy", "sparkles", "agy", |t| t.new_session(Some(AgentKind::Agy)), cx))
-            .child(self.mini_btn("hl-team", "users", "team", |t| t.new_team(), cx));
+        pack = pack.child(
+            div()
+                .id("ha-new")
+                .h(px(60.))
+                .px(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(10.))
+                .border_1()
+                .border_dashed()
+                .border_color(rgb(LINE))
+                .cursor_pointer()
+                .hover(|d| d.border_color(rgb(ACCENT)))
+                .text_size(px(12.))
+                .text_color(rgb(MUTED))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.new_menu = true;
+                    cx.notify();
+                }))
+                .child(icon("plus", 13., ACCENT))
+                .child("New"),
+        );
 
-        // ── top processes, live
-        let mut top: Vec<_> = self.sys.procs.iter().collect();
-        top.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
-        let mut procs = div().flex().flex_col();
-        for p in top.iter().take(24) {
-            let exe = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
-            let c = if p.cpu > 0.9 { RED } else if p.cpu > 0.3 { AMBER } else { MUTED };
-            procs = procs.child(
-                div()
-                    .h(px(24.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_size(px(11.))
-                    .child(div().w(px(56.)).flex_none().text_color(rgb(FAINT)).child(p.pid.to_string()))
-                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(FG)).child(exe))
-                    .child(div().w(px(40.)).flex_none().h(px(4.)).bg(rgb(LINE)).child(div().h_full().w(relative(p.cpu.clamp(0.0, 1.0))).bg(rgb(c))))
-                    .child(div().w(px(36.)).flex_none().text_color(rgb(c)).child(format!("{:.0}%", p.cpu * 100.0))),
-            );
-        }
-        if top.is_empty() {
-            procs = procs.child(div().h(px(24.)).flex().items_center().text_size(px(11.)).text_color(rgb(FAINT)).child("sampling..."));
-        }
-
-        // ── event feed: newest first, older lines fade
-        let mut feed = div().flex().flex_col();
-        for (k, (at, c, text)) in self.events.iter().take(40).enumerate() {
-            let a = (1.0 - k as f32 * 0.035).max(0.25);
-            feed = feed.child(
-                div()
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_size(px(11.))
-                    .opacity(a)
-                    .child(div().w(px(64.)).flex_none().text_color(rgb(FAINT)).child(format!("[{at:>7.1}]")))
-                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(*c)).child(text.clone())),
-            );
-        }
-
-        // ── command bar
-        let kind = if self.new_kind == AgentKind::Agy { "agy" } else { "claude" };
+        // ── ask for work
+        let kind = if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" };
         let repo = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
+        let chip = |id: &'static str, text: String| {
+            div().id(id).flex_none().h(px(24.)).px(px(8.)).flex().items_center().rounded(px(6.)).bg(rgb(BG)).cursor_pointer().hover(|d| d.bg(rgb(LINE))).text_size(px(11.)).text_color(rgb(MUTED)).child(text)
+        };
         let bar = div()
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(12.))
-            .min_h(px(38.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .min_h(px(42.))
+            .rounded(px(10.))
             .bg(rgb(PANEL))
             .border_1()
-            .border_color(if self.draft.is_empty() { rgb(LINE) } else { rgb(ACCENT) })
-            .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(rgb(ACCENT)).child(">"))
+            .border_color(if self.draft.is_empty() { alpha(LINE, 1.0) } else { alpha(ACCENT, 0.8) })
+            .child(svg().path("brand/direwolf.svg").size(px(18.)).flex_none().text_color(rgb(ACCENT)))
             .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(rgb(FG)).child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)))
-            .child(
+            .child(chip("k-kind", kind.to_string()).on_click(cx.listener(|this, _, _, cx| {
+                this.new_kind = if this.new_kind == AgentKind::Agy { AgentKind::Claude } else { AgentKind::Agy };
+                cx.notify();
+            })))
+            .child(chip("k-repo", format!("in {repo}")).on_click(cx.listener(|this, _, _, cx| {
+                this.repo_pick = (this.repo_pick + 1) % this.repos.len().max(1);
+                cx.notify();
+            })));
+
+        div().size_full().bg(rgb(BG)).font_family(UI).child(
+            div().id("home").size_full().overflow_y_scroll().child(
                 div()
-                    .id("kind")
-                    .flex_none()
-                    .px(px(6.))
-                    .h(px(22.))
+                    .w_full()
+                    .max_w(px(1240.))
+                    .mx_auto()
+                    .px(px(if narrow { 16. } else { 28. }))
+                    .py(px(14.))
                     .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .hover(|d| d.border_color(rgb(ACCENT)))
-                    .text_size(px(11.))
-                    .text_color(rgb(MUTED))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.new_kind = if this.new_kind == AgentKind::Agy { AgentKind::Claude } else { AgentKind::Agy };
-                        cx.notify();
-                    }))
-                    .child(format!("new task / {kind} in {repo}")),
-            );
-
-        let col = |name: &str, right: AnyElement, body: Div| -> Div {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().flex_none().h(px(26.)).flex().items_center().justify_between().border_b_1().border_color(rgb(LINE)).child(label(name, MUTED)).child(right))
-                .child(div().flex_1().min_h_0().overflow_hidden().child(body))
-        };
-        // oscilloscope: cpu above the centre line, network below, full width
-        let n = self.cpu_hist.len().max(self.net_hist.len()).max(1);
-        let mut scope_up = div().flex_1().flex().items_end().gap(px(1.));
-        let mut scope_dn = div().flex_1().flex().items_start().gap(px(1.));
-        for i in 0..HIST {
-            let get = |q: &std::collections::VecDeque<f32>| -> f32 {
-                let k = i as isize - (HIST as isize - q.len() as isize);
-                if k >= 0 { q[k as usize] } else { 0.0 }
-            };
-            let (c, nv) = (get(&self.cpu_hist), get(&self.net_hist));
-            let a = 0.3 + 0.7 * (i as f32 / HIST as f32);
-            scope_up = scope_up.child(div().flex_1().h(relative(c.clamp(0.02, 1.0))).bg(alpha(ACCENT, a)));
-            scope_dn = scope_dn.child(div().flex_1().h(relative(nv.clamp(0.02, 1.0))).bg(alpha(AMBER, a * 0.8)));
-        }
-        let _ = n;
-        let scope = div()
-            .flex_none()
-            .h(px(96.))
-            .flex()
-            .flex_col()
-            .child(div().flex().justify_between().child(label("cpu", ACCENT)).child(label("oscilloscope / 2 s per bar", FAINT)).child(label("net", AMBER)))
-            .child(div().flex_1().flex().flex_col().child(scope_up).child(div().h(px(1.)).bg(rgb(LINE))).child(scope_dn));
-
-        // CRT scanlines over the whole dashboard (no hitboxes: clicks pass through)
-        let mut lines = div().absolute().top_0().left_0().size_full().flex().flex_col();
-        for _ in 0..480 {
-            lines = lines.child(div().h(px(2.)).flex_none()).child(div().h(px(1.)).flex_none().bg(alpha(0x000000, 0.18)));
-        }
-
-        div().size_full().relative().bg(rgb(BG)).overflow_hidden().child(
-            div()
-                .id("home")
-                .size_full()
-                .px(px(if narrow { 16. } else { 32. }))
-                .py(px(if narrow { 12. } else { 20. }))
-                .font_family(MONO)
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .child(header)
-                .child(scan)
-                .child(div().flex_none().child(vitals))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .gap(px(28.))
-                        .child(col("agents", launch.into_any_element(), agents).flex_grow(1.4))
-                        .children((!narrow).then(|| col("top processes", div().text_size(px(10.)).text_color(rgb(FAINT)).child("by cpu").into_any_element(), procs)))
-                        .child(col("events", div().text_size(px(10.)).text_color(rgb(FAINT)).child("live").into_any_element(), feed)),
-                )
-                .child(scope)
-                .child(div().flex_none().child(bar)),
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(hero)
+                    .child(strip)
+                    .child(graph)
+                    .child(pack)
+                    .child(bar),
+            ),
         )
-        .child(lines)
     }
 
-    /// Repaint ~8 fps while home is on screen, so the dashboard moves.
+    /// Redraw at ~30 fps while Home is on screen (and ease the dials).
     pub(crate) fn home_ticker(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(std::time::Duration::from_millis(125)).await;
+            cx.background_executor().timer(std::time::Duration::from_millis(33)).await;
             let alive = this
                 .update(cx, |app, cx| {
+                    // good news fades by itself; errors stay until clicked
+                    if app.notice.as_ref().map_or(false, |n| !n.0) && app.notice_at.elapsed().as_secs() >= 5 {
+                        app.notice = None;
+                        cx.notify();
+                    }
                     if app.mode == crate::sys::Mode::Work && app.view == crate::View::Board && app.boot.is_none() {
+                        if let Some(m) = &app.machine {
+                            let (cpu, mem) = (m.cpu, m.mem_used as f32 / m.mem_total.max(1) as f32);
+                            let (disk, load) = (m.disk_used as f32 / m.disk_total.max(1) as f32, m.load1 / m.cores.max(1) as f32);
+                            app.anim.ease(cpu, mem, disk, load);
+                        }
                         cx.notify();
                     }
                 })
@@ -368,6 +483,3 @@ impl Brambler {
         })
     }
 }
-
-#[allow(dead_code)]
-fn _instant_used(_: Instant) {}

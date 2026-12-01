@@ -5,36 +5,29 @@
 use bramble_proto::*;
 use gpui_kit::*;
 
-use crate::doc::{self, Inline, Mark, Md};
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 
-// Phosphor console: green-black, soft phosphor text, one phosphor accent, CRT amber.
-pub const BG: u32 = 0x0a0d0b;
-pub const FG: u32 = 0xd8e6dc;
-pub(crate) const PANEL: u32 = 0x101511;
-pub(crate) const PANEL_HI: u32 = 0x162019;
-pub(crate) const LINE: u32 = 0x1e2a21;
-pub(crate) const MUTED: u32 = 0x93a89a;
-pub(crate) const FAINT: u32 = 0x5c7064;
-pub(crate) const ACCENT: u32 = 0x3dff9a; // phosphor: focus, selection, primary action
-pub(crate) const MINT: u32 = 0x3dff9a;
-pub(crate) const GREEN: u32 = 0x7ee2a8; // idle / live (calmer than the accent)
-pub(crate) const AMBER: u32 = 0xffb000; // CRT amber: working
-pub(crate) const RED: u32 = 0xff5555; // needs you, errors
-pub(crate) const SLATE: u32 = 0x4dd2ff; // info / memory
-/// One font everywhere — chrome and terminals (JetBrains Mono, bundled, OFL).
+// Moonlit steel: deep slate, silver text, one ice-blue accent; warm colours only for status.
+pub const BG: u32 = 0x0b0d11;
+pub const FG: u32 = 0xdbe2ea;
+pub(crate) const PANEL: u32 = 0x12161c;
+pub(crate) const PANEL_HI: u32 = 0x1a2029;
+pub(crate) const LINE: u32 = 0x222a35;
+pub(crate) const MUTED: u32 = 0x93a1b1;
+pub(crate) const FAINT: u32 = 0x5a6675;
+pub(crate) const ACCENT: u32 = 0x6fc3e8; // ice: focus, selection, primary action
+pub(crate) const GREEN: u32 = 0x74cfa0; // idle / live
+pub(crate) const AMBER: u32 = 0xe3b062; // working
+pub(crate) const RED: u32 = 0xee6f6a; // needs you, errors
+pub(crate) const SLATE: u32 = 0x7ea6f0; // memory
+/// Terminals and tables.
 pub(crate) const MONO: &str = "JetBrains Mono";
-pub(crate) const DISPLAY: &str = "JetBrains Mono";
-pub(crate) const SERIF_D: &str = "JetBrains Mono";
-pub(crate) const UI: &str = "JetBrains Mono";
-/// Only for the giant wordmark and big numbers on home (Rubik Glitch, bundled, OFL).
-pub(crate) const GLITCH: &str = "Rubik Glitch";
-pub const RAIL: f32 = 0.0; // no fixed rail: chrome floats
-pub const TOPBAR: f32 = 30.0; // drag strip under the traffic lights
-pub const STATUS: f32 = 62.0; // room for the floating dock
-pub const TERM_HEAD: f32 = 44.0;
-pub const PAD: f32 = 12.0;
+/// Everything else is a native app: the system font.
+pub(crate) const UI: &str = ".SystemUIFont";
+pub(crate) const DISPLAY: &str = ".SystemUIFont";
+pub const TOPBAR: f32 = 40.0; // the one bar: window buttons, surfaces, new, vitals
+pub const STATUS: f32 = 0.0; // nothing is reserved at the bottom
 
 pub(crate) fn hs(c: u32) -> Hsla {
     rgb(c).into()
@@ -114,12 +107,6 @@ pub(crate) fn th(w: Option<f32>, text: &str) -> Div {
 }
 
 impl Brambler {
-    /// Left pane width: scales with the window, hidden with ⌘\.
-    pub(crate) fn left_w(&self) -> f32 {
-        // the drawer floats over the panes, so nothing is reserved on the left
-        RAIL
-    }
-
     pub(crate) fn toggle(&mut self, run: RunId, i: u32) {
         if !self.expanded.remove(&(run, i)) {
             self.expanded.insert((run, i));
@@ -135,32 +122,6 @@ impl Brambler {
     }
 
     // ───────────────────────── composer ─────────────────────────
-
-    pub(crate) fn composer(&self, _placeholder: &str, hint: &str, big: bool) -> Div {
-        let empty = self.draft.is_empty();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .rounded(px(5.))
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(if empty { hs(LINE) } else { alpha(ACCENT, 0.55) })
-                    .px(px(14.))
-                    .py(px(if big { 12. } else { 8. }))
-                    .min_h(px(if big { 96. } else { 40. }))
-                    .font_family(MONO)
-                    .text_size(px(14.))
-                    .text_color(rgb(FG))
-                    .child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)),
-            )
-            .child(div().px_2().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(hint.to_string()))
-    }
-
-    // ───────────────────────── workbench ─────────────────────────
 
     /// The frame: content runs edge to edge; chrome floats over it as islands
     /// (a slim top strip, a bottom dock, a drawer that slides in and out).
@@ -192,7 +153,7 @@ impl Brambler {
                     .overflow_hidden()
                     .child(body),
             )
-            .child(self.topstrip());
+            .child(self.topbar(cx));
         if self.drawer_open {
             root = root
                 .child(
@@ -223,26 +184,118 @@ impl Brambler {
         if let Some(c) = self.confirm_bar() {
             root = root.child(div().absolute().left_0().right_0().bottom(px(STATUS)).child(c));
         }
-        root = root.child(self.dock(cx));
+        if self.new_menu {
+            root = root.child(self.new_menu_view(cx));
+        }
+        if let Some((err, text)) = self.notice.clone() {
+            root = root.child(
+                div()
+                    .id("toast")
+                    .absolute()
+                    .bottom(px(14.))
+                    .right(px(14.))
+                    .max_w(px(460.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(PANEL_HI))
+                    .border_1()
+                    .border_color(alpha(if err { RED } else { ACCENT }, 0.6))
+                    .font_family(UI)
+                    .text_size(px(12.))
+                    .text_color(rgb(FG))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        cx.notify();
+                    }))
+                    .child(text),
+            );
+        }
         if self.boot.is_some() {
             root = root.child(self.boot_view());
         }
         root.into_any_element()
     }
 
-    /// Slim strip under the window buttons: wordmark, link, last message, vitals.
-    fn topstrip(&self) -> Div {
+    /// The one bar: surfaces as text tabs, "New", the link and two vitals.
+    fn topbar(&self, cx: &mut Context<Self>) -> Div {
         let (dot, line) = self.conn_line();
-        let vit = self.machine.as_ref().map(|m| {
-            format!(
-                "cpu {:.0}%   ram {}/{}   load {:.2}   up {}",
-                m.cpu * 100.0,
-                human_bytes(m.mem_used),
-                human_bytes(m.mem_total),
-                m.load1,
-                uptime(m.uptime_s)
+        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count() + self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).count();
+        let home_on = self.mode == Mode::Work && self.view == View::Board;
+        let live_on = self.mode == Mode::Work && !home_on;
+        let tab = |id: &'static str, text: &'static str, on: bool| -> Stateful<Div> {
+            div()
+                .id(id)
+                .relative()
+                .h(px(TOPBAR - 1.0))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(rgb(if on { FG } else { MUTED }))
+                .hover(|d| d.text_color(rgb(FG)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(text)
+                .children(on.then(|| div().absolute().bottom_0().left(px(10.)).right(px(10.)).h(px(2.)).bg(rgb(ACCENT))))
+        };
+        let square = |id: &'static str, ic: &'static str, on: bool| -> Stateful<Div> {
+            div()
+                .id(id)
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .bg(if on { hs(PANEL_HI) } else { alpha(BG, 0.0) })
+                .hover(|d| d.bg(rgb(PANEL_HI)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(icon(ic, 14., MUTED))
+        };
+        let tabs = div()
+            .flex()
+            .items_center()
+            .child(tab("t-home", "Home", home_on).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Work);
+                this.view = View::Board;
+                this.want_focus = Some(false);
+                cx.notify();
+            })))
+            .child(
+                tab("t-live", "Live", live_on)
+                    .children((need > 0).then(|| div().min_w(px(15.)).h(px(15.)).px(px(4.)).flex().items_center().justify_center().rounded_full().bg(rgb(RED)).text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(rgb(BG)).child(need.to_string())))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_mode(Mode::Work);
+                        if let Some(p) = this.panes.first().copied() {
+                            if !matches!(this.view, View::Term(_)) {
+                                this.view = View::Term(p);
+                                this.want_focus = Some(false);
+                            }
+                        }
+                        cx.notify();
+                    })),
             )
-        });
+            .child(tab("t-procs", "Processes", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Procs);
+                cx.notify();
+            })))
+            .child(tab("t-units", "Services", self.mode == Mode::Units).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Units);
+                cx.notify();
+            })))
+            .child(tab("t-files", "Files", self.mode == Mode::Files).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Files);
+                cx.notify();
+            })));
+        let vit = self.machine.as_ref().filter(|_| self.win_w > 980.0).map(|m| format!("CPU {:.0}%    RAM {:.0}%", m.cpu * 100.0, m.mem_used as f32 / m.mem_total.max(1) as f32 * 100.0));
+        let link = match &self.conn {
+            Conn::Online => if self.via.is_empty() { "live".to_string() } else { self.via.to_string() },
+            _ => line,
+        };
         div()
             .absolute()
             .top_0()
@@ -256,114 +309,108 @@ impl Brambler {
                     window.start_window_move();
                 }
             })
-            .pl(px(84.))
-            .pr(px(14.))
+            .pl(px(82.))
+            .pr(px(10.))
             .flex()
             .items_center()
             .justify_between()
-            .bg(rgb(0x070908))
+            .font_family(UI)
+            .bg(rgb(BG))
             .border_b_1()
             .border_color(rgb(LINE))
+            .child(div().flex().items_center().gap(px(6.)).child(square("t-drawer", "panel-left", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
+                this.drawer_open = !this.drawer_open;
+                cx.notify();
+            }))).child(tabs))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .child(div().font_family(SERIF_D).text_size(px(13.0)).text_color(rgb(FG)).child("bramble"))
-                    .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(label(&line, MUTED))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(18.))
-                    .children(self.notice.as_ref().map(|(err, t)| div().max_w(px(420.)).truncate().font_family(MONO).text_size(px(11.)).text_color(rgb(if *err { RED } else { GREEN })).child(t.clone())))
-                    .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(vit.unwrap_or_else(|| "no vitals yet".into()))),
+                    .gap(px(14.))
+                    .min_w_0()
+                    .children(vit.map(|v| div().text_size(px(11.)).font_family(MONO).text_color(rgb(FAINT)).child(v)))
+                    .child(div().flex().items_center().gap(px(5.)).min_w_0().child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot))).children((self.win_w > 760.0).then(|| div().max_w(px(180.)).truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(link))))
+                    .child(
+                        div()
+                            .id("t-new")
+                            .h(px(26.))
+                            .px(px(10.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(5.))
+                            .rounded(px(6.))
+                            .bg(alpha(ACCENT, 0.16))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(alpha(ACCENT, 0.28)))
+                            .text_size(px(12.))
+                            .text_color(rgb(FG))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.new_menu = !this.new_menu;
+                                cx.notify();
+                            }))
+                            .child(icon("plus", 12., ACCENT))
+                            .child("New"),
+                    ),
             )
     }
 
-    /// The floating dock: drawer, surfaces, launchers.
-    fn dock(&self, cx: &mut Context<Self>) -> Div {
-        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count() + self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).count();
-        let home_on = self.mode == Mode::Work && self.view == View::Board;
-        let grid_on = self.mode == Mode::Work && matches!(self.view, View::Term(_) | View::Run(_));
-        let btn = |id: &'static str, ic: &'static str, tag: &'static str, on: bool| -> Stateful<Div> {
+    /// What "New" opens: an agent, a shell or a team, in the chosen project.
+    fn new_menu_view(&self, cx: &mut Context<Self>) -> Div {
+        let repo = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
+        let item = |id: &'static str, ic: &'static str, text: &'static str| -> Stateful<Div> {
             div()
                 .id(id)
-                .relative()
-                .w(px(58.))
-                .h(px(44.))
+                .h(px(30.))
+                .px(px(10.))
                 .flex()
-                .flex_col()
                 .items_center()
-                .justify_center()
-                .gap(px(4.))
+                .gap(px(10.))
+                .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|d| d.bg(rgb(PANEL_HI)))
-                .child(icon(ic, 17., if on { FG } else { FAINT }))
-                .child(div().font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(if on { FG } else { FAINT })).child(tag))
-                .children(on.then(|| div().absolute().bottom_0().left(px(18.)).w(px(22.)).h(px(2.)).bg(rgb(FG))))
+                .text_size(px(12.5))
+                .text_color(rgb(FG))
+                .child(icon(ic, 13., MUTED))
+                .child(text)
         };
-        let sep = || div().w(px(1.)).h(px(26.)).mx(px(6.)).bg(rgb(LINE));
-        let island = div()
+        div()
+            .absolute()
+            .top(px(TOPBAR + 4.0))
+            .right(px(10.))
+            .w(px(220.))
+            .p(px(5.))
             .flex()
-            .items_center()
-            .px(px(6.))
+            .flex_col()
+            .font_family(UI)
+            .rounded(px(10.))
             .bg(rgb(PANEL))
             .border_1()
             .border_color(rgb(LINE))
+            .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(btn("d-drawer", if self.drawer_open { "panel-left-close" } else { "panel-left" }, "SESSIONS", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
-                this.drawer_open = !this.drawer_open;
-                cx.notify();
-            })))
-            .child(sep())
-            .child(btn("d-home", "layout-grid", "HOME", home_on).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Work);
-                this.view = View::Board;
-                this.want_focus = Some(false);
-                cx.notify();
-            })))
-            .child(btn("d-grid", "square-terminal", "LIVE", grid_on).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Work);
-                if let Some(p) = this.panes.first().copied() {
-                    this.view = View::Term(p);
-                }
-                cx.notify();
-            })))
-            .child(btn("d-procs", "cpu", "PROCS", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Procs);
-                cx.notify();
-            })))
-            .child(btn("d-units", "server-cog", "SERVICES", self.mode == Mode::Units).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Units);
-                cx.notify();
-            })))
-            .child(btn("d-files", "folder-open", "FILES", self.mode == Mode::Files).on_click(cx.listener(|this, _, _, cx| {
-                this.set_mode(Mode::Files);
-                cx.notify();
-            })))
-            .child(sep())
-            .child(btn("d-claude", "bot", "+CLAUDE", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(div().px(px(10.)).py(px(5.)).text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("in {repo}")))
+            .child(item("n-claude", "bot", "Claude Code").on_click(cx.listener(|this, _, _, cx| {
+                this.new_menu = false;
                 this.new_session(Some(AgentKind::Claude));
                 cx.notify();
             })))
-            .child(btn("d-agy", "sparkles", "+AGY", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(item("n-agy", "sparkles", "agy").on_click(cx.listener(|this, _, _, cx| {
+                this.new_menu = false;
                 this.new_session(Some(AgentKind::Agy));
                 cx.notify();
             })))
-            .child(btn("d-shell", "terminal", "+SHELL", false).on_click(cx.listener(|this, _, _, cx| {
-                this.new_session(None);
-                cx.notify();
-            })))
-            .child(btn("d-team", "users", "+TEAM", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(item("n-team", "users", "Team: lead, worker, shell").on_click(cx.listener(|this, _, _, cx| {
+                this.new_menu = false;
                 this.new_team();
                 cx.notify();
             })))
-            .children((need > 0).then(|| {
-                div().ml(px(6.)).px(px(8.)).h(px(26.)).flex().items_center().bg(rgb(RED)).font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(BG)).child(format!("{need} NEED YOU"))
-            }));
-        div().absolute().left_0().right_0().bottom(px(9.)).flex().justify_center().child(island)
+            .child(item("n-shell", "terminal", "Shell").on_click(cx.listener(|this, _, _, cx| {
+                this.new_menu = false;
+                this.new_session(None);
+                cx.notify();
+            })))
     }
 
     fn right(&self, cx: &mut Context<Self>) -> Div {

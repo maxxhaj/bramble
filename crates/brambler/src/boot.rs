@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
-use crate::view::{alpha, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, RED, SERIF_D};
+use crate::view::{alpha, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, RED};
 use crate::Brambler;
 
 pub struct Boot {
@@ -97,7 +97,7 @@ impl Brambler {
         let blink = (t * 2.2) as u32 % 2 == 0;
         let mut log = div().flex().flex_col().gap(px(3.)).font_family(MONO).text_size(px(12.5));
         let n = b.lines.len();
-        for (i, (at, text, st)) in b.lines.iter().enumerate().skip(n.saturating_sub(14)) {
+        for (i, (at, text, st)) in b.lines.iter().enumerate().skip(n.saturating_sub(9)) {
             let (tag, c) = match st {
                 1 => ("  OK  ", GREEN),
                 2 => (" FAIL ", RED),
@@ -127,25 +127,20 @@ impl Brambler {
             .justify_center()
             .child(
                 div()
-                    .w(px(720.))
+                    .w(px(620.))
                     .flex()
                     .flex_col()
                     .gap(px(22.))
                     .child(
                         div()
                             .flex()
-                            .items_end()
-                            .justify_between()
-                            .child(div().font_family(SERIF_D).text_size(px(40.0)).text_color(rgb(FG)).child("bramble"))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap(px(4.))
-                                    .child(crate::view::label("remote os", FAINT))
-                                    .child(crate::view::label(&format!("target / {host}"), MUTED)),
-                            ),
+                            .flex_col()
+                            .items_center()
+                            .gap(px(10.))
+                            // the moon wolf rises as the machine answers
+                            .child(svg().path("brand/wolf-howl.svg").size(px(150.)).text_color(alpha(FG, 0.35 + 0.65 * frac.max((t / 1.2).min(1.0) * 0.6))))
+                            .child(div().text_size(px(34.)).font_weight(FontWeight::LIGHT).text_color(rgb(FG)).child("bramble"))
+                            .child(crate::view::label(&format!("waking {host}"), FAINT)),
                     )
                     .child(
                         div()
@@ -155,7 +150,7 @@ impl Brambler {
                             .child(div().w_full().h(px(2.)).bg(rgb(LINE)).child(div().h_full().w(relative(frac)).bg(rgb(ACCENT))))
                             .child(div().flex().justify_between().child(crate::view::label(&format!("vm link {}/{}", b.steps, TOTAL_STEPS), FAINT)).child(crate::view::label(if b.done_at.is_some() { "ready" } else { "booting" }, if b.done_at.is_some() { GREEN } else { AMBER }))),
                     )
-                    .child(div().min_h(px(300.)).child(log))
+                    .child(div().min_h(px(190.)).child(log))
                     .child(crate::view::label("any key or click skips", FAINT)),
             )
     }
