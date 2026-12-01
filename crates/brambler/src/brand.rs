@@ -6,24 +6,25 @@ use gpui_kit::{AssetSource, SharedString};
 const ART: &[(&str, &[u8])] = &[
     ("brand/art-boot.svg", include_bytes!("../assets/brand/art-boot.svg")),
     ("brand/art-files.svg", include_bytes!("../assets/brand/art-files.svg")),
+    ("brand/art-git.svg", include_bytes!("../assets/brand/art-git.svg")),
     ("brand/art-home.svg", include_bytes!("../assets/brand/art-home.svg")),
     ("brand/art-live.svg", include_bytes!("../assets/brand/art-live.svg")),
     ("brand/art-procs.svg", include_bytes!("../assets/brand/art-procs.svg")),
     ("brand/art-units.svg", include_bytes!("../assets/brand/art-units.svg")),
-    ("brand/ico/beast-eye.svg", include_bytes!("../assets/brand/ico/beast-eye.svg")),
-    ("brand/ico/cave-entrance.svg", include_bytes!("../assets/brand/ico/cave-entrance.svg")),
-    ("brand/ico/claw-slashes.svg", include_bytes!("../assets/brand/ico/claw-slashes.svg")),
-    ("brand/ico/claws.svg", include_bytes!("../assets/brand/ico/claws.svg")),
+    ("brand/ico/agy.svg", include_bytes!("../assets/brand/ico/agy.svg")),
+    ("brand/ico/claude.svg", include_bytes!("../assets/brand/ico/claude.svg")),
     ("brand/ico/direwolf.svg", include_bytes!("../assets/brand/ico/direwolf.svg")),
-    ("brand/ico/fangs.svg", include_bytes!("../assets/brand/ico/fangs.svg")),
-    ("brand/ico/fox-head.svg", include_bytes!("../assets/brand/ico/fox-head.svg")),
-    ("brand/ico/grasping-claws.svg", include_bytes!("../assets/brand/ico/grasping-claws.svg")),
-    ("brand/ico/moon-claws.svg", include_bytes!("../assets/brand/ico/moon-claws.svg")),
-    ("brand/ico/paw-front.svg", include_bytes!("../assets/brand/ico/paw-front.svg")),
-    ("brand/ico/paw-print.svg", include_bytes!("../assets/brand/ico/paw-print.svg")),
-    ("brand/ico/wolf-head.svg", include_bytes!("../assets/brand/ico/wolf-head.svg")),
+    ("brand/ico/files.svg", include_bytes!("../assets/brand/ico/files.svg")),
+    ("brand/ico/git.svg", include_bytes!("../assets/brand/ico/git.svg")),
+    ("brand/ico/home.svg", include_bytes!("../assets/brand/ico/home.svg")),
+    ("brand/ico/live.svg", include_bytes!("../assets/brand/ico/live.svg")),
+    ("brand/ico/procs.svg", include_bytes!("../assets/brand/ico/procs.svg")),
+    ("brand/ico/search.svg", include_bytes!("../assets/brand/ico/search.svg")),
+    ("brand/ico/services.svg", include_bytes!("../assets/brand/ico/services.svg")),
+    ("brand/ico/sessions.svg", include_bytes!("../assets/brand/ico/sessions.svg")),
+    ("brand/ico/shell.svg", include_bytes!("../assets/brand/ico/shell.svg")),
+    ("brand/ico/team.svg", include_bytes!("../assets/brand/ico/team.svg")),
     ("brand/ico/wolf-howl.svg", include_bytes!("../assets/brand/ico/wolf-howl.svg")),
-    ("brand/ico/wolf-trap.svg", include_bytes!("../assets/brand/ico/wolf-trap.svg")),
 ];
 
 pub struct Assets;
@@ -40,24 +41,31 @@ impl AssetSource for Assets {
     }
 }
 
-/// The wolf-family glyph standing in for a plain icon name. Tiny controls
-/// (close, zoom, chevrons, arrows) stay plain so they remain readable.
+/// The wolf version of a plain icon name: the familiar symbol with the wolf in
+/// it. Tiny controls (close, zoom, chevrons, arrows) stay plain.
 pub fn wolf_for(name: &str) -> Option<&'static str> {
     Some(match name {
-        "layout-grid" => "wolf-howl",
-        "square-terminal" => "beast-eye",
-        "folder-open" | "folder" => "cave-entrance",
-        "cpu" => "paw-print",
-        "server-cog" => "claws",
-        "bot" => "wolf-head",
-        "sparkles" => "fox-head",
-        "terminal" => "claw-slashes",
-        "users" => "direwolf",
-        "panel-left" => "paw-front",
-        "external-link" => "wolf-trap",
-        "shield" => "fangs",
-        "search" => "beast-eye",
-        "git-branch" => "grasping-claws",
+        "bot" => "claude",
+        "sparkles" => "agy",
+        "terminal" => "shell",
+        "layout-grid" => "home",
+        "square-terminal" => "live",
+        "folder-open" | "folder" => "files",
+        "git-branch" => "git",
+        "cpu" => "procs",
+        "server-cog" => "services",
+        "users" => "team",
+        "search" => "search",
+        "panel-left" => "sessions",
         _ => return None,
     })
+}
+
+/// Claude and agy keep their own colours so they read at a glance.
+pub fn own_color(name: &str) -> Option<u32> {
+    match name {
+        "bot" => Some(0xd97757),
+        "sparkles" => Some(0x5a9cf8),
+        _ => None,
+    }
 }

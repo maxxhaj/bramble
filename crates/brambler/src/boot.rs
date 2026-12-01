@@ -125,7 +125,7 @@ impl Brambler {
             .flex()
             .items_center()
             .justify_center()
-            .child(img("brand/art-boot.svg").absolute().right(px(-110.)).top(px(-70.)).size(px(760.)))
+            .child(img("brand/art-boot.svg").absolute().right(px(48.)).top(px(48.)).size(px(300.)))
             .child(
                 div()
                     .w(px(620.))

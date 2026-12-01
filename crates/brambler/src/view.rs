@@ -41,10 +41,11 @@ pub(crate) fn alpha(c: u32, a: f32) -> Hsla {
 /// A Lucide icon from the bundled set — never a text glyph.
 pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
     let (path, size) = match crate::brand::wolf_for(name) {
-        // the wolf glyphs are finer than line icons, so they get a little more room
+        // the wolf icons carry more detail than line icons, so they get more room
         Some(w) => (format!("brand/ico/{w}.svg"), size * 1.18),
         None => (format!("icons/{name}.svg"), size),
     };
+    let color = crate::brand::own_color(name).unwrap_or(color);
     svg().path(SharedString::from(path)).size(px(size)).flex_none().text_color(rgb(color))
 }
 
@@ -94,16 +95,16 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
     d.child(label)
 }
 
-/// One wolf, face on, large in the top right: each screen has its own colour of it.
-pub(crate) fn wallpaper(screen: &'static str, w: f32, h: f32) -> Div {
-    let side = (h * 1.08).min(w * 0.78);
+/// A small, faint wolf mark in the top right; each screen has its own colour of it.
+pub(crate) fn wallpaper(screen: &'static str, w: f32, _h: f32) -> Div {
+    let side = (w * 0.2).clamp(160., 300.);
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
         .overflow_hidden()
-        .child(img(SharedString::from(format!("brand/art-{screen}.svg"))).absolute().right(px(-side * 0.14)).top(px(-side * 0.07)).size(px(side)))
+        .child(img(SharedString::from(format!("brand/art-{screen}.svg"))).absolute().right(px(24.)).top(px(20.)).size(px(side)))
 }
 
 pub(crate) fn human_bytes(b: u64) -> String {

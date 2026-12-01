@@ -85,7 +85,7 @@ impl Brambler {
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
         ];
         for t in &self.tmux {
-            all.push((if t.agent.is_some() { "bot" } else { "terminal" }, crate::side::pretty(t), format!("session · {}", t.cwd.replace("/home/herd", "~")), Act::Session(t.name.clone())));
+            all.push((match t.agent { Some(bramble_proto::AgentKind::Agy) => "sparkles", Some(_) => "bot", None => "terminal" }, crate::side::pretty(t), format!("session · {}", t.cwd.replace("/home/herd", "~")), Act::Session(t.name.clone())));
         }
         for (i, r) in self.repos.iter().enumerate() {
             all.push(("folder", r.name.clone(), format!("project · {} · choose", r.branch), Act::Project(i)));
