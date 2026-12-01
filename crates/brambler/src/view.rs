@@ -10,22 +10,27 @@ use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 use bramble_proto::VERSION;
 
-pub const BG: u32 = 0x0a0f0f;
+pub const BG: u32 = 0x070b0b;
 pub const FG: u32 = 0xdce8e6;
-pub(crate) const PANEL: u32 = 0x0e1514;
-pub(crate) const PANEL_HI: u32 = 0x192120;
-pub(crate) const LINE: u32 = 0x242e2d;
+pub(crate) const PANEL: u32 = 0x0c1313;
+pub(crate) const PANEL_HI: u32 = 0x122020;
+pub(crate) const LINE: u32 = 0x1b2827;
 pub(crate) const MUTED: u32 = 0xa2adac;
 pub(crate) const FAINT: u32 = 0x6d7876;
 const PROSE: u32 = 0xdce8e6; // warm, so long reading doesn't feel clinical
-pub(crate) const ACCENT: u32 = 0x9bd0cc;
+pub(crate) const ACCENT: u32 = 0x41f7d0; // Caelestia neon (term10): GX-loud, still not purple
 pub(crate) const GREEN: u32 = 0x34c359;
 pub(crate) const AMBER: u32 = 0xe3e4c5;
 pub(crate) const RED: u32 = 0xfa746f;
 const SERIF: &str = "Charter";
 pub(crate) const MONO: &str = "Menlo";
+/// Headings, labels, numbers: condensed and loud, like Opera GX.
+pub(crate) const DISPLAY: &str = "DIN Condensed";
+/// Everything else readable.
+pub(crate) const UI: &str = "Avenir Next";
+pub const RAIL: f32 = 60.0;
 const COL: f32 = 720.0; // reading measure
-pub const TOPBAR: f32 = 34.0;
+pub const TOPBAR: f32 = 40.0;
 pub const STATUS: f32 = 22.0;
 pub const TERM_HEAD: f32 = 44.0;
 pub const PAD: f32 = 12.0;
@@ -67,7 +72,7 @@ fn styled(i: &Inline) -> StyledText {
 }
 
 pub(crate) fn small_caps(text: &str, color: u32) -> Div {
-    div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(text.to_uppercase())
+    div().font_family(DISPLAY).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(rgb(color)).child(text.to_uppercase())
 }
 
 fn markdown(src: &str) -> Div {
@@ -130,9 +135,8 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
         .gap(px(6.))
         .h(px(22.))
         .px(px(7.))
-        .rounded(px(2.))
         .border_1()
-        .border_color(if primary { alpha(ACCENT, 0.75) } else { hs(FAINT) })
+        .border_color(if primary { hs(ACCENT) } else { hs(LINE) })
         .font_family(MONO)
         .text_size(px(11.5))
         .text_color(rgb(FG))
@@ -201,7 +205,7 @@ fn section(name: &str, note: String) -> Div {
 impl Brambler {
     /// Left pane width: scales with the window, hidden with ⌘\.
     pub(crate) fn left_w(&self) -> f32 {
-        if self.left_hidden || self.mode != Mode::Work { 0.0 } else { crate::side::SIDE }
+        RAIL + if self.left_hidden || self.mode != Mode::Work { 0.0 } else { crate::side::SIDE }
     }
 
     pub(crate) fn toggle(&mut self, run: RunId, i: u32) {
@@ -312,8 +316,8 @@ impl Brambler {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.topbar(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(self.topbar())
+            .child(div().flex_1().min_h_0().flex().child(self.rail(cx)).child(div().flex_1().min_w_0().h_full().child(body)))
             .children(self.confirm_bar())
             .child(
                 div()
@@ -348,24 +352,37 @@ impl Brambler {
             .into_any_element()
     }
 
-    fn topbar(&self, cx: &mut Context<Self>) -> Div {
+    /// GX-style top bar: wordmark, link state, segmented vitals.
+    fn topbar(&self) -> Div {
         let (dot, line) = self.conn_line();
-        let items = self.items();
-        let need = items.iter().filter(|i| i.lane == 0).count();
-        let work = items.iter().filter(|i| i.lane == 1).count();
-        let mut v = div().flex().items_center().gap(px(14.));
+        let seg = |label: &str, frac: f32, val: String| -> Div {
+            let f = frac.clamp(0.0, 1.0);
+            let lit = (f * 12.0).ceil() as usize;
+            let c = if f > 0.9 { RED } else if f > 0.75 { AMBER } else { ACCENT };
+            let mut bar = div().flex().gap(px(2.)).items_center();
+            for i in 0..12 {
+                bar = bar.child(div().w(px(5.)).h(px(12.)).bg(if i < lit { hs(c) } else { hs(LINE) }));
+            }
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(FAINT)).child(label.to_string()))
+                .child(bar)
+                .child(div().w(px(70.)).font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FG)).child(val))
+        };
+        let mut v = div().flex().items_center().gap(px(18.));
         match &self.machine {
             Some(m) => {
                 let mem = m.mem_used as f32 / m.mem_total.max(1) as f32;
                 let disk = m.disk_used as f32 / m.disk_total.max(1) as f32;
                 v = v
-                    .child(meter("cpu", m.cpu, format!("{:.0}%", m.cpu * 100.0)))
-                    .child(meter("mem", mem, format!("{}/{}", human_bytes(m.mem_used), human_bytes(m.mem_total))))
-                    .children((self.win_w > 1250.0).then(|| meter("dsk", disk, format!("{}/{}", human_bytes(m.disk_used), human_bytes(m.disk_total)))))
-                    .children((self.win_w > 1100.0).then(|| div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("load")).child(div().text_color(rgb(MUTED)).child(format!("{:.2}", m.load1)))))
-                    .children((self.win_w > 1350.0).then(|| div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("up")).child(div().text_color(rgb(MUTED)).child(uptime(m.uptime_s)))));
+                    .child(seg("CPU", m.cpu, format!("{:.0}%", m.cpu * 100.0)))
+                    .child(seg("RAM", mem, format!("{}/{}", human_bytes(m.mem_used), human_bytes(m.mem_total))))
+                    .children((self.win_w > 1250.0).then(|| seg("DSK", disk, format!("{:.0}%", disk * 100.0))))
+                    .children((self.win_w > 1100.0).then(|| div().font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FAINT)).child(format!("LOAD {:.2}  ·  UP {}", m.load1, uptime(m.uptime_s).to_uppercase()))));
             }
-            None => v = v.child(div().text_color(rgb(FAINT)).child("no vitals yet")),
+            None => v = v.child(div().font_family(DISPLAY).text_size(px(14.)).text_color(rgb(FAINT)).child("NO VITALS YET")),
         }
         div()
             .flex_none()
@@ -377,53 +394,23 @@ impl Brambler {
                 }
             })
             .h(px(TOPBAR))
-            .pl(px(84.))
-            .pr(px(14.))
+            .pl(px(86.))
+            .pr(px(16.))
             .flex()
             .items_center()
             .justify_between()
+            .bg(rgb(0x050808))
             .border_b_1()
             .border_color(rgb(LINE))
-            .font_family(MONO)
-            .text_size(px(11.5))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().font_weight(FontWeight::BOLD).text_color(rgb(ACCENT)).child("bramble"))
-                    .child(div().flex().items_center().gap(px(6.)).text_color(rgb(MUTED)).child(div().size(px(6.)).bg(rgb(dot))).child(line)),
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(22.)).text_color(rgb(ACCENT)).child("BRAMBLE"))
+                    .child(div().w(px(1.)).h(px(16.)).bg(rgb(LINE)))
+                    .child(div().flex().items_center().gap(px(7.)).font_family(DISPLAY).text_size(px(14.)).text_color(rgb(MUTED)).child(div().size(px(7.)).bg(rgb(dot))).child(line.to_uppercase())),
             )
-            .child({
-                let mut tabs = div().flex().items_center().h_full();
-                for (m, name, key) in [(Mode::Work, "sessions", "⌘J"), (Mode::Procs, "procs", "⌘P"), (Mode::Units, "services", "⌘U"), (Mode::Files, "files", "⌘O")] {
-                    let on = self.mode == m;
-                    let badge = if m == Mode::Work && need > 0 { format!(" {need}!") } else if m == Mode::Work && work > 0 { format!(" {work}") } else { String::new() };
-                    tabs = tabs.child(
-                        div()
-                            .id(name)
-                            .h_full()
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .cursor_pointer()
-                            .border_b_2()
-                            .border_color(if on { hs(ACCENT) } else { alpha(BG, 0.0) })
-                            .text_color(rgb(if on { FG } else { MUTED }))
-                            .hover(|d| d.text_color(rgb(FG)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_mode(m);
-                                cx.notify();
-                            }))
-                            .child(name)
-                            .children((!badge.is_empty()).then(|| div().text_color(rgb(if need > 0 { RED } else { AMBER })).child(badge)))
-                            .child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(key)),
-                    );
-                }
-                tabs
-            })
             .child(v)
     }
 

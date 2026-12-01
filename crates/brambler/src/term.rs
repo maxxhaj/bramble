@@ -74,13 +74,13 @@ impl Screen {
 
 /// Theme: Caelestia (default, dark).
 pub mod theme {
-    pub const BG: u32 = 0x0a0f0f;
+    pub const BG: u32 = 0x070b0b;
     pub const PANEL: u32 = 0x0e1514;
     pub const PANEL_HI: u32 = 0x192120;
     pub const LINE: u32 = 0x242e2d;
     pub const FG: u32 = 0xdce8e6;
     pub const MUTED: u32 = 0xa2adac;
-    pub const ACCENT: u32 = 0x9bd0cc; // Caelestia primary
+    pub const ACCENT: u32 = 0x41f7d0; // Caelestia neon
     pub const GREEN: u32 = 0x34c359;
     pub const AMBER: u32 = 0xe3e4c5;
     pub const RED: u32 = 0xfa746f;

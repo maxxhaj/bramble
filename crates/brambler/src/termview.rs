@@ -7,7 +7,7 @@ use bramble_proto::{AgentStatus, ClientMsg, SessionId, Style};
 use gpui_kit::*;
 
 use crate::term::{self, theme};
-use crate::view::{alpha, hs, ACCENT, FAINT, LINE, MONO, MUTED, PAD, RED, STATUS, TOPBAR};
+use crate::view::{alpha, hs, ACCENT, DISPLAY, FAINT, LINE, MONO, MUTED, PAD, RED, STATUS, TOPBAR};
 use crate::{Brambler, Conn, View};
 
 const HEAD: f32 = 26.0;
@@ -330,9 +330,9 @@ impl Brambler {
                         .items_center()
                         .gap(px(8.))
                         .min_w_0()
-                        .child(div().size(px(7.)).rounded_full().bg(rgb(dot)))
-                        .child(div().truncate().text_color(rgb(if focused { 0xf6faf9 } else { 0xb9c4c2 })).child(name))
-                        .children(lead.then(|| div().text_color(rgb(FAINT)).child("lead")))
+                        .child(div().size(px(7.)).bg(rgb(dot)))
+                        .child(div().truncate().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(15.)).text_color(rgb(if focused { 0xffffff } else { 0xb9c4c2 })).child(name.to_uppercase()))
+                        .children(lead.then(|| div().px(px(4.)).bg(rgb(ACCENT)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(0x041210)).child("LEAD")))
                         .child(div().text_color(rgb(if status == Some(AgentStatus::NeedsYou) { RED } else { FAINT })).child(st))
                         .child(div().truncate().text_color(rgb(0x4a5453)).child(cwd)),
                 )
@@ -386,6 +386,14 @@ impl Brambler {
                     .child(header)
                     .child(div().flex_1().min_h_0().overflow_hidden().child(self.pane_body(id, focused))),
             );
+            if focused && self.panes.len() > 1 {
+                // HUD brackets on the focused pane
+                let (l, t, r, b) = (x - ox + GAP, y - oy + GAP, x - ox + w - GAP, y - oy + h - GAP);
+                let (len, th) = (14.0, 2.0);
+                for (bx, by, horiz) in [(l, t, true), (l, t, false), (r - len, t, true), (r - th, t, false), (l, b - th, true), (l, b - len, false), (r - len, b - th, true), (r - th, b - len, false)] {
+                    root = root.child(div().absolute().left(px(bx)).top(px(by)).w(px(if horiz { len } else { th })).h(px(if horiz { th } else { len })).bg(rgb(ACCENT)));
+                }
+            }
             if let Some(sc) = self.screens.get(&id).filter(|s| s.offset > 0) {
                 let off = sc.offset;
                 root = root.child(

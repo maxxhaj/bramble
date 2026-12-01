@@ -719,6 +719,7 @@ impl Render for Brambler {
             .size_full()
             .relative()
             .bg(rgb(view::BG))
+            .font_family(view::UI)
             .text_color(rgb(view::FG))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
@@ -762,23 +763,23 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0x9bd0cc).into();
+    let mut sel: Hsla = rgb(0x41f7d0).into();
     sel.a = 0.28;
     t.colors.background = c(0x0e1514);
     t.colors.foreground = c(0xdce8e6);
-    t.colors.caret = c(0x9bd0cc);
+    t.colors.caret = c(0x41f7d0);
     t.colors.selection = sel;
     t.colors.muted_foreground = c(0x6d7876);
     t.colors.input = c(0x242e2d);
     t.colors.border = c(0x242e2d);
-    t.colors.ring = c(0x9bd0cc);
-    t.colors.primary = c(0x9bd0cc);
+    t.colors.ring = c(0x41f7d0);
+    t.colors.primary = c(0x41f7d0);
     t.colors.accent = c(0x192120);
 }
 
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let opts = WindowOptions {
@@ -786,7 +787,7 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("bramble".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(18.), px(11.))),
+                traffic_light_position: Some(point(px(18.), px(14.))),
             }),
             // the app owns titlebar clicks (tabs live there) and drags the window itself
             app_owns_titlebar_drag: true,

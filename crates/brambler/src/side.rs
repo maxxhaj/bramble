@@ -5,10 +5,11 @@
 use bramble_proto::{AgentKind, AgentStatus, ClientMsg, SessionId, TmuxSession};
 use gpui_kit::*;
 
-use crate::view::{alpha, hs, small_caps, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
+use crate::sys::Mode;
+use crate::view::{alpha, small_caps, ACCENT, AMBER, BG, DISPLAY, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RAIL, RED};
 use crate::{Brambler, View};
 
-pub const SIDE: f32 = 280.0;
+pub const SIDE: f32 = 272.0;
 
 fn status_of(s: AgentStatus, agent: bool) -> (u32, &'static str) {
     match (s, agent) {
@@ -32,6 +33,47 @@ pub fn pretty(t: &TmuxSession) -> String {
 }
 
 impl Brambler {
+    /// Far-left icon rail (Opera GX style): one square per surface, neon when active.
+    pub(crate) fn rail(&self, cx: &mut Context<Self>) -> Div {
+        let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count() + self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).count();
+        let mut col = div().w(px(RAIL)).flex_none().h_full().flex().flex_col().items_center().pt(px(6.)).gap(px(2.)).bg(rgb(0x050808)).border_r_1().border_color(rgb(LINE));
+        for (m, icon, label, _key) in [
+            (Mode::Work, "icons/square-terminal.svg", "SESSIONS", "J"),
+            (Mode::Procs, "icons/cpu.svg", "PROCS", "P"),
+            (Mode::Units, "icons/server-cog.svg", "SERVICES", "U"),
+            (Mode::Files, "icons/folder-open.svg", "FILES", "O"),
+        ] {
+            let on = self.mode == m;
+            let c = if on { ACCENT } else { 0x7d8a88 };
+            col = col.child(
+                div()
+                    .id(label)
+                    .relative()
+                    .w(px(RAIL))
+                    .h(px(58.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .bg(if on { alpha(ACCENT, 0.08) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(alpha(ACCENT, 0.12)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_mode(m);
+                        cx.notify();
+                    }))
+                    .children(on.then(|| div().absolute().left_0().top(px(10.)).w(px(3.)).h(px(38.)).bg(rgb(ACCENT))))
+                    .child(svg().path(icon).size(px(21.)).text_color(rgb(c)))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.5)).text_color(rgb(c)).child(label))
+                    .children((m == Mode::Work && need > 0).then(|| {
+                        div().absolute().top(px(6.)).right(px(8.)).min_w(px(16.)).h(px(16.)).px(px(3.)).flex().items_center().justify_center().bg(rgb(RED)).font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(11.)).text_color(rgb(0x070b0b)).child(need.to_string())
+                    })),
+            );
+        }
+        col
+    }
+
     /// Sidebar order, also used by ⌘1…9 and ⌘↑↓.
     pub(crate) fn side_items(&self) -> Vec<(String, Option<SessionId>)> {
         let mut v: Vec<&TmuxSession> = self.tmux.iter().collect();
@@ -84,32 +126,33 @@ impl Brambler {
         self.say(false, format!("starting team {name}…"));
     }
 
-    fn side_row(&self, key: usize, name: String, sub: String, color: u32, sel: bool, live: bool, glyph: &'static str, on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
+    #[allow(clippy::too_many_arguments)]
+    fn side_row(&self, key: usize, name: String, sub: String, color: u32, sel: bool, live: bool, _glyph: &'static str, on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(ElementId::Name(format!("side{key}").into()))
-            .mx(px(8.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(4.))
+            .relative()
+            .px(px(14.))
+            .py(px(8.))
             .flex()
             .items_center()
             .gap(px(10.))
             .cursor_pointer()
-            .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
+            .bg(if sel { alpha(ACCENT, 0.09) } else { alpha(BG, 0.0) })
+            .children(sel.then(|| div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(rgb(ACCENT))))
             .hover(|d| d.bg(rgb(PANEL)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 on_click(this, cx);
                 cx.notify();
             }))
-            .child(div().w(px(14.)).flex_none().flex().justify_center().text_size(px(11.)).text_color(rgb(color)).child(glyph))
+            .child(div().w(px(8.)).h(px(8.)).flex_none().bg(rgb(color)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().truncate().text_size(px(13.5)).text_color(rgb(if sel { 0xf6faf9 } else { FG })).child(name))
-                    .child(div().truncate().text_size(px(11.5)).text_color(rgb(MUTED)).child(sub)),
+                    .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if sel { 0xffffff } else { FG })).child(name))
+                    .child(div().truncate().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(sub)),
             )
             .children(live.then(|| div().flex_none().font_family(MONO).text_size(px(10.)).text_color(rgb(ACCENT)).child("live")))
     }
@@ -167,11 +210,10 @@ impl Brambler {
             banner = banner.child(
                 div()
                     .id(ElementId::Name(format!("need{k}").into()))
-                    .mx(px(8.))
-                    .mb(px(6.))
+                    .mx(px(10.))
+                    .mb(px(8.))
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(4.))
                     .bg(alpha(RED, 0.12))
                     .border_1()
                     .border_color(alpha(RED, 0.45))
@@ -187,7 +229,7 @@ impl Brambler {
                     }))
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child("NEEDS YOU"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(RED)).child("NEEDS YOU"))
                     .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(label)),
             );
         }
@@ -198,13 +240,14 @@ impl Brambler {
             div()
                 .id(id)
                 .flex_1()
-                .py(px(7.))
+                .py(px(8.))
                 .flex()
                 .justify_center()
-                .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(LINE))
-                .text_size(px(12.5))
+                .font_family(DISPLAY)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(14.))
                 .text_color(rgb(FG))
                 .cursor_pointer()
                 .hover(|d| d.bg(rgb(PANEL_HI)).border_color(rgb(ACCENT)))
@@ -263,7 +306,7 @@ impl Brambler {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x0c1212))
+            .bg(rgb(0x090e0e))
             .border_r_1()
             .border_color(rgb(LINE))
             .child(div().pt(px(12.)).child(banner))
@@ -284,29 +327,29 @@ impl Brambler {
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .child(picker)
-                    .child(div().px(px(12.)).pb(px(12.)).flex().gap(px(6.)).child(btn("b-shell", "+ shell", None, cx)).child(btn("b-claude", "+ claude", Some(AgentKind::Claude), cx)).child(btn("b-agy", "+ agy", Some(AgentKind::Agy), cx)))
+                    .child(div().px(px(12.)).pb(px(12.)).flex().gap(px(6.)).child(btn("b-shell", "+ SHELL", None, cx)).child(btn("b-claude", "+ CLAUDE", Some(AgentKind::Claude), cx)).child(btn("b-agy", "+ AGY", Some(AgentKind::Agy), cx)))
                     .child(
                         div().px(px(12.)).pb(px(12.)).child(
                             div()
                                 .id("b-team")
-                                .py(px(7.))
+                                .py(px(9.))
                                 .flex()
+                                .items_center()
                                 .justify_center()
-                                .gap(px(8.))
-                                .rounded(px(4.))
-                                .bg(alpha(ACCENT, 0.12))
-                                .border_1()
-                                .border_color(alpha(ACCENT, 0.5))
-                                .text_size(px(12.5))
-                                .text_color(rgb(0xf6faf9))
+                                .gap(px(10.))
+                                .bg(rgb(ACCENT))
+                                .font_family(DISPLAY)
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(16.))
+                                .text_color(rgb(0x041210))
                                 .cursor_pointer()
-                                .hover(|d| d.bg(alpha(ACCENT, 0.22)))
+                                .hover(|d| d.bg(rgb(0x7dfbe0)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.new_team();
                                     cx.notify();
                                 }))
-                                .child("+ team")
-                                .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("lead + worker + shell")),
+                                .child("+ TEAM")
+                                .child(div().text_size(px(12.)).text_color(rgb(0x0e4a40)).child("LEAD · WORKER · SHELL")),
                         ),
                     ),
             )
