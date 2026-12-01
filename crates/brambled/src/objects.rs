@@ -96,6 +96,15 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
             let t = tokio::task::spawn_blocking(crate::tmux::list)
                 .await
                 .unwrap_or_default();
+            {
+                let live = t.clone();
+                let sent = tokio::task::spawn_blocking(move || crate::comms::flush(&live))
+                    .await
+                    .unwrap_or_default();
+                for m in sent {
+                    let _ = events.send(ServerMsg::TeamMsg(m));
+                }
+            }
             if *world.tmux.lock() != t {
                 let prev = std::mem::replace(&mut *world.tmux.lock(), t.clone());
                 for n in crate::power::notifications(&prev, &t) {

@@ -4,6 +4,7 @@
 //! works anywhere ssh does (campus :443 included).
 
 mod agents;
+mod comms;
 mod gitops;
 mod lsp;
 mod objects;
@@ -268,6 +269,9 @@ where
             if matches!(m, ServerMsg::Tmux(_)) && ver_fwd.load(Ordering::Relaxed) < 6 {
                 continue;
             }
+            if matches!(m, ServerMsg::TeamMsg(_)) && ver_fwd.load(Ordering::Relaxed) < 12 {
+                continue;
+            }
             if matches!(m, ServerMsg::RunMoved { .. }) && ver_fwd.load(Ordering::Relaxed) < 11 {
                 continue;
             }
@@ -411,12 +415,24 @@ where
                             };
                             let l = tmux::create(&format!("{name}-lead"), &cwd, &cmd(lead))?;
                             let mut ws = Vec::new();
+                            let kinds: Vec<Option<AgentKind>> =
+                                workers.iter().copied().take(12).collect();
                             for (i, k) in workers.into_iter().enumerate().take(12) {
                                 ws.push(tmux::create(
                                     &format!("{name}-w{}", i + 1),
                                     &cwd,
                                     &cmd(k),
                                 )?);
+                            }
+                            // Brief the team (queued until each agent is idle,
+                            // so it lands once claude/agy has started).
+                            if lead.is_some() {
+                                comms::queue(&l, &comms::lead_brief(&l, &ws));
+                            }
+                            for (w, k) in ws.iter().zip(kinds) {
+                                if k.is_some() {
+                                    comms::queue(w, &comms::worker_brief(w, &l));
+                                }
                             }
                             Ok((l, ws))
                         },
@@ -768,6 +784,40 @@ where
                 }
                 ClientMsg::LspStop { id } => {
                     lsps.remove(&id);
+                }
+                ClientMsg::TmuxPrompt { name, text, from } => {
+                    let live = hub.world.tmux.lock().clone();
+                    let from = from.unwrap_or_else(|| "you".into());
+                    match tokio::task::spawn_blocking(move || {
+                        comms::send(&name, &text, &from, &live)
+                    })
+                    .await?
+                    {
+                        Ok(m) => {
+                            let _ = events.send(ServerMsg::TeamMsg(m));
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("prompt: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::TmuxRead { name, lines, ansi } => {
+                    let n = name.clone();
+                    match tokio::task::spawn_blocking(move || comms::read(&n, lines, ansi)).await? {
+                        Ok((text, alt_screen, status_line)) => {
+                            tx.send(ServerMsg::TmuxHistory {
+                                name,
+                                text,
+                                alt_screen,
+                                status_line,
+                            })
+                            .await?
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("read: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::TeamLog { team } => {
+                    let t = team.clone();
+                    let msgs = tokio::task::spawn_blocking(move || comms::history(&t, 200)).await?;
+                    tx.send(ServerMsg::TeamLog { team, msgs }).await?;
                 }
                 ClientMsg::GetAccounts => {
                     let v = tokio::task::spawn_blocking(|| {

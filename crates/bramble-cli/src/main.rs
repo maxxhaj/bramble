@@ -529,6 +529,50 @@ async fn main() -> Result<()> {
             write_msg(&mut w, &ClientMsg::StartRun { kind, cwd, prompt, task: None, model }).await?;
             follow(None, &mut r, &mut w).await
         }
+        // prompt NAME TEXT | read NAME [LINES] | team-log TEAM   (v12)
+        // Inside tmux, `from` is this session, so agents can message each other.
+        "prompt" | "read" | "team-log" => {
+            let name = args.get(1).context("need NAME")?.clone();
+            let msg = match cmd.as_str() {
+                "prompt" => {
+                    let text = args[2..].join(" ");
+                    let from = std::env::var_os("TMUX").and_then(|_| {
+                        let o = std::process::Command::new("tmux").args(["display", "-p", "#S"]).output().ok()?;
+                        Some(String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty())
+                    });
+                    ClientMsg::TmuxPrompt { name, text, from }
+                }
+                "read" => ClientMsg::TmuxRead {
+                    name,
+                    lines: args.get(2).and_then(|n| n.parse().ok()).unwrap_or(60),
+                    ansi: false,
+                },
+                _ => ClientMsg::TeamLog { team: name },
+            };
+            write_msg(&mut w, &msg).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::TeamMsg(m)) if cmd == "prompt" => {
+                        println!("{} -> {}: {}", m.from, m.to, if m.delivered { "delivered" } else { "queued until it is idle" });
+                        return Ok(());
+                    }
+                    Some(ServerMsg::TmuxHistory { text, .. }) => {
+                        println!("{text}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::TeamLog { msgs, .. }) => {
+                        for m in msgs {
+                            let first = m.text.lines().next().unwrap_or("");
+                            println!("{} {} -> {}{} {}", m.at, m.from, m.to, if m.delivered { "" } else { " (queued)" }, first);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // accounts | switch RUN [ACCOUNT] | handoff RUN claude|agy [NOTE]   (v11)
         "accounts" | "switch" | "handoff" => {
             let run = || -> Result<u32> { Ok(args.get(1).context("need RUN")?.parse()?) };

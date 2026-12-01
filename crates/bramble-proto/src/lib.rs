@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// ALPN for the QUIC (iroh) transport. The stream carries the same frames as the unix socket.
 pub const ALPN: &[u8] = b"bramble/1";
 
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -278,6 +278,26 @@ pub enum ClientMsg {
     LspStop {
         id: u32,
     },
+    // ---- v12: lead/worker messaging (tmux is the bus)
+    /// Type `text` into tmux session `name` as a prompt (bracketed paste +
+    /// Enter). Short names resolve inside the sender's team (`w2` from
+    /// `alpha-lead` is `alpha-w2`). A busy agent gets it when it goes idle.
+    /// `from` is the sending session; None means the human ("you").
+    TmuxPrompt {
+        name: String,
+        text: String,
+        from: Option<String>,
+    },
+    /// Screen + scrollback of a tmux session -> `TmuxHistory`.
+    TmuxRead {
+        name: String,
+        lines: u32,
+        ansi: bool,
+    },
+    /// Recent messages of a team -> `TeamLog`.
+    TeamLog {
+        team: String,
+    },
     // ---- v11: accounts + handoffs ----
     /// List logged-in Claude account slots (herd-account). Reply: Accounts.
     GetAccounts,
@@ -452,6 +472,19 @@ pub enum ServerMsg {
         id: u32,
         code: Option<i32>,
         stderr_tail: String,
+    },
+    // ---- v12
+    TmuxHistory {
+        name: String,
+        text: String,
+        alt_screen: bool,
+        status_line: String,
+    },
+    /// Broadcast whenever a team message is sent or a queued one delivered.
+    TeamMsg(TeamMessage),
+    TeamLog {
+        team: String,
+        msgs: Vec<TeamMessage>,
     },
     // ---- v11 ----
     /// Logged-in account slots, and the default one first.
@@ -1020,4 +1053,18 @@ pub struct SearchHit {
     /// set for content hits
     pub line: Option<u32>,
     pub text: String,
+}
+
+/// One lead/worker message. `team` is the session name minus `-lead`/`-wN`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeamMessage {
+    pub at: u64,
+    pub team: String,
+    /// Sending tmux session, or "you".
+    pub from: String,
+    /// Target tmux session (full name).
+    pub to: String,
+    pub text: String,
+    /// False while it waits for a busy agent.
+    pub delivered: bool,
 }
