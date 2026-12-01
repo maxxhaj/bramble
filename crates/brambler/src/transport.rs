@@ -190,6 +190,30 @@ impl Quic {
     }
 }
 
+/// True once the connection's selected path is a direct IP path (hole-punched or open UDP).
+async fn direct(conn: &iroh::endpoint::Connection) -> bool {
+    for _ in 0..20 {
+        if conn.paths().iter().any(|p| p.is_selected() && p.is_ip()) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
+}
+
+/// Resolves when QUIC can reach the VM directly, so a link on ssh can move over.
+async fn quic_ready(ep: Option<iroh::Endpoint>, server: Option<iroh::EndpointId>) {
+    let (Some(ep), Some(server)) = (ep, server) else { return std::future::pending().await };
+    loop {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(8), ep.connect(server, bramble_proto::ALPN)).await {
+            if direct(&c).await {
+                return;
+            }
+        }
+    }
+}
+
 async fn connect(
     host: &str,
     ui: &UiTx<Event>,
@@ -206,13 +230,18 @@ async fn connect(
             Ok(()) => {
                 let (ep, server) = (quic.ep.clone().unwrap(), quic.server.unwrap());
                 match tokio::time::timeout(Duration::from_secs(12), ep.connect(server, bramble_proto::ALPN)).await {
-                    Ok(Ok(conn)) => {
+                    Ok(Ok(conn)) if direct(&conn).await => {
                         let (send, recv) = conn.open_bi().await?;
                         let _ = ui.unbounded_send(Event::Via("quic"));
                         // conn stays alive for this scope; migration keeps it across networks
                         let res = run(recv, send, ui, rx, backoff).await;
                         drop(conn);
                         return res;
+                    }
+                    // ponytail: through the n0 relay (Frankfurt) every key costs ~300 ms from India: ssh is faster
+                    Ok(Ok(conn)) => {
+                        eprintln!("[brambler] quic only reaches the VM through a relay, using ssh (open UDP to the VM or join the tailnet)");
+                        drop(conn);
                     }
                     Ok(Err(e)) => eprintln!("[brambler] quic connect failed, trying ssh: {e:#}"),
                     Err(_) => eprintln!("[brambler] quic connect timed out, trying ssh"),
@@ -241,7 +270,12 @@ async fn connect(
             .spawn()?;
         let w = child.stdin.take().unwrap();
         let r = child.stdout.take().unwrap();
-        run(r, w, ui, rx, backoff).await
+        // on ssh: keep trying QUIC and move over as soon as it can go direct
+        let better = quic_ready(quic.ep.clone(), quic.server);
+        tokio::select! {
+            r = run(r, w, ui, rx, backoff) => r,
+            _ = better => { eprintln!("[brambler] quic is direct now, switching from ssh"); Ok(()) }
+        }
     }
 }
 
