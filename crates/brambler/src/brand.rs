@@ -26,6 +26,7 @@ const ART: &[(&str, &[u8])] = &[
     ("brand/ico/shell.svg", include_bytes!("../assets/brand/ico/shell.svg")),
     ("brand/ico/team.svg", include_bytes!("../assets/brand/ico/team.svg")),
     ("brand/ico/web.svg", include_bytes!("../assets/brand/ico/web.svg")),
+    ("brand/ico/client.svg", include_bytes!("../assets/brand/ico/client.svg")),
     ("brand/ico/wolf-howl.svg", include_bytes!("../assets/brand/ico/wolf-howl.svg")),
 ];
 
@@ -55,6 +56,7 @@ pub fn wolf_for(name: &str) -> Option<&'static str> {
         "folder-open" | "folder" => "files",
         "git-branch" => "git",
         "globe" => "web",
+        "braces" => "client",
         "cpu" => "procs",
         "server-cog" => "services",
         "users" => "team",

@@ -953,6 +953,7 @@ dependencies = [
  "gpui-webview",
  "iroh",
  "regex",
+ "serde_json",
  "tokio",
  "wry",
 ]

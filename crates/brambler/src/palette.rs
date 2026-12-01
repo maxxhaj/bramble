@@ -32,6 +32,7 @@ pub enum Act {
     File(String),
     Logs,
     SendClipboard,
+    Client(crate::client::Tab),
 }
 
 /// How well `q` matches `text` as a subsequence: lower is better, None is no match.
@@ -85,6 +86,8 @@ impl Brambler {
             ("globe", "Preview".into(), "browse a dev server on the VM".into(), Act::Mode(Mode::Web)),
             ("cpu", "Processes".into(), "signal and inspect".into(), Act::Mode(Mode::Procs)),
             ("server-cog", "Services".into(), "systemd units and journal".into(), Act::Mode(Mode::Units)),
+            ("braces", "API tester".into(), "requests from the VM".into(), Act::Client(crate::client::Tab::Http)),
+            ("braces", "Database".into(), "sqlite and postgres on the VM".into(), Act::Client(crate::client::Tab::Sql)),
             ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
@@ -99,7 +102,7 @@ impl Brambler {
             }
         }
         if q.is_empty() {
-            all.truncate(17);
+            all.truncate(19);
             return all;
         }
         let mut scored: Vec<_> = all.into_iter().filter_map(|it| fuzzy(q, &format!("{} {}", it.1, it.2)).map(|s| (fuzzy(q, &it.1).map_or(s + 100, |t| t), it))).collect();
@@ -170,6 +173,10 @@ impl Brambler {
             }
             Act::File(path) => self.show_file(path),
             Act::Logs => self.open_logs("system:".into()),
+            Act::Client(t) => {
+                self.client.tab = t;
+                self.set_mode(Mode::Client);
+            }
             Act::SendClipboard => self.send_clipboard(cx),
         }
     }

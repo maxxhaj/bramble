@@ -15,6 +15,7 @@ pub enum Mode {
     Git,
     Web,
     Logs,
+    Client,
     Procs,
     Units,
     Files,
@@ -208,7 +209,7 @@ impl Brambler {
                     self.sys.list_scroll.scroll_to_item(i);
                 }
             }
-            Mode::Work | Mode::Git | Mode::Web | Mode::Logs => {}
+            Mode::Work | Mode::Git | Mode::Web | Mode::Logs | Mode::Client => {}
         }
     }
 
@@ -325,7 +326,7 @@ impl Brambler {
         let m = &k.modifiers;
         let key = k.key.as_str();
         // Git and Preview are typed into: only escape belongs to the screen
-        if matches!(self.mode, Mode::Git | Mode::Web | Mode::Logs) {
+        if matches!(self.mode, Mode::Git | Mode::Web | Mode::Logs | Mode::Client) {
             if key == "escape" {
                 self.set_mode(Mode::Work);
                 return true;

@@ -6,6 +6,7 @@ mod apps;
 mod boot;
 mod brand;
 mod cc;
+mod client;
 mod demo;
 mod home;
 mod palette;
@@ -116,6 +117,7 @@ struct Brambler {
     /// Clipboard text from another device, and its name.
     clip_offer: Option<(String, String)>,
     logs: apps::Logs,
+    client: client::Client,
     /// Lead/worker messages by team, and the strip that shows them.
     team_msgs: HashMap<String, Vec<bramble_proto::TeamMessage>>,
     team_input: Entity<gpui_kit::component::input::InputState>,
@@ -261,6 +263,30 @@ impl Brambler {
             }
         })
         .detach();
+        let client = client::Client::new(window, cx);
+        cx.subscribe_in(&client.url, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                this.send_request(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        for area in [client.sql.clone()] {
+            cx.subscribe_in(&area, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+                if let gpui_kit::component::input::InputEvent::PressEnter { secondary: true, .. } = ev {
+                    this.run_sql(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        cx.subscribe_in(&client.db, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                this.run_sql(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         dark_theme(cx);
         let mut s = Self {
             host,
@@ -317,6 +343,7 @@ impl Brambler {
             replace_armed: None,
             clip_offer: None,
             logs: apps::Logs::new(log_filter, log_source),
+            client,
             team_msgs: HashMap::new(),
             team_input,
             team_to: None,
@@ -369,7 +396,22 @@ impl Brambler {
             Some("git") => s.set_mode(sys::Mode::Git),
             Some("web") => s.set_mode(sys::Mode::Web),
             Some("logs") => s.open_logs("system:".into()),
+            Some("client") => s.set_mode(sys::Mode::Client),
             _ => {}
+        }
+        // --http=URL and --sql=DB::SQL fill the client and run (used to check screens)
+        for a in std::env::args() {
+            if let Some(url) = a.strip_prefix("--http=") {
+                s.client.url.update(cx, |st, cx| st.set_value(url.to_string(), window, cx));
+                s.set_mode(sys::Mode::Client);
+                s.send_request(cx);
+            } else if let Some((db, sql)) = a.strip_prefix("--sql=").and_then(|x| x.split_once("::")) {
+                s.client.db.update(cx, |st, cx| st.set_value(db.to_string(), window, cx));
+                s.client.sql.update(cx, |st, cx| st.set_value(sql.to_string(), window, cx));
+                s.client.tab = client::Tab::Sql;
+                s.set_mode(sys::Mode::Client);
+                s.run_sql(cx);
+            }
         }
         // --preview=PORT opens the preview on a VM port
         if let Some(port) = std::env::args().find_map(|a| a.strip_prefix("--preview=").and_then(|p| p.parse().ok())) {
@@ -410,6 +452,8 @@ impl Brambler {
                 Event::Msg(ServerMsg::Clip { from, .. }) => format!("Clip from {from}"),
                 Event::Msg(ServerMsg::Chunk { offset, data, .. }) => format!("Chunk at {offset}, {} bytes", data.len()),
                 Event::Msg(ServerMsg::TailLines { lines, .. }) => format!("TailLines: {}", lines.len()),
+                Event::Msg(ServerMsg::HttpResp { status, ms, .. }) => format!("HttpResp {status} in {ms} ms"),
+                Event::Msg(ServerMsg::DbResult { rows, error, .. }) => format!("DbResult: {} rows{}", rows.len(), if error.is_some() { ", error" } else { "" }),
                 Event::Msg(m) => format!("{:?}", m).chars().take(if std::env::var("BRAMBLER_LOG").as_deref() == Ok("full") { 4000 } else { 60 }).collect(),
             };
             eprintln!("[brambler] {what}");
@@ -652,6 +696,13 @@ impl Brambler {
                     }
                 }
                 ServerMsg::TailLines { id, lines } => self.on_tail(id, lines),
+                ServerMsg::HttpResp { id, status, headers, body, truncated, ms, error } => {
+                    let body = String::from_utf8_lossy(&body).into_owned();
+                    self.on_http(id, client::Reply { status, headers, body, truncated, ms, error })
+                }
+                ServerMsg::DbResult { id, columns, rows, affected, truncated, ms, error } => {
+                    self.on_db(id, client::Rows { columns, rows: std::rc::Rc::new(rows), affected, truncated, ms, error })
+                }
                 ServerMsg::TailEnd { id, error } => self.on_tail_end(id, error),
                 ServerMsg::Jupyter { url, .. } => match apps::loopback_target(&url) {
                     Some(target) => self.web.jump = Some(target),
@@ -876,7 +927,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter].iter().any(|i| i.focus_handle(cx).is_focused(window)) || self.composer.focus_handle(cx).is_focused(window);
+        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {

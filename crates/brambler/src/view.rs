@@ -148,6 +148,7 @@ impl Brambler {
             Mode::Git => self.git_view(cx).into_any_element(),
             Mode::Web => self.web_view(cx).into_any_element(),
             Mode::Logs => self.logs_view(cx).into_any_element(),
+            Mode::Client => self.client_view(cx).into_any_element(),
             Mode::Procs => self.procs_view(cx).into_any_element(),
             Mode::Units => self.units_view(cx).into_any_element(),
             Mode::Files => self.files_view(cx).into_any_element(),
@@ -163,6 +164,7 @@ impl Brambler {
                         Mode::Git => "body-git",
                         Mode::Web => "body-web",
                         Mode::Logs => "body-logs",
+                        Mode::Client => "body-client",
                         Mode::Procs => "body-procs",
                         Mode::Units => "body-units",
                         Mode::Files => "body-files",
@@ -181,6 +183,7 @@ impl Brambler {
                             Mode::Git => "git",
                             Mode::Web => "web",
                             Mode::Logs => "units",
+                            Mode::Client => "web",
                             Mode::Procs => "procs",
                             Mode::Units => "units",
                             Mode::Files => "files",
@@ -275,6 +278,7 @@ impl Brambler {
             (Mode::Git, _) => "git",
             (Mode::Web, _) => "preview",
             (Mode::Logs, _) => "logs",
+            (Mode::Client, _) => "client",
             (Mode::Procs, _) => "processes",
             (Mode::Units, _) => "services",
             (Mode::Files, _) => "files",
@@ -422,6 +426,10 @@ impl Brambler {
             })))
             .child(item("d-web", "globe", "preview", self.mode == Mode::Web).on_click(cx.listener(|this, _, _, cx| {
                 this.set_mode(Mode::Web);
+                cx.notify();
+            })))
+            .child(item("d-client", "braces", "client", self.mode == Mode::Client).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Client);
                 cx.notify();
             })))
             .child(item("d-procs", "cpu", "procs", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {

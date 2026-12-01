@@ -84,6 +84,9 @@ ICONS = {
     "search": line("M27 8H57L76 27V57L57 76H27L8 57V27Z") + fill("M17 42Q42 16 67 42Q42 66 17 42ZM42 29Q49 42 42 55Q35 42 42 29Z") + fill("M63 73L73 63L97 97Z"),
     # the side drawer
     "sessions": line("M16 10H94V78L82 90H6V22Z") + fill("M10 20L18 13H34V87H10Z") + fill("M46 28H82L76 36H46ZM46 46H82L76 54H46ZM46 64H70L64 72H46Z"),
+    # braces drawn as claws, eyes between them
+    "client": line("M34 6C20 6 22 22 22 34C22 44 16 48 6 50C16 52 22 56 22 66C22 78 20 94 34 94M66 6C80 6 78 22 78 34C78 44 84 48 94 50C84 52 78 56 78 66C78 78 80 94 66 94", 7)
+    + eyes(50, 50, 0.62),
     # the globe as an eye on the world
     "web": line("M50 5a45 45 0 1 0 0.1 0Z") + line("M5 50C24 20 76 20 95 50C76 80 24 80 5 50Z", 5) + fill("M50 26Q64 50 50 74Q36 50 50 26Z"),
 }
