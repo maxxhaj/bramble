@@ -1,34 +1,70 @@
-//! Home: one clean screen. A header line, a command bar for new tasks, and
-//! two columns — the agents you have (with launchers) and your projects.
-//! Native GPUI only; terminal cells live in panes, never here.
+//! Home: a live console dashboard. Everything on it is real and moving —
+//! vitals as sparklines, agents with activity bars, the top processes, and
+//! an event feed of what just happened on the VM. Rules and labels, no boxes.
+
+use std::time::Instant;
 
 use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
-use crate::view::{alpha, human_bytes, icon, label, pip, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED};
+use crate::view::{alpha, human_bytes, icon, label, pip, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED, SLATE};
 use crate::Brambler;
 
-const ROW: f32 = 34.0;
+pub const HIST: usize = 72;
+const ROW: f32 = 30.0;
 
-/// A plain section: label on a rule, then content. No boxes inside boxes.
-fn section(title: &str, right: impl IntoElement, body: impl IntoElement) -> Div {
+/// Vertical-bar sparkline, newest on the right.
+fn spark(v: &std::collections::VecDeque<f32>, color: u32, h: f32) -> Div {
+    let mut d = div().h(px(h)).flex().items_end().gap(px(1.));
+    let pad = HIST.saturating_sub(v.len());
+    for _ in 0..pad {
+        d = d.child(div().w(px(3.)).h(px(1.)).bg(rgb(LINE)));
+    }
+    let n = v.len();
+    for (i, x) in v.iter().enumerate() {
+        let f = x.clamp(0.0, 1.0);
+        let a = 0.35 + 0.65 * (i as f32 / n.max(1) as f32); // older bars fade
+        d = d.child(div().w(px(3.)).h(px((f * h).max(1.0))).bg(alpha(color, a)));
+    }
+    d
+}
+
+fn tile(name: &str, big: String, sub: String, hist: &std::collections::VecDeque<f32>, color: u32) -> Div {
     div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
-        .min_w_0()
-        .child(div().h(px(32.)).flex().items_center().justify_between().border_b_1().border_color(rgb(LINE)).child(label(title, MUTED)).child(right))
-        .child(body)
+        .gap(px(6.))
+        .child(div().flex().justify_between().child(label(name, FAINT)).child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(sub)))
+        .child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).text_color(rgb(color)).child(big))
+        .child(spark(hist, color, 34.))
+}
+
+pub fn rate(bps: u64) -> String {
+    match bps {
+        b if b >= 1 << 20 => format!("{:.1} MB/s", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{:.0} KB/s", b as f64 / 1024.0),
+        b => format!("{b} B/s"),
+    }
 }
 
 impl Brambler {
+    /// Record something worth seeing in the feed.
+    pub(crate) fn event(&mut self, color: u32, text: String) {
+        let t = self.started.elapsed().as_secs_f32();
+        self.events.push_front((t, color, text));
+        self.events.truncate(60);
+    }
+
     fn mini_btn(&self, id: &'static str, ic: &'static str, text: &'static str, run: impl Fn(&mut Self) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(id)
-            .h(px(24.))
-            .px(px(8.))
+            .h(px(22.))
+            .px(px(7.))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(5.))
             .cursor_pointer()
             .border_1()
             .border_color(rgb(LINE))
@@ -37,114 +73,167 @@ impl Brambler {
                 run(this);
                 cx.notify();
             }))
-            .child(icon(ic, 12., MUTED))
+            .child(icon(ic, 11., MUTED))
             .child(div().text_size(px(11.)).text_color(rgb(FG)).child(text))
     }
 
     pub(crate) fn home(&self, cx: &mut Context<Self>) -> Div {
-        // ── agents
-        let mut list: Vec<_> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
-        list.sort_by_key(|t| (t.status != AgentStatus::NeedsYou, t.status != AgentStatus::Working, t.name.clone()));
-        let need = list.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
-        let mut agents = div().flex().flex_col();
-        for (i, t) in list.iter().enumerate() {
-            let (c, st) = match t.status {
-                AgentStatus::NeedsYou => (RED, "needs you"),
-                AgentStatus::Working => (AMBER, "working"),
-                AgentStatus::Idle => (GREEN, "idle"),
-                AgentStatus::Unknown => (FAINT, "ready"),
-            };
-            let kind = if t.agent == Some(AgentKind::Agy) { "agy" } else { "claude" };
-            let name = t.name.clone();
-            agents = agents.child(
-                div()
-                    .id(ElementId::Name(format!("ha{i}").into()))
-                    .h(px(ROW))
-                    .px(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .border_b_1()
-                    .border_color(rgb(PANEL))
-                    .hover(|d| d.bg(rgb(PANEL)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_tmux(&name);
-                        cx.notify();
-                    }))
-                    .child(pip(7., c))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(FG)).child(crate::side::pretty(t)))
-                    .child(div().w(px(52.)).flex_none().text_size(px(11.)).text_color(rgb(FAINT)).child(kind))
-                    .child(div().w(px(72.)).flex_none().text_size(px(11.)).text_color(rgb(c)).child(st)),
-            );
-        }
-        if list.is_empty() {
-            agents = agents.child(div().h(px(ROW)).px(px(4.)).flex().items_center().text_size(px(12.)).text_color(rgb(FAINT)).child("no agents running"));
-        }
-        let launch = div()
-            .flex()
-            .gap(px(6.))
-            .child(self.mini_btn("hl-claude", "bot", "claude", |t| t.new_session(Some(AgentKind::Claude)), cx))
-            .child(self.mini_btn("hl-agy", "sparkles", "agy", |t| t.new_session(Some(AgentKind::Agy)), cx))
-            .child(self.mini_btn("hl-team", "users", "team", |t| t.new_team(), cx))
-            .child(self.mini_btn("hl-shell", "terminal", "shell", |t| t.new_session(None), cx));
-
-        // ── projects
-        let mut projects = div().id("hp").flex().flex_col().overflow_y_scroll().max_h(px(420.));
-        for (i, r) in self.repos.iter().enumerate() {
-            let on = i == self.repo_pick;
-            let live = self.tmux.iter().filter(|t| t.cwd.starts_with(&r.path)).count();
-            projects = projects.child(
-                div()
-                    .id(ElementId::Name(format!("hr{i}").into()))
-                    .h(px(ROW))
-                    .px(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .border_b_1()
-                    .border_color(rgb(PANEL))
-                    .bg(if on { alpha(ACCENT, 0.08) } else { alpha(BG, 0.0) })
-                    .hover(|d| d.bg(rgb(PANEL)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.repo_pick = i;
-                        cx.notify();
-                    }))
-                    .child(div().w(px(3.)).h(px(16.)).flex_none().bg(if on { rgb(ACCENT).into() } else { alpha(BG, 0.0) }))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(if on { 0xffffff } else { FG })).child(r.name.clone()))
-                    .children((live > 0).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(GREEN)).child(format!("{live} live"))))
-                    .child(div().w(px(96.)).flex_none().truncate().text_size(px(11.)).text_color(rgb(FAINT)).child(r.branch.clone()))
-                    .child(div().w(px(34.)).flex_none().text_size(px(11.)).text_color(rgb(if r.dirty > 0 { AMBER } else { FAINT })).child(if r.dirty > 0 { format!("±{}", r.dirty) } else { String::new() })),
-            );
-        }
-
-        // ── header line
+        let t = self.started.elapsed().as_secs_f32();
         let host = if self.server.is_empty() { self.host.clone() } else { self.server.clone() };
-        let vit = self.machine.as_ref().map(|m| format!("cpu {:.0}%  ram {}/{}  load {:.2}", m.cpu * 100.0, human_bytes(m.mem_used), human_bytes(m.mem_total), m.load1)).unwrap_or_default();
-        let repo = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
+
+        // ── header: prompt with a live cursor, a scan line under it
+        let blink = (t * 2.0) as u32 % 2 == 0;
+        let up = self.machine.as_ref().map(|m| uptime(m.uptime_s)).unwrap_or_default();
+        let (dot, link) = self.conn_line();
+        let mut agents_v: Vec<_> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
+        agents_v.sort_by_key(|t| (t.status != AgentStatus::NeedsYou, t.status != AgentStatus::Working, t.name.clone()));
+        let need = agents_v.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
+        let working = agents_v.iter().filter(|t| t.status == AgentStatus::Working).count();
         let header = div()
             .flex()
-            .items_center()
+            .items_end()
             .justify_between()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(rgb(FG)).child(host))
-                    .children((need > 0).then(|| div().px(px(6.)).h(px(20.)).flex().items_center().bg(rgb(RED)).text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(rgb(BG)).child(format!("{need} need you")))),
+                    .gap(px(2.))
+                    .text_size(px(18.))
+                    .child(div().text_color(rgb(ACCENT)).child(format!("herd@{host}")))
+                    .child(div().text_color(rgb(FAINT)).child(":~$ "))
+                    .child(div().text_color(rgb(FG)).child("status"))
+                    .child(div().ml(px(4.)).w(px(10.)).h(px(18.)).bg(if blink { rgb(ACCENT).into() } else { alpha(BG, 0.0) })),
             )
-            .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(vit));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .text_size(px(11.))
+                    .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(div().text_color(rgb(MUTED)).child(link)))
+                    .child(div().text_color(rgb(FAINT)).child(format!("up {up}")))
+                    .child(div().text_color(rgb(AMBER)).child(format!("{working} working")))
+                    .child(div().px(px(5.)).bg(if need > 0 { rgb(RED).into() } else { alpha(BG, 0.0) }).text_color(rgb(if need > 0 { BG } else { FAINT })).child(format!("{need} need you"))),
+            );
+        let sweep = (t / 3.2).fract();
+        let scan = div().relative().h(px(1.)).bg(rgb(LINE)).child(div().absolute().top(px(-1.)).left(relative(sweep)).w(px(90.)).h(px(3.)).bg(alpha(ACCENT, 0.8)));
 
-        // ── command bar: describe a task, enter starts it in its own worktree
+        // ── vitals: four live tiles
+        let vitals = match &self.machine {
+            Some(m) => {
+                let mem = m.mem_used as f32 / m.mem_total.max(1) as f32;
+                let (rx, tx) = self.net_rate.unwrap_or((0, 0));
+                div()
+                    .flex()
+                    .gap(px(28.))
+                    .child(tile("cpu", format!("{:.0}%", m.cpu * 100.0), format!("{} cores", m.cores), &self.cpu_hist, if m.cpu > 0.9 { RED } else { ACCENT }))
+                    .child(tile("memory", format!("{:.0}%", mem * 100.0), format!("{} / {}", human_bytes(m.mem_used), human_bytes(m.mem_total)), &self.mem_hist, if mem > 0.9 { RED } else { SLATE }))
+                    .child(tile("network", rate(rx + tx), format!("in {}  out {}", rate(rx), rate(tx)), &self.net_hist, AMBER))
+                    .child(tile("load", format!("{:.2}", m.load1), format!("{} procs", self.sys.procs.len()), &self.load_hist, MUTED))
+            }
+            None => div().h(px(76.)).flex().items_center().text_size(px(12.)).text_color(rgb(FAINT)).child("waiting for vitals..."),
+        };
+
+        // ── agents with a moving activity bar
+        let mut agents = div().flex().flex_col();
+        for (i, a) in agents_v.iter().enumerate() {
+            let (c, st) = match a.status {
+                AgentStatus::NeedsYou => (RED, "needs you"),
+                AgentStatus::Working => (AMBER, "working"),
+                AgentStatus::Idle => (GREEN, "idle"),
+                AgentStatus::Unknown => (FAINT, "ready"),
+            };
+            let mut bar = div().flex().gap(px(2.));
+            let head = ((t * 9.0) as usize + i * 3) % 14;
+            for k in 0..14 {
+                let lit = match a.status {
+                    AgentStatus::Working => (k + 14 - head) % 14 < 4,
+                    AgentStatus::NeedsYou => blink,
+                    _ => false,
+                };
+                bar = bar.child(div().w(px(4.)).h(px(10.)).bg(if lit { rgb(c).into() } else { alpha(LINE, 1.0) }));
+            }
+            let kind = if a.agent == Some(AgentKind::Agy) { "agy" } else { "claude" };
+            let name = a.name.clone();
+            agents = agents.child(
+                div()
+                    .id(ElementId::Name(format!("ha{i}").into()))
+                    .h(px(ROW))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_tmux(&name);
+                        cx.notify();
+                    }))
+                    .child(pip(6., c))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FG)).child(format!("{} / {kind}", crate::side::pretty(a))))
+                    .child(bar)
+                    .child(div().w(px(66.)).flex_none().text_size(px(10.)).text_color(rgb(c)).child(st)),
+            );
+        }
+        if agents_v.is_empty() {
+            agents = agents.child(div().h(px(ROW)).flex().items_center().text_size(px(12.)).text_color(rgb(FAINT)).child("no agents. launch one ->"));
+        }
+        let launch = div()
+            .flex()
+            .gap(px(5.))
+            .child(self.mini_btn("hl-claude", "bot", "claude", |t| t.new_session(Some(AgentKind::Claude)), cx))
+            .child(self.mini_btn("hl-agy", "sparkles", "agy", |t| t.new_session(Some(AgentKind::Agy)), cx))
+            .child(self.mini_btn("hl-team", "users", "team", |t| t.new_team(), cx));
+
+        // ── top processes, live
+        let mut top: Vec<_> = self.sys.procs.iter().collect();
+        top.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
+        let mut procs = div().flex().flex_col();
+        for p in top.iter().take(8) {
+            let exe = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+            let c = if p.cpu > 0.9 { RED } else if p.cpu > 0.3 { AMBER } else { MUTED };
+            procs = procs.child(
+                div()
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(11.))
+                    .child(div().w(px(56.)).flex_none().text_color(rgb(FAINT)).child(p.pid.to_string()))
+                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(FG)).child(exe))
+                    .child(div().w(px(40.)).flex_none().h(px(4.)).bg(rgb(LINE)).child(div().h_full().w(relative(p.cpu.clamp(0.0, 1.0))).bg(rgb(c))))
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(c)).child(format!("{:.0}%", p.cpu * 100.0))),
+            );
+        }
+        if top.is_empty() {
+            procs = procs.child(div().h(px(24.)).flex().items_center().text_size(px(11.)).text_color(rgb(FAINT)).child("sampling..."));
+        }
+
+        // ── event feed: newest first, older lines fade
+        let mut feed = div().flex().flex_col();
+        for (k, (at, c, text)) in self.events.iter().take(12).enumerate() {
+            let a = (1.0 - k as f32 * 0.07).max(0.25);
+            feed = feed.child(
+                div()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(11.))
+                    .opacity(a)
+                    .child(div().w(px(64.)).flex_none().text_color(rgb(FAINT)).child(format!("[{at:>7.1}]")))
+                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(*c)).child(text.clone())),
+            );
+        }
+
+        // ── command bar
         let kind = if self.new_kind == AgentKind::Agy { "agy" } else { "claude" };
+        let repo = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
         let bar = div()
             .flex()
             .items_center()
             .gap(px(10.))
             .px(px(12.))
-            .min_h(px(40.))
+            .min_h(px(38.))
             .bg(rgb(PANEL))
             .border_1()
             .border_color(if self.draft.is_empty() { rgb(LINE) } else { rgb(ACCENT) })
@@ -168,30 +257,62 @@ impl Brambler {
                         this.new_kind = if this.new_kind == AgentKind::Agy { AgentKind::Claude } else { AgentKind::Agy };
                         cx.notify();
                     }))
-                    .child(format!("{kind} in {repo}")),
+                    .child(format!("new task / {kind} in {repo}")),
             );
 
-        div().size_full().child(
+        let col = |name: &str, right: AnyElement, body: Div| -> Div {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(div().h(px(26.)).flex().items_center().justify_between().border_b_1().border_color(rgb(LINE)).child(label(name, MUTED)).child(right))
+                .child(body)
+        };
+        div().size_full().bg(rgb(BG)).child(
             div()
                 .id("home")
                 .size_full()
                 .overflow_y_scroll()
-                .bg(rgb(BG))
                 .px(px(32.))
-                .py(px(24.))
+                .py(px(22.))
                 .font_family(MONO)
                 .flex()
                 .flex_col()
-                .gap(px(20.))
+                .gap(px(18.))
                 .child(header)
-                .child(bar)
+                .child(scan)
+                .child(vitals)
                 .child(
                     div()
                         .flex()
-                        .gap(px(32.))
-                        .child(section("agents", launch, agents).flex_1())
-                        .child(section("projects", div().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("{}", self.repos.len())), projects).flex_1()),
-                ),
+                        .gap(px(28.))
+                        .child(col("agents", launch.into_any_element(), agents).flex_grow(1.4))
+                        .child(col("top processes", div().text_size(px(10.)).text_color(rgb(FAINT)).child("by cpu").into_any_element(), procs))
+                        .child(col("events", div().text_size(px(10.)).text_color(rgb(FAINT)).child("live").into_any_element(), feed)),
+                )
+                .child(bar),
         )
     }
+
+    /// Repaint ~8 fps while home is on screen, so the dashboard moves.
+    pub(crate) fn home_ticker(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(125)).await;
+            let alive = this
+                .update(cx, |app, cx| {
+                    if app.mode == crate::sys::Mode::Work && app.view == crate::View::Board && app.boot.is_none() {
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+    }
 }
+
+#[allow(dead_code)]
+fn _instant_used(_: Instant) {}

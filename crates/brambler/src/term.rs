@@ -72,19 +72,19 @@ impl Screen {
     }
 }
 
-/// Theme: game-dev graphite.
+/// Theme: phosphor console.
 pub mod theme {
-    pub const BG: u32 = 0x101113;
-    pub const FG: u32 = 0xdfe2e6;
-    pub const MUTED: u32 = 0xa4aab3;
-    pub const LINE: u32 = 0x2a2e33;
-    pub const ACCENT: u32 = 0xff8a3d;
+    pub const BG: u32 = 0x0a0d0b;
+    pub const FG: u32 = 0xd2e0d6;
+    pub const MUTED: u32 = 0x93a89a;
+    pub const LINE: u32 = 0x1e2a21;
+    pub const ACCENT: u32 = 0x3dff9a;
 }
 
-// Graphite: red/green/yellow keep their hue so diffs and errors stay readable.
+// Phosphor: red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x2a2e33, 0xff5c5c, 0x6fdc8c, 0xf2c94c, 0x5ab0ff, 0xff9e64, 0x5fd7d7, 0xc8ccd4, //
-    0x6b717b, 0xff7b7b, 0x8ff0a8, 0xffdd6e, 0x82c4ff, 0xffb488, 0x87e8e8, 0xf2f4f7,
+    0x1e2a21, 0xff5555, 0x3dff9a, 0xffb000, 0x4dd2ff, 0xff9e64, 0x5fe0d0, 0xc5d4ca, //
+    0x5c7064, 0xff7777, 0x7dffb8, 0xffc840, 0x80e0ff, 0xffb488, 0x8ff0e4, 0xf0f8f2,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {

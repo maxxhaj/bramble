@@ -70,6 +70,16 @@ struct Brambler {
     win_w: f32,
     left_hidden: bool,
     drawer_open: bool,
+    started: std::time::Instant,
+    /// The home feed: (seconds since start, colour, text), newest first.
+    events: VecDeque<(f32, u32, String)>,
+    cpu_hist: VecDeque<f32>,
+    mem_hist: VecDeque<f32>,
+    net_hist: VecDeque<f32>,
+    load_hist: VecDeque<f32>,
+    net_rate: Option<(u64, u64)>,
+    prev_status: HashMap<String, AgentStatus>,
+    _home_tick: Option<Task<()>>,
     boot: Option<boot::Boot>,
     _boot_tick: Option<Task<()>>,
     font: String,
@@ -178,6 +188,15 @@ impl Brambler {
             win_w: 1360.0,
             left_hidden: false,
             drawer_open: false,
+            started: std::time::Instant::now(),
+            events: VecDeque::new(),
+            cpu_hist: VecDeque::new(),
+            mem_hist: VecDeque::new(),
+            net_hist: VecDeque::new(),
+            load_hist: VecDeque::new(),
+            net_rate: None,
+            prev_status: HashMap::new(),
+            _home_tick: None,
             boot: None,
             _boot_tick: None,
             font: std::env::var("BRAMBLER_FONT").unwrap_or("JetBrains Mono".into()),
@@ -207,6 +226,11 @@ impl Brambler {
             size_owner: HashMap::new(),
             _rx: rx,
         };
+        s._home_tick = Some(Self::home_ticker(cx));
+        // --home: open on the dashboard instead of filling the grid with running agents
+        if std::env::args().any(|a| a == "--home") {
+            s.auto_opened = true;
+        }
         if demo {
             demo::fill(&mut s);
         } else if !std::env::args().any(|a| a == "--no-boot") {
@@ -278,13 +302,18 @@ impl Brambler {
                     self.send(ClientMsg::Subscribe { session: id });
                 }
                 self.watch();
+                self.send(ClientMsg::WatchNet { on: true });
+                self.event(view::GREEN, format!("link up / {}", self.host));
                 if self.mode == sys::Mode::Files {
                     let p = self.sys.dir.as_ref().map_or("~".to_string(), |d| d.0.clone());
                     self.send(ClientMsg::ListDir { path: p });
                 }
                 self.open_needed();
             }
-            Event::Lost(e) => self.conn = Conn::Lost(e),
+            Event::Lost(e) => {
+                self.event(view::RED, format!("link lost: {e}"));
+                self.conn = Conn::Lost(e)
+            }
             Event::Msg(m) => match m {
                 ServerMsg::Welcome { server, .. } => self.server = server,
                 ServerMsg::Runs(r) => {
@@ -321,6 +350,19 @@ impl Brambler {
                     }
                 }
                 ServerMsg::Tmux(v) => {
+                    // agents changing state become feed lines
+                    for t in v.iter().filter(|t| t.agent.is_some()) {
+                        let was = self.prev_status.insert(t.name.clone(), t.status);
+                        if was.is_some() && was != Some(t.status) {
+                            let (c, st) = match t.status {
+                                AgentStatus::NeedsYou => (view::RED, "needs you"),
+                                AgentStatus::Working => (view::AMBER, "started working"),
+                                AgentStatus::Idle => (view::GREEN, "finished"),
+                                AgentStatus::Unknown => (view::FAINT, "is ready"),
+                            };
+                            self.event(c, format!("{} {st}", side::pretty(t)));
+                        }
+                    }
                     self.tmux = v;
                     // Like old bramble, open something on launch: whatever needs you, else the first agent.
                     // Like herdr: on launch the grid fills with the agents already running.
@@ -344,7 +386,27 @@ impl Brambler {
                 ServerMsg::Tasks(t) => self.tasks = t,
                 ServerMsg::Repos(r) => self.repos = r,
                 ServerMsg::Ports(p) => self.ports = p,
-                ServerMsg::Machine(m) => self.machine = Some(m),
+                ServerMsg::Machine(m) => {
+                    let push = |q: &mut VecDeque<f32>, v: f32| {
+                        q.push_back(v);
+                        while q.len() > home::HIST {
+                            q.pop_front();
+                        }
+                    };
+                    push(&mut self.cpu_hist, m.cpu);
+                    push(&mut self.mem_hist, m.mem_used as f32 / m.mem_total.max(1) as f32);
+                    push(&mut self.load_hist, m.load1 / m.cores.max(1) as f32);
+                    self.machine = Some(m);
+                }
+                ServerMsg::Net(n) => {
+                    // log scale so a quiet link still shows and a burst doesn't flatten history
+                    let f = ((1.0 + (n.rx_bps + n.tx_bps) as f32).ln() / (1.0 + 50e6f32).ln()).clamp(0.0, 1.0);
+                    self.net_hist.push_back(f);
+                    while self.net_hist.len() > home::HIST {
+                        self.net_hist.pop_front();
+                    }
+                    self.net_rate = Some((n.rx_bps, n.tx_bps));
+                }
                 ServerMsg::Transcript { run, start, blocks } => {
                     let stick = self.at_bottom();
                     let v = self.blocks.entry(run).or_default();
@@ -369,7 +431,10 @@ impl Brambler {
                     self.opened.insert(run); // the starter receives its transcript unasked
                     self.view = View::Run(run);
                 }
-                ServerMsg::Error(e) => self.say(true, e),
+                ServerMsg::Error(e) => {
+                    self.event(view::RED, e.clone());
+                    self.say(true, e)
+                }
                 ServerMsg::Done { what } => self.say(false, what),
                 ServerMsg::Procs(v) => self.sys.procs = v,
                 ServerMsg::Units(v) => self.sys.units = v,
@@ -396,6 +461,7 @@ impl Brambler {
                     let esc = |t: &str| t.replace('\\', "").replace('"', "'");
                     let script = format!("display notification \"{}\" with title \"bramble\" subtitle \"{}\"", esc(&body), esc(&title));
                     let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
+                    self.event(if title.to_lowercase().contains("need") { view::RED } else { view::GREEN }, format!("{title}: {body}"));
                     self.say(title.to_lowercase().contains("need"), format!("{title}: {body}"));
                     let _ = tmux;
                 }
@@ -802,18 +868,18 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xe6e8eb).into();
+    let mut sel: Hsla = rgb(0xd8e6dc).into();
     sel.a = 0.28;
-    t.colors.background = c(0x16181b);
-    t.colors.foreground = c(0xe6e8eb);
-    t.colors.caret = c(0xe6e8eb);
+    t.colors.background = c(0x101511);
+    t.colors.foreground = c(0xd8e6dc);
+    t.colors.caret = c(0xd8e6dc);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x6b717b);
-    t.colors.input = c(0x2a2e33);
-    t.colors.border = c(0x2a2e33);
-    t.colors.ring = c(0xe6e8eb);
-    t.colors.primary = c(0xe6e8eb);
-    t.colors.accent = c(0x1e2125);
+    t.colors.muted_foreground = c(0x5c7064);
+    t.colors.input = c(0x1e2a21);
+    t.colors.border = c(0x1e2a21);
+    t.colors.ring = c(0xd8e6dc);
+    t.colors.primary = c(0xd8e6dc);
+    t.colors.accent = c(0x162019);
 }
 
 fn main() {

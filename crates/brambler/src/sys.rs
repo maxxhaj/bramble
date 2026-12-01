@@ -135,7 +135,7 @@ impl Brambler {
 
     /// Ask the server only for the live lists on screen.
     pub(crate) fn watch(&self) {
-        self.send(ClientMsg::Watch { procs: self.mode == Mode::Procs, units: self.mode == Mode::Units });
+        self.send(ClientMsg::Watch { procs: true, units: self.mode == Mode::Units });
     }
 
     pub(crate) fn shown_procs(&self) -> Vec<&Proc> {
@@ -573,7 +573,7 @@ impl Brambler {
             Some((_, l)) if l.is_empty() => journal = journal.child(div().text_color(rgb(FAINT)).child("loading...")),
             Some((_, lines)) => {
                 for l in lines.iter().rev().take(300).rev() {
-                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xff7b7b } else { MUTED };
+                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xff7777 } else { MUTED };
                     journal = journal.child(div().whitespace_nowrap().text_color(rgb(c)).child(l.clone()));
                 }
             }
@@ -658,7 +658,7 @@ impl Brambler {
                     .child(div().flex_1().truncate().text_color(rgb(if is_dir { ACCENT } else { FG })).child(name.clone()))
                     .child(div().w(px(56.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if is_dir || i == 0 { String::new() } else { size(*sz) }))
                     .child(div().w(px(36.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if i == 0 { String::new() } else { age(*mt) }))
-                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x6b717b)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x5c7064)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
             );
         }
 
@@ -713,8 +713,8 @@ impl Brambler {
                                 .flex()
                                 .h(px(19.))
                                 .whitespace_nowrap()
-                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x4a4f57)).child(format!("{}", n + 1)))
-                                .child(div().text_color(rgb(0xc8ccd4)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x3f5245)).child(format!("{}", n + 1)))
+                                .child(div().text_color(rgb(0xc5d4ca)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
                         );
                     }
                     if f.truncated {

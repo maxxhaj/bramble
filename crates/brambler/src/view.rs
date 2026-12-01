@@ -9,20 +9,20 @@ use crate::doc::{self, Inline, Mark, Md};
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 
-// Game-dev graphite: neutral greys, one orange accent, status colours only for status.
-pub const BG: u32 = 0x101113;
-pub const FG: u32 = 0xe6e8eb;
-pub(crate) const PANEL: u32 = 0x16181b;
-pub(crate) const PANEL_HI: u32 = 0x1e2125;
-pub(crate) const LINE: u32 = 0x2a2e33;
-pub(crate) const MUTED: u32 = 0xa4aab3;
-pub(crate) const FAINT: u32 = 0x6b717b;
-pub(crate) const ACCENT: u32 = 0xff8a3d; // the one accent: focus, selection, primary action
-pub(crate) const MINT: u32 = 0x6fdc8c;
-pub(crate) const GREEN: u32 = 0x6fdc8c; // idle / live
-pub(crate) const AMBER: u32 = 0xf2c94c; // working
-pub(crate) const RED: u32 = 0xff5c5c; // needs you, errors
-pub(crate) const SLATE: u32 = 0x5ab0ff; // info
+// Phosphor console: green-black, soft phosphor text, one phosphor accent, CRT amber.
+pub const BG: u32 = 0x0a0d0b;
+pub const FG: u32 = 0xd8e6dc;
+pub(crate) const PANEL: u32 = 0x101511;
+pub(crate) const PANEL_HI: u32 = 0x162019;
+pub(crate) const LINE: u32 = 0x1e2a21;
+pub(crate) const MUTED: u32 = 0x93a89a;
+pub(crate) const FAINT: u32 = 0x5c7064;
+pub(crate) const ACCENT: u32 = 0x3dff9a; // phosphor: focus, selection, primary action
+pub(crate) const MINT: u32 = 0x3dff9a;
+pub(crate) const GREEN: u32 = 0x7ee2a8; // idle / live (calmer than the accent)
+pub(crate) const AMBER: u32 = 0xffb000; // CRT amber: working
+pub(crate) const RED: u32 = 0xff5555; // needs you, errors
+pub(crate) const SLATE: u32 = 0x4dd2ff; // info / memory
 /// One font everywhere — chrome and terminals (JetBrains Mono, bundled, OFL).
 pub(crate) const MONO: &str = "JetBrains Mono";
 pub(crate) const DISPLAY: &str = "JetBrains Mono";
@@ -173,7 +173,23 @@ impl Brambler {
             .size_full()
             .relative()
             .bg(rgb(BG))
-            .child(div().absolute().top(px(TOPBAR)).left_0().right_0().bottom(px(STATUS)).child(body))
+            .child(
+                div()
+                    .id(match self.mode {
+                        Mode::Work => "body-work",
+                        Mode::Procs => "body-procs",
+                        Mode::Units => "body-units",
+                        Mode::Files => "body-files",
+                    })
+                    .absolute()
+                    .top(px(TOPBAR))
+                    .left_0()
+                    .right_0()
+                    .bottom(px(STATUS))
+                    .bg(rgb(BG))
+                    .overflow_hidden()
+                    .child(body),
+            )
             .child(self.topstrip());
         if self.drawer_open {
             root = root
@@ -243,7 +259,7 @@ impl Brambler {
             .flex()
             .items_center()
             .justify_between()
-            .bg(rgb(0x0b0c0e))
+            .bg(rgb(0x070908))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(
