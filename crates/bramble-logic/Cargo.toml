@@ -1,0 +1,10 @@
+[package]
+name = "bramble-logic"
+description = "Pure client logic shared by brambler (Mac) and the Android app (through bramble-core's JNI): launcher plans, workspace layout, worktree parsing, LSP framing"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+bramble-proto.workspace = true
+serde_json = "1"

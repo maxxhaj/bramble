@@ -901,12 +901,21 @@ name = "bramble-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bramble-logic",
  "bramble-proto",
  "iroh",
  "jni 0.21.1",
  "parking_lot",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "bramble-logic"
+version = "0.1.0"
+dependencies = [
+ "bramble-proto",
+ "serde_json",
 ]
 
 [[package]]

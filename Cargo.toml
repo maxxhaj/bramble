@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/brambler","crates/bramble-proto", "crates/brambled", "crates/bramble-cli", "crates/bramble-core"]
+    "crates/brambler","crates/bramble-proto", "crates/brambled", "crates/bramble-cli", "crates/bramble-core", "crates/bramble-logic"]
 
 [workspace.package]
 edition = "2021"
@@ -16,3 +16,4 @@ anyhow = "1"
 tokio = { version = "1", features = ["full"] }
 zstd = "0.13"
 bramble-proto = { path = "crates/bramble-proto" }
+bramble-logic = { path = "crates/bramble-logic" }
