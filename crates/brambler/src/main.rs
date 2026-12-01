@@ -2,8 +2,10 @@
 //! (brambled); this app draws the runs and tasks it is sent, natively, and
 //! sends your words and decisions back.
 
+mod cc;
 mod demo;
 mod doc;
+mod sys;
 mod term;
 mod termview;
 mod transport;
@@ -50,6 +52,10 @@ struct Brambler {
     sent_size: Option<(SessionId, u16, u16)>,
     auto_opened: bool,
     repos_all: bool,
+    /// Highlighted option of the open permission prompt.
+    ask_sel: usize,
+    win_w: f32,
+    left_hidden: bool,
     font: String,
     font_size: f32,
     cell: (f32, f32),
@@ -66,14 +72,19 @@ struct Brambler {
     repo_pick: usize,
     scroll: ScrollHandle,
     focus: FocusHandle,
-    toast: Option<String>,
+    /// Last server reply worth seeing: (is_error, text). Shown in the status line.
+    notice: Option<(bool, String)>,
+    mode: sys::Mode,
+    sys: sys::Sys,
+    confirm: Option<sys::Confirm>,
+    size_owner: HashMap<SessionId, (bool, String)>,
     _rx: Task<()>,
 }
 
 impl Brambler {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let host = std::env::args().nth(1).or_else(|| std::env::var("BRAMBLE_HOST").ok()).unwrap_or("bramble".into());
-        let demo = std::env::var("BRAMBLER_DEMO").is_ok();
+        let host = std::env::args().skip(1).find(|a| !a.starts_with("--")).or_else(|| std::env::var("BRAMBLE_HOST").ok()).unwrap_or("bramble".into());
+        let demo = std::env::var("BRAMBLER_DEMO").is_ok() || std::env::args().any(|a| a == "--demo");
         let (ui_tx, mut ui_rx) = futures::channel::mpsc::unbounded::<Event>();
         let net = if demo {
             tokio::sync::mpsc::unbounded_channel().0 // demo: nothing listens, sends are dropped
@@ -111,6 +122,9 @@ impl Brambler {
             sent_size: None,
             auto_opened: false,
             repos_all: false,
+            ask_sel: 0,
+            win_w: 1360.0,
+            left_hidden: false,
             font: std::env::var("BRAMBLER_FONT").unwrap_or("Menlo".into()),
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.5),
             cell: (8.0, 18.0),
@@ -125,14 +139,25 @@ impl Brambler {
             repo_pick: 0,
             scroll: ScrollHandle::new(),
             focus,
-            toast: None,
+            notice: None,
+            mode: sys::Mode::Work,
+            sys: sys::Sys::default(),
+            confirm: None,
+            size_owner: HashMap::new(),
             _rx: rx,
         };
         if demo {
             demo::fill(&mut s);
         }
+        // BRAMBLER_MODE=procs|units|files opens that tab (used to check screens)
+        match std::env::args().find_map(|a| a.strip_prefix("--mode=").map(String::from)).or_else(|| std::env::var("BRAMBLER_MODE").ok()).as_deref() {
+            Some("procs") => s.set_mode(sys::Mode::Procs),
+            Some("units") => s.set_mode(sys::Mode::Units),
+            Some("files") => s.set_mode(sys::Mode::Files),
+            _ => {}
+        }
         // BRAMBLER_VIEW=run:N|term:N opens that directly (used to check screens)
-        if let Some(v) = std::env::var("BRAMBLER_VIEW").ok() {
+        if let Some(v) = std::env::args().find_map(|a| a.strip_prefix("--view=").map(String::from)).or_else(|| std::env::var("BRAMBLER_VIEW").ok()) {
             match v.split_once(':').and_then(|(k, n)| Some((k, n.parse::<u32>().ok()?))) {
                 Some(("term", n)) => s.go(View::Term(n)),
                 Some(("run", n)) => s.go(View::Run(n)),
@@ -140,6 +165,10 @@ impl Brambler {
             }
         }
         s
+    }
+
+    pub(crate) fn say(&mut self, err: bool, text: String) {
+        self.notice = Some((err, text));
     }
 
     fn send(&self, m: ClientMsg) {
@@ -153,7 +182,7 @@ impl Brambler {
                 Event::Connecting => "connecting".to_string(),
                 Event::Connected => "connected".to_string(),
                 Event::Lost(e) => format!("lost: {e}"),
-                Event::Msg(m) => format!("{:?}", m).chars().take(60).collect(),
+                Event::Msg(m) => format!("{:?}", m).chars().take(if std::env::var("BRAMBLER_LOG").as_deref() == Ok("full") { 4000 } else { 60 }).collect(),
             };
             eprintln!("[brambler] {what}");
         }
@@ -168,6 +197,11 @@ impl Brambler {
                 // The server forgot what this device had open.
                 self.opened.clear();
                 self.sent_size = None;
+                self.watch();
+                if self.mode == sys::Mode::Files {
+                    let p = self.sys.dir.as_ref().map_or("~".to_string(), |d| d.0.clone());
+                    self.send(ClientMsg::ListDir { path: p });
+                }
                 if let View::Term(id) = self.view {
                     self.send(ClientMsg::Subscribe { session: id });
                 }
@@ -234,7 +268,31 @@ impl Brambler {
                     self.opened.insert(run); // the starter receives its transcript unasked
                     self.view = View::Run(run);
                 }
-                ServerMsg::Error(e) => self.toast = Some(e),
+                ServerMsg::Error(e) => self.say(true, e),
+                ServerMsg::Done { what } => self.say(false, what),
+                ServerMsg::Procs(v) => self.sys.procs = v,
+                ServerMsg::Units(v) => self.sys.units = v,
+                ServerMsg::Journal { unit, lines, .. } => self.sys.journal = Some((unit, lines)),
+                ServerMsg::Dir { path, entries } => {
+                    let mut e = entries;
+                    e.sort_by_key(|x| (!matches!(x.kind, bramble_proto::EntryKind::Dir), x.name.starts_with('.'), x.name.to_lowercase()));
+                    self.sys.dir = Some((path, e));
+                    self.sys.file_sel = self.sys.file_sel.min(self.sys.dir.as_ref().map_or(0, |d| d.1.len()));
+                }
+                ServerMsg::File { path, data, size, mtime, truncated } => {
+                    let binary = data.iter().take(8000).any(|b| *b == 0);
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    self.sys.file = Some(sys::OpenFile { path, text, size, mtime, truncated, binary });
+                }
+                ServerMsg::Wrote { path, mtime } => {
+                    if let Some(f) = self.sys.file.as_mut().filter(|f| f.path == path) {
+                        f.mtime = mtime;
+                    }
+                    self.say(false, format!("saved {}", path.replace("/home/herd", "~")));
+                }
+                ServerMsg::SizeOwner { session, you, device } => {
+                    self.size_owner.insert(session, (you, device));
+                }
                 _ => {} // layout: later
             },
         }
@@ -268,6 +326,7 @@ impl Brambler {
     }
 
     fn go(&mut self, v: View) {
+        self.set_mode(sys::Mode::Work);
         if let View::Run(old) = self.view {
             let needs = self.runs.iter().any(|r| r.id == old && r.status == AgentStatus::NeedsYou);
             if v != View::Run(old) && !needs && self.opened.remove(&old) {
@@ -327,7 +386,7 @@ impl Brambler {
                         self.send(ClientMsg::NewTask { repo, title, prompt: text, kind: AgentKind::Claude });
                     }
                     None => {
-                        self.toast = Some("No repository known yet. Waiting for the server's repo list.".into());
+                        self.say(true, "No repository known yet. Waiting for the server's repo list.".into());
                         return;
                     }
                 }
@@ -341,6 +400,7 @@ impl Brambler {
     }
 
     fn spawn_shell(&mut self) {
+        self.set_mode(sys::Mode::Work);
         self.send(ClientMsg::Spawn { name: "shell".into(), cwd: None, cmd: Vec::new() });
     }
 
@@ -358,9 +418,42 @@ impl Brambler {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        if m.platform && !m.shift {
+            let to = match k.key.as_str() {
+                "j" => Some(sys::Mode::Work),
+                "p" => Some(sys::Mode::Procs),
+                "u" => Some(sys::Mode::Units),
+                "o" => Some(sys::Mode::Files),
+                _ => None,
+            };
+            if let Some(to) = to {
+                self.set_mode(to);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        if self.mode != sys::Mode::Work {
+            if self.sys_key(ev, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !m.platform {
+                return;
+            }
+            // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
+        }
+        if let View::Run(r) = self.view {
+            if self.run_key(r, ev) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         // In a terminal every key belongs to the shell, Esc included.
         if let (View::Term(id), false) = (self.view, m.platform) {
             if let Some(data) = term::key_bytes(ev) {
@@ -372,6 +465,10 @@ impl Brambler {
         }
         if m.platform {
             match k.key.as_str() {
+                "\\" => {
+                    self.left_hidden = !self.left_hidden;
+                    self.sent_size = None; // the terminal gets the freed width
+                }
                 "t" => self.spawn_shell(),
                 "n" => self.go(View::Board), // the new-task composer
                 "up" => self.step(false),
@@ -453,17 +550,18 @@ impl Brambler {
 
 impl Render for Brambler {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.win_w = f32::from(window.viewport_size().width);
         if let View::Term(id) = self.view {
             self.fit_terminal(window, id);
         }
         let body = self.workbench(cx);
-        let mut root = div()
+        let root = div()
             .size_full()
             .relative()
             .bg(rgb(view::BG))
             .text_color(rgb(view::FG))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -490,9 +588,6 @@ impl Render for Brambler {
                 }
             }))
             .child(body);
-        if let Some(t) = self.toast.clone() {
-            root = root.child(self.toast_view(t, cx));
-        }
         root
     }
 }

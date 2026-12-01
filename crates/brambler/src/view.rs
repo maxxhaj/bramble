@@ -6,35 +6,35 @@ use bramble_proto::*;
 use gpui_kit::*;
 
 use crate::doc::{self, Inline, Mark, Md};
+use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 use bramble_proto::VERSION;
 
 pub const BG: u32 = 0x0a0f0f;
 pub const FG: u32 = 0xdce8e6;
-const PANEL: u32 = 0x0e1514;
-const PANEL_HI: u32 = 0x192120;
-const LINE: u32 = 0x242e2d;
-const MUTED: u32 = 0xa2adac;
-const FAINT: u32 = 0x6d7876;
+pub(crate) const PANEL: u32 = 0x0e1514;
+pub(crate) const PANEL_HI: u32 = 0x192120;
+pub(crate) const LINE: u32 = 0x242e2d;
+pub(crate) const MUTED: u32 = 0xa2adac;
+pub(crate) const FAINT: u32 = 0x6d7876;
 const PROSE: u32 = 0xdce8e6; // warm, so long reading doesn't feel clinical
-const ACCENT: u32 = 0x9bd0cc;
-const GREEN: u32 = 0x34c359;
-const AMBER: u32 = 0xe3e4c5;
-const RED: u32 = 0xfa746f;
+pub(crate) const ACCENT: u32 = 0x9bd0cc;
+pub(crate) const GREEN: u32 = 0x34c359;
+pub(crate) const AMBER: u32 = 0xe3e4c5;
+pub(crate) const RED: u32 = 0xfa746f;
 const SERIF: &str = "Charter";
-const MONO: &str = "Menlo";
+pub(crate) const MONO: &str = "Menlo";
 const COL: f32 = 720.0; // reading measure
-pub const LEFT: f32 = 640.0; // width of the left pane
 pub const TOPBAR: f32 = 34.0;
 pub const STATUS: f32 = 22.0;
 pub const TERM_HEAD: f32 = 44.0;
 pub const PAD: f32 = 12.0;
 
-fn hs(c: u32) -> Hsla {
+pub(crate) fn hs(c: u32) -> Hsla {
     rgb(c).into()
 }
 
-fn alpha(c: u32, a: f32) -> Hsla {
+pub(crate) fn alpha(c: u32, a: f32) -> Hsla {
     let mut h: Hsla = rgb(c).into();
     h.a = a;
     h
@@ -66,7 +66,7 @@ fn styled(i: &Inline) -> StyledText {
     StyledText::new(i.text.clone()).with_highlights(hl)
 }
 
-fn small_caps(text: &str, color: u32) -> Div {
+pub(crate) fn small_caps(text: &str, color: u32) -> Div {
     div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(text.to_uppercase())
 }
 
@@ -122,7 +122,7 @@ fn markdown(src: &str) -> Div {
 }
 
 /// A small square key, not a pill: the number you can press, then what it does.
-fn keycap(id: impl Into<ElementId>, label: String, key: Option<String>, primary: bool, danger: bool) -> Stateful<Div> {
+pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String>, primary: bool, danger: bool) -> Stateful<Div> {
     let mut d = div()
         .id(id)
         .flex()
@@ -176,7 +176,7 @@ fn meter(label: &str, frac: f32, text: String) -> Div {
         .child(div().text_color(rgb(MUTED)).child(text))
 }
 
-fn th(w: Option<f32>, text: &str) -> Div {
+pub(crate) fn th(w: Option<f32>, text: &str) -> Div {
     let d = div().text_size(px(10.)).text_color(rgb(FAINT)).child(text.to_uppercase());
     match w {
         Some(w) => d.w(px(w)).flex_none(),
@@ -199,32 +199,15 @@ fn section(name: &str, note: String) -> Div {
 }
 
 impl Brambler {
-    fn toggle(&mut self, run: RunId, i: u32) {
+    /// Left pane width: scales with the window, hidden with ⌘\.
+    pub(crate) fn left_w(&self) -> f32 {
+        if self.left_hidden { 0.0 } else { (self.win_w * 0.36).clamp(300.0, 520.0) }
+    }
+
+    pub(crate) fn toggle(&mut self, run: RunId, i: u32) {
         if !self.expanded.remove(&(run, i)) {
             self.expanded.insert((run, i));
         }
-    }
-
-    pub(crate) fn toast_view(&self, text: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id("toast")
-            .absolute()
-            .bottom(px(24.))
-            .right(px(24.))
-            .max_w(px(360.))
-            .px_4()
-            .py_3()
-            .rounded_lg()
-            .bg(rgb(PANEL_HI))
-            .border_1()
-            .border_color(alpha(RED, 0.6))
-            .text_size(px(13.))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toast = None;
-                cx.notify();
-            }))
-            .child(text)
     }
 
     fn conn_line(&self) -> (u32, String) {
@@ -322,12 +305,25 @@ impl Brambler {
     }
 
     pub(crate) fn workbench(&self, cx: &mut Context<Self>) -> AnyElement {
+        let body: AnyElement = match self.mode {
+            Mode::Work => div().size_full().flex().children((!self.left_hidden).then(|| self.left(cx))).child(self.right(cx)).into_any_element(),
+            Mode::Procs => self.procs_view(cx).into_any_element(),
+            Mode::Units => self.units_view(cx).into_any_element(),
+            Mode::Files => self.files_view(cx).into_any_element(),
+        };
+        let hint = match (self.mode, self.view) {
+            (Mode::Work, View::Term(_)) => "every key goes to the shell   ⌘↑↓ switch   ⌘T shell   ⌘N task   ⌘C/⌘V copy·paste   wheel scrolls history",
+            (Mode::Work, _) => "↑↓ select   ↵ send   1–9 answer   ⌘. interrupt   ⌘T shell   ⌘N task",
+            _ => "esc back to work   / filter",
+        };
+        let notice = self.notice.clone();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.topbar())
-            .child(div().flex_1().min_h_0().flex().child(self.left(cx)).child(self.right(cx)))
+            .child(self.topbar(cx))
+            .child(div().flex_1().min_h_0().child(body))
+            .children(self.confirm_bar())
             .child(
                 div()
                     .flex_none()
@@ -336,23 +332,37 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(16.))
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .font_family(MONO)
                     .text_size(px(10.5))
                     .text_color(rgb(FAINT))
-                    .child(if matches!(self.view, View::Term(_)) { "every key goes to the shell   ⌘↑↓ switch   ⌘N new task   ⌘T new shell   ⌘C copy   ⌘V paste   wheel scrolls history" } else { "↑↓ select   ↵ send   ⇧↵ newline   1–9 answer   ⌘. interrupt   ⌘N new task   ⌘T new shell   esc clear" })
-                    .child(format!("proto v{}", VERSION)),
+                    .child(div().flex_none().child(hint))
+                    .child(match notice {
+                        Some((err, t)) => div()
+                            .id("notice")
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .text_color(rgb(if err { RED } else { GREEN }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.notice = None;
+                                cx.notify();
+                            }))
+                            .child(t),
+                        None => div().id("notice").child(format!("proto v{}", VERSION)),
+                    }),
             )
             .into_any_element()
     }
 
-    fn topbar(&self) -> Div {
+    fn topbar(&self, cx: &mut Context<Self>) -> Div {
         let (dot, line) = self.conn_line();
         let items = self.items();
         let need = items.iter().filter(|i| i.lane == 0).count();
         let work = items.iter().filter(|i| i.lane == 1).count();
-        let mut v = div().flex().items_center().gap(px(18.));
+        let mut v = div().flex().items_center().gap(px(14.));
         match &self.machine {
             Some(m) => {
                 let mem = m.mem_used as f32 / m.mem_total.max(1) as f32;
@@ -360,9 +370,9 @@ impl Brambler {
                 v = v
                     .child(meter("cpu", m.cpu, format!("{:.0}%", m.cpu * 100.0)))
                     .child(meter("mem", mem, format!("{}/{}", human_bytes(m.mem_used), human_bytes(m.mem_total))))
-                    .child(meter("dsk", disk, format!("{}/{}", human_bytes(m.disk_used), human_bytes(m.disk_total))))
-                    .child(div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("load")).child(div().text_color(rgb(MUTED)).child(format!("{:.2}", m.load1))))
-                    .child(div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("up")).child(div().text_color(rgb(MUTED)).child(uptime(m.uptime_s))));
+                    .children((self.win_w > 1250.0).then(|| meter("dsk", disk, format!("{}/{}", human_bytes(m.disk_used), human_bytes(m.disk_total)))))
+                    .children((self.win_w > 1100.0).then(|| div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("load")).child(div().text_color(rgb(MUTED)).child(format!("{:.2}", m.load1)))))
+                    .children((self.win_w > 1350.0).then(|| div().flex().gap(px(6.)).child(div().text_color(rgb(FAINT)).child("up")).child(div().text_color(rgb(MUTED)).child(uptime(m.uptime_s)))));
             }
             None => v = v.child(div().text_color(rgb(FAINT)).child("no vitals yet")),
         }
@@ -387,18 +397,41 @@ impl Brambler {
                     .child(div().font_weight(FontWeight::BOLD).text_color(rgb(ACCENT)).child("bramble"))
                     .child(div().flex().items_center().gap(px(6.)).text_color(rgb(MUTED)).child(div().size(px(6.)).bg(rgb(dot))).child(line)),
             )
+            .child({
+                let mut tabs = div().flex().items_center().h_full();
+                for (m, name, key) in [(Mode::Work, "work", "⌘J"), (Mode::Procs, "procs", "⌘P"), (Mode::Units, "services", "⌘U"), (Mode::Files, "files", "⌘O")] {
+                    let on = self.mode == m;
+                    let badge = if m == Mode::Work && need > 0 { format!(" {need}!") } else if m == Mode::Work && work > 0 { format!(" {work}") } else { String::new() };
+                    tabs = tabs.child(
+                        div()
+                            .id(name)
+                            .h_full()
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .border_b_2()
+                            .border_color(if on { hs(ACCENT) } else { alpha(BG, 0.0) })
+                            .text_color(rgb(if on { FG } else { MUTED }))
+                            .hover(|d| d.text_color(rgb(FG)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_mode(m);
+                                cx.notify();
+                            }))
+                            .child(name)
+                            .children((!badge.is_empty()).then(|| div().text_color(rgb(if need > 0 { RED } else { AMBER })).child(badge)))
+                            .child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(key)),
+                    );
+                }
+                tabs
+            })
             .child(v)
-            .child(div().text_color(rgb(if need > 0 { RED } else { MUTED })).child(match (need, work) {
-                (0, 0) => "idle".to_string(),
-                (n, 0) => format!("{n} need you"),
-                (0, w) => format!("{w} working"),
-                (n, w) => format!("{n} need you · {w} working"),
-            }))
     }
 
     fn left(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let items = self.items();
-        let mut pane = div().id("left").w(px(LEFT)).flex_none().h_full().overflow_y_scroll().border_r_1().border_color(rgb(LINE)).pb(px(20.)).font_family(MONO).text_size(px(12.));
+        let mut pane = div().id("left").w(px(self.left_w())).flex_none().h_full().overflow_y_scroll().border_r_1().border_color(rgb(LINE)).pb(px(20.)).font_family(MONO).text_size(px(12.));
 
         // ── work
         pane = pane.child(
@@ -418,7 +451,7 @@ impl Brambler {
                 }))),
         );
         pane = pane.child(
-            div().flex().items_center().h(px(20.)).pl(px(16.)).pr(px(14.)).gap(px(8.)).child(th(Some(14.), "")).child(th(Some(34.), "id")).child(th(None, "title")).child(th(Some(160.), "doing")).child(th(Some(86.), "diff")).child(th(Some(40.), "$")),
+            div().flex().items_center().h(px(20.)).pl(px(16.)).pr(px(14.)).gap(px(8.)).child(th(Some(14.), "")).child(th(Some(34.), "id")).child(th(None, "title")).child(th(Some(120.), "doing")).child(th(Some(86.), "diff")).child(th(Some(40.), "$")),
         );
         if items.is_empty() {
             pane = pane.child(div().px(px(16.)).py(px(8.)).text_color(rgb(FAINT)).child(match &self.conn {
@@ -456,7 +489,7 @@ impl Brambler {
                         .child(div().w(px(14.)).flex_none().text_size(px(9.)).text_color(rgb(status_color(it.status))).child("■"))
                         .child(div().w(px(34.)).flex_none().text_color(rgb(FAINT)).child(it.tag.clone()))
                         .child(div().flex_1().truncate().text_color(rgb(if sel { 0xf6faf9 } else { FG })).child(it.title.clone()))
-                        .child(div().w(px(160.)).flex_none().truncate().text_color(rgb(if it.status == AgentStatus::NeedsYou { RED } else { AMBER })).child(it.activity.clone()))
+                        .child(div().w(px(120.)).flex_none().truncate().text_color(rgb(if it.status == AgentStatus::NeedsYou { RED } else { AMBER })).child(it.activity.clone()))
                         .child(
                             div().w(px(86.)).flex_none().flex().gap(px(6.)).justify_end().children(it.stats.map(|(a, r, _)| {
                                 div().flex().gap(px(6.)).children((a > 0).then(|| div().text_color(rgb(GREEN)).child(format!("+{a}")))).children((r > 0).then(|| div().text_color(rgb(RED)).child(format!("−{r}"))))
@@ -554,7 +587,7 @@ impl Brambler {
                         cx.notify();
                     }))
                     .child(div().w(px(14.)).flex_none().text_color(rgb(ACCENT)).child(if picked { "▸" } else { "" }))
-                    .child(div().w(px(150.)).flex_none().truncate().text_color(rgb(if picked { 0xf6faf9 } else { FG })).child(r.name.clone()))
+                    .child(div().w(px(130.)).flex_none().truncate().text_color(rgb(if picked { 0xf6faf9 } else { FG })).child(r.name.clone()))
                     .child(div().w(px(96.)).flex_none().truncate().text_color(rgb(MUTED)).child(r.branch.clone()))
                     .child(div().w(px(34.)).flex_none().text_color(rgb(AMBER)).child(if r.dirty > 0 { format!("±{}", r.dirty) } else { String::new() }))
                     .child(div().w(px(46.)).flex_none().text_color(rgb(FAINT)).child(if r.ahead + r.behind > 0 { format!("↑{}↓{}", r.ahead, r.behind) } else { String::new() }))
@@ -603,6 +636,9 @@ impl Brambler {
     fn right(&self, cx: &mut Context<Self>) -> Div {
         if let View::Term(id) = self.view {
             return self.terminal_pane(id, cx);
+        }
+        if let View::Run(id) = self.view {
+            return self.cc_run(id, cx);
         }
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
         let View::Run(id) = self.view else {

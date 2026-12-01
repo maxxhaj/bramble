@@ -6,7 +6,7 @@ use bramble_proto::{ClientMsg, SessionId, Style};
 use gpui_kit::*;
 
 use crate::term::{self, theme};
-use crate::view::{LEFT, PAD, STATUS, TERM_HEAD, TOPBAR};
+use crate::view::{PAD, STATUS, TERM_HEAD, TOPBAR};
 use crate::{Brambler, Conn, View};
 
 impl Brambler {
@@ -18,7 +18,7 @@ impl Brambler {
         let lh = (self.font_size * 1.32).round();
         self.cell = (cw, lh);
         let vp = window.viewport_size();
-        let w = f32::from(vp.width) - LEFT - PAD * 2.0;
+        let w = f32::from(vp.width) - self.left_w() - PAD * 2.0;
         let h = f32::from(vp.height) - TOPBAR - TERM_HEAD - STATUS - PAD * 2.0;
         let (cols, rows) = (((w / cw).floor() as u16).max(20), ((h / lh).floor() as u16).max(5));
         if self.conn == Conn::Online && self.sent_size != Some((id, cols, rows)) {
@@ -30,13 +30,13 @@ impl Brambler {
     fn cell_at(&self, p: Point<Pixels>) -> Option<(u16, u16)> {
         let View::Term(id) = self.view else { return None };
         let sc = self.screens.get(&id)?;
-        let col = ((f32::from(p.x) - LEFT - PAD) / self.cell.0).floor().clamp(0.0, sc.cols.saturating_sub(1) as f32);
+        let col = ((f32::from(p.x) - self.left_w() - PAD) / self.cell.0).floor().clamp(0.0, sc.cols.saturating_sub(1) as f32);
         let row = ((f32::from(p.y) - TOPBAR - TERM_HEAD - PAD) / self.cell.1).floor().clamp(0.0, sc.rows.saturating_sub(1) as f32);
         Some((row as u16, col as u16))
     }
 
     fn in_terminal(&self, p: Point<Pixels>) -> bool {
-        matches!(self.view, View::Term(_)) && f32::from(p.x) >= LEFT && f32::from(p.y) >= TOPBAR + TERM_HEAD
+        matches!(self.view, View::Term(_)) && f32::from(p.x) >= self.left_w() && f32::from(p.y) >= TOPBAR + TERM_HEAD
     }
 
     pub(crate) fn term_mouse_down(&mut self, ev: &MouseDownEvent) {

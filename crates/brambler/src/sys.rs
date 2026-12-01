@@ -1,0 +1,743 @@
+//! Low-level control of the VM: processes, systemd units, files.
+//! The server enforces the safety rules; this side only confirms and shows
+//! what the server said, including every refusal.
+
+use bramble_proto::{ClientMsg, DirEntry, EntryKind, Proc, Sig, Unit, UnitOp, UnitScope};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::*;
+
+use crate::view::{alpha, hs, keycap, small_caps, th, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
+use crate::Brambler;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Work,
+    Procs,
+    Units,
+    Files,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SortBy {
+    Cpu,
+    Mem,
+    Pid,
+    Name,
+}
+
+pub enum Pending {
+    Signal { pid: u32, sig: Sig, force: bool },
+    Unit { unit: String, scope: UnitScope, op: UnitOp },
+}
+
+pub struct Confirm {
+    pub text: String,
+    pub danger: bool,
+    pub action: Pending,
+}
+
+pub struct OpenFile {
+    pub path: String,
+    pub text: String,
+    pub size: u64,
+    pub mtime: i64,
+    pub truncated: bool,
+    pub binary: bool,
+}
+
+#[derive(Default)]
+pub struct Sys {
+    pub procs: Vec<Proc>,
+    pub sort: Option<SortBy>,
+    pub filter: String,
+    pub filtering: bool,
+    pub proc_sel: Option<u32>,
+    pub units: Vec<Unit>,
+    pub unit_sel: Option<(String, bool)>, // (name, is_system)
+    pub journal: Option<(String, Vec<String>)>,
+    pub dir: Option<(String, Vec<DirEntry>)>,
+    pub file_sel: usize,
+    pub file: Option<OpenFile>,
+    pub editor: Option<Entity<TextareaState>>,
+    pub list_scroll: ScrollHandle,
+}
+
+fn size(b: u64) -> String {
+    match b {
+        b if b >= 1 << 30 => format!("{:.1}G", b as f64 / (1u64 << 30) as f64),
+        b if b >= 1 << 20 => format!("{:.1}M", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{:.0}K", b as f64 / 1024.0),
+        b => format!("{b}B"),
+    }
+}
+
+fn age(t: i64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let d = (now - t).max(0);
+    match d {
+        d if d < 60 => format!("{d}s"),
+        d if d < 3600 => format!("{}m", d / 60),
+        d if d < 86400 => format!("{}h", d / 3600),
+        d => format!("{}d", d / 86400),
+    }
+}
+
+fn scope_of(sys: bool) -> UnitScope {
+    if sys { UnitScope::System } else { UnitScope::User }
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') { format!("{dir}{name}") } else { format!("{dir}/{name}") }
+}
+
+fn parent(dir: &str) -> String {
+    match dir.trim_end_matches('/').rsplit_once('/') {
+        Some(("", _)) | None => "/".into(),
+        Some((p, _)) => p.into(),
+    }
+}
+
+impl Brambler {
+    pub(crate) fn set_mode(&mut self, m: Mode) {
+        if self.mode == m {
+            return;
+        }
+        self.mode = m;
+        self.confirm = None;
+        self.sys.filtering = false;
+        self.sys.list_scroll = ScrollHandle::new();
+        self.watch();
+        if m == Mode::Files && self.sys.dir.is_none() {
+            self.send(ClientMsg::ListDir { path: "~".into() });
+        }
+    }
+
+    /// Ask the server only for the live lists on screen.
+    pub(crate) fn watch(&self) {
+        self.send(ClientMsg::Watch { procs: self.mode == Mode::Procs, units: self.mode == Mode::Units });
+    }
+
+    pub(crate) fn shown_procs(&self) -> Vec<&Proc> {
+        let f = self.sys.filter.to_lowercase();
+        let mut v: Vec<&Proc> = self.sys.procs.iter().filter(|p| f.is_empty() || p.command.to_lowercase().contains(&f) || p.user.contains(&f) || p.pid.to_string() == f).collect();
+        match self.sys.sort.unwrap_or(SortBy::Cpu) {
+            SortBy::Cpu => v.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal).then(b.mem.cmp(&a.mem))),
+            SortBy::Mem => v.sort_by(|a, b| b.mem.cmp(&a.mem)),
+            SortBy::Pid => v.sort_by_key(|p| p.pid),
+            SortBy::Name => v.sort_by(|a, b| a.command.cmp(&b.command)),
+        }
+        v
+    }
+
+    fn shown_units(&self) -> Vec<&Unit> {
+        let f = self.sys.filter.to_lowercase();
+        let mut v: Vec<&Unit> = self.sys.units.iter().filter(|u| f.is_empty() || u.name.to_lowercase().contains(&f) || u.description.to_lowercase().contains(&f)).collect();
+        // failed first, then user units (controllable), then the rest
+        v.sort_by_key(|u| (u.active != "failed", u.scope == UnitScope::System, u.active != "active", u.name.clone()));
+        v
+    }
+
+    fn move_sel(&mut self, down: bool, page: bool) {
+        let step = if page { 20 } else { 1 };
+        let mv = |cur: Option<usize>, n: usize| -> Option<usize> {
+            if n == 0 {
+                return None;
+            }
+            Some(match (cur, down) {
+                (None, _) => 0,
+                (Some(i), true) => (i + step).min(n - 1),
+                (Some(i), false) => i.saturating_sub(step),
+            })
+        };
+        match self.mode {
+            Mode::Procs => {
+                let v = self.shown_procs();
+                let cur = self.sys.proc_sel.and_then(|p| v.iter().position(|x| x.pid == p));
+                if let Some(i) = mv(cur, v.len()) {
+                    self.sys.proc_sel = Some(v[i].pid);
+                    self.sys.list_scroll.scroll_to_item(i);
+                }
+            }
+            Mode::Units => {
+                let v = self.shown_units();
+                let cur = self.sys.unit_sel.as_ref().and_then(|(n, s)| v.iter().position(|u| &u.name == n && (u.scope == UnitScope::System) == *s));
+                if let Some(i) = mv(cur, v.len()) {
+                    let u = v[i];
+                    self.sys.unit_sel = Some((u.name.clone(), u.scope == UnitScope::System));
+                    self.sys.list_scroll.scroll_to_item(i);
+                    self.load_journal();
+                }
+            }
+            Mode::Files => {
+                let n = self.sys.dir.as_ref().map_or(0, |d| d.1.len() + 1); // +1 for ".."
+                if let Some(i) = mv(Some(self.sys.file_sel).filter(|_| n > 0), n) {
+                    self.sys.file_sel = i;
+                    self.sys.list_scroll.scroll_to_item(i);
+                }
+            }
+            Mode::Work => {}
+        }
+    }
+
+    fn load_journal(&mut self) {
+        if let Some((name, sys)) = self.sys.unit_sel.clone() {
+            self.sys.journal = Some((name.clone(), Vec::new()));
+            self.send(ClientMsg::GetJournal { unit: name, scope: scope_of(sys), lines: 300 });
+        }
+    }
+
+    fn ask_signal(&mut self, sig: Sig) {
+        let Some(pid) = self.sys.proc_sel else { return };
+        let Some(p) = self.sys.procs.iter().find(|p| p.pid == pid) else { return };
+        if p.locked {
+            self.say(true, format!("pid {pid} is not yours to signal (root, another user, pid 1 or brambled)."));
+            return;
+        }
+        let name: String = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").chars().take(40).collect();
+        let what = match sig {
+            Sig::Kill => "KILL",
+            _ => "TERM",
+        };
+        self.confirm = Some(if p.protected {
+            Confirm { text: format!("{what} {pid} {name}: this is protected and can cut your access to the VM. Press ⇧Y to do it anyway."), danger: true, action: Pending::Signal { pid, sig, force: true } }
+        } else {
+            Confirm { text: format!("{what} {pid} {name}?"), danger: sig == Sig::Kill, action: Pending::Signal { pid, sig, force: false } }
+        });
+    }
+
+    fn ask_unit(&mut self, op: UnitOp) {
+        let Some((name, sys)) = self.sys.unit_sel.clone() else { return };
+        let ctl = self.sys.units.iter().any(|u| u.name == name && (u.scope == UnitScope::System) == sys && u.controllable);
+        if !ctl {
+            self.say(true, format!("{name} is a system unit: read-only from bramble."));
+            return;
+        }
+        let verb = match op {
+            UnitOp::Start => "Start",
+            UnitOp::Stop => "Stop",
+            UnitOp::Restart => "Restart",
+        };
+        self.confirm = Some(Confirm { text: format!("{verb} {name}?"), danger: op != UnitOp::Start, action: Pending::Unit { unit: name, scope: scope_of(sys), op } });
+    }
+
+    fn run_confirm(&mut self, forced_key: bool) {
+        let Some(c) = self.confirm.take() else { return };
+        match c.action {
+            Pending::Signal { pid, sig, force } => {
+                if force && !forced_key {
+                    self.confirm = Some(Confirm { action: Pending::Signal { pid, sig, force }, ..c });
+                    return;
+                }
+                self.send(ClientMsg::Signal { pid, signal: sig, force });
+            }
+            Pending::Unit { unit, scope, op } => self.send(ClientMsg::UnitAction { unit, scope, action: op }),
+        }
+        self.say(false, "sent…".into());
+    }
+
+    fn open_entry(&mut self) {
+        let Some((path, entries)) = self.sys.dir.clone() else { return };
+        if self.sys.file_sel == 0 {
+            self.go_dir(parent(&path));
+            return;
+        }
+        let Some(e) = entries.get(self.sys.file_sel - 1) else { return };
+        let p = join(&path, &e.name);
+        match e.kind {
+            EntryKind::Dir | EntryKind::Link => self.go_dir(p),
+            _ => {
+                self.sys.editor = None;
+                self.send(ClientMsg::ReadFile { path: p, max: 2 << 20 });
+            }
+        }
+    }
+
+    fn go_dir(&mut self, p: String) {
+        self.sys.file_sel = 0;
+        self.send(ClientMsg::ListDir { path: p });
+    }
+
+    fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = &self.sys.file else { return };
+        if f.binary || f.truncated {
+            self.say(true, "this file is binary or too big to edit here; open it in a shell.".into());
+            return;
+        }
+        let text = f.text.clone();
+        let st = cx.new(|cx| TextareaState::new(window, cx));
+        st.update(cx, |s, cx| s.set_value(text, window, cx));
+        st.update(cx, |s, cx| s.focus(window, cx));
+        self.sys.editor = Some(st);
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (Some(ed), Some(f)) = (&self.sys.editor, &self.sys.file) else { return };
+        let data = ed.read(cx).value().to_string().into_bytes();
+        self.send(ClientMsg::WriteFile { path: f.path.clone(), data, expect_mtime: Some(f.mtime) });
+        self.say(false, format!("saving {}…", f.path));
+    }
+
+    /// Keys for the system modes. Returns false when the key isn't ours.
+    pub(crate) fn sys_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        let key = k.key.as_str();
+        if let Some(c) = &self.confirm {
+            let forced = c.danger && matches!(c.action, Pending::Signal { force: true, .. });
+            match (key, m.shift) {
+                ("y", true) => self.run_confirm(true),
+                ("y", false) if !forced => self.run_confirm(false),
+                ("enter", _) if !forced => self.run_confirm(false),
+                _ => self.confirm = None,
+            }
+            return true;
+        }
+        if self.sys.editor.is_some() {
+            match (key, m.platform) {
+                ("s", true) => self.save(cx),
+                ("escape", _) => {
+                    self.sys.editor = None;
+                    self.focus.clone().focus(window, cx);
+                }
+                _ => return false, // the editor has it
+            }
+            return true;
+        }
+        if self.sys.filtering {
+            match key {
+                "escape" => {
+                    self.sys.filtering = false;
+                    self.sys.filter.clear();
+                }
+                "enter" => self.sys.filtering = false,
+                "backspace" => {
+                    self.sys.filter.pop();
+                }
+                _ => match k.key_char.as_deref() {
+                    Some(c) if !m.platform && !m.control => self.sys.filter.push_str(c),
+                    _ => return false,
+                },
+            }
+            return true;
+        }
+        if m.platform {
+            return match (self.mode, key) {
+                (Mode::Files, "e") => {
+                    self.start_edit(window, cx);
+                    true
+                }
+                _ => false,
+            };
+        }
+        match (self.mode, key) {
+            (_, "up") => self.move_sel(false, false),
+            (_, "down") => self.move_sel(true, false),
+            (_, "pageup") => self.move_sel(false, true),
+            (_, "pagedown") => self.move_sel(true, true),
+            (_, "/") => {
+                self.sys.filtering = true;
+                self.sys.filter.clear();
+            }
+            (_, "escape") if !self.sys.filter.is_empty() => self.sys.filter.clear(),
+            (_, "escape") => self.set_mode(Mode::Work),
+            (Mode::Procs, "k") if !m.shift => self.ask_signal(Sig::Term),
+            (Mode::Procs, "k") => self.ask_signal(Sig::Kill),
+            (Mode::Procs, "c") => self.sys.sort = Some(SortBy::Cpu),
+            (Mode::Procs, "m") => self.sys.sort = Some(SortBy::Mem),
+            (Mode::Procs, "p") => self.sys.sort = Some(SortBy::Pid),
+            (Mode::Procs, "n") => self.sys.sort = Some(SortBy::Name),
+            (Mode::Units, "s") => self.ask_unit(UnitOp::Start),
+            (Mode::Units, "x") => self.ask_unit(UnitOp::Stop),
+            (Mode::Units, "r") => self.ask_unit(UnitOp::Restart),
+            (Mode::Units, "enter") | (Mode::Units, "j") => self.load_journal(),
+            (Mode::Files, "enter") | (Mode::Files, "right") => self.open_entry(),
+            (Mode::Files, "backspace") | (Mode::Files, "left") => {
+                if let Some((p, _)) = &self.sys.dir {
+                    let p = parent(p);
+                    self.go_dir(p);
+                }
+            }
+            (Mode::Files, "e") => self.start_edit(window, cx),
+            (Mode::Files, "~") => self.go_dir("~".into()),
+            _ => return false,
+        }
+        true
+    }
+
+    // ───────────────────────── drawing ─────────────────────────
+
+    fn toolbar(&self, left: Div, keys: &str) -> Div {
+        div()
+            .flex_none()
+            .h(px(34.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .font_family(MONO)
+            .text_size(px(11.5))
+            .child(left)
+            .child(div().text_color(rgb(FAINT)).text_size(px(10.5)).child(keys.to_string()))
+    }
+
+    fn filter_chip(&self) -> Div {
+        let f = &self.sys.filter;
+        if self.sys.filtering {
+            div().px(px(6.)).h(px(20.)).flex().items_center().border_1().border_color(rgb(ACCENT)).text_color(rgb(FG)).child(format!("/{f}▏"))
+        } else if !f.is_empty() {
+            div().px(px(6.)).h(px(20.)).flex().items_center().border_1().border_color(rgb(LINE)).text_color(rgb(FG)).child(format!("/{f}  esc clears"))
+        } else {
+            div().text_color(rgb(FAINT)).child("/ filter")
+        }
+    }
+
+    pub(crate) fn procs_view(&self, cx: &mut Context<Self>) -> Div {
+        let v = self.shown_procs();
+        let sort = self.sys.sort.unwrap_or(SortBy::Cpu);
+        let total_cpu: f32 = self.sys.procs.iter().map(|p| p.cpu).sum();
+        let mine = self.sys.procs.iter().filter(|p| !p.locked).count();
+        let mark = |s: SortBy, t: &str| -> Div {
+            let on = s == sort;
+            div().text_size(px(10.)).text_color(rgb(if on { ACCENT } else { FAINT })).child(if on { format!("{}▾", t.to_uppercase()) } else { t.to_uppercase() })
+        };
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .h(px(22.))
+            .px(px(16.))
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .font_family(MONO)
+            .child(mark(SortBy::Pid, "pid").w(px(56.)))
+            .child(th(Some(72.), "user"))
+            .child(mark(SortBy::Cpu, "cpu").w(px(84.)))
+            .child(mark(SortBy::Mem, "mem").w(px(64.)))
+            .child(th(Some(16.), "s"))
+            .child(th(Some(44.), "age"))
+            .child(mark(SortBy::Name, "command").flex_1());
+        let mut rows = div().flex().flex_col();
+        if self.sys.procs.is_empty() {
+            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("waiting for the process list… (it refreshes every 2 s)"));
+        } else if v.is_empty() {
+            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child(format!("no process matches “{}”", self.sys.filter)));
+        }
+        for p in &v {
+            let pid = p.pid;
+            let sel = self.sys.proc_sel == Some(pid);
+            let cpu = p.cpu;
+            let ccol = if cpu > 0.9 { RED } else if cpu > 0.3 { AMBER } else if cpu > 0.01 { FG } else { FAINT };
+            let cmd = if p.command.is_empty() { "?".to_string() } else { p.command.clone() };
+            let (exe, args) = if cmd.starts_with('[') { (cmd.clone(), String::new()) } else { match cmd.split_once(' ') {
+                Some((a, b)) => (a.rsplit('/').next().unwrap_or(a).to_string(), b.to_string()),
+                None => (cmd.rsplit('/').next().unwrap_or(&cmd).to_string(), String::new()),
+            } };
+            rows = rows.child(
+                div()
+                    .id(ElementId::Name(format!("p{pid}").into()))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(16.))
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
+                    .border_l_2()
+                    .border_color(if sel { hs(ACCENT) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .text_color(rgb(if p.locked { FAINT } else { FG }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.sys.proc_sel = Some(pid);
+                        cx.notify();
+                    }))
+                    .child(div().w(px(56.)).flex_none().child(pid.to_string()))
+                    .child(div().w(px(72.)).flex_none().truncate().text_color(rgb(if p.locked { FAINT } else { MUTED })).child(p.user.clone()))
+                    .child(
+                        div()
+                            .w(px(84.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().w(px(30.)).h(px(3.)).bg(rgb(LINE)).child(div().h_full().w(px(30. * cpu.clamp(0.0, 1.0))).bg(rgb(ccol))))
+                            .child(div().text_color(rgb(ccol)).child(format!("{:.0}%", cpu * 100.0))),
+                    )
+                    .child(div().w(px(64.)).flex_none().text_color(rgb(MUTED)).child(size(p.mem)))
+                    .child(div().w(px(16.)).flex_none().text_color(rgb(match p.state { 'R' => GREEN, 'D' | 'Z' => RED, 'T' => AMBER, _ => FAINT })).child(p.state.to_string()))
+                    .child(div().w(px(44.)).flex_none().text_color(rgb(FAINT)).child(age(p.started_at)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .gap(px(8.))
+                            .children(p.protected.then(|| div().flex_none().text_color(rgb(AMBER)).child("◆")))
+                            .child(div().flex_none().text_color(rgb(if p.locked { FAINT } else { 0xf6faf9 })).child(exe))
+                            .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(args)),
+                    ),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(MONO)
+            .text_size(px(12.))
+            .child(self.toolbar(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(small_caps("Processes", MUTED))
+                    .child(div().text_color(rgb(FAINT)).child(format!("{} total · {} yours · {:.1} cores busy", self.sys.procs.len(), mine, total_cpu)))
+                    .child(self.filter_chip()),
+                "↑↓ select   k TERM   ⇧K KILL   c m p n sort   ◆ protected",
+            ))
+            .child(header)
+            .child(div().id("procs").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.sys.list_scroll).child(rows))
+    }
+
+    pub(crate) fn units_view(&self, cx: &mut Context<Self>) -> Div {
+        let v = self.shown_units();
+        let mut rows = div().flex().flex_col();
+        if self.sys.units.is_empty() {
+            rows = rows.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("waiting for the unit list…"));
+        }
+        let mut last_sys: Option<bool> = None;
+        for u in &v {
+            let sys = u.scope == UnitScope::System;
+            if last_sys != Some(sys) && u.active != "failed" {
+                rows = rows.child(div().px(px(16.)).pt(px(10.)).pb(px(4.)).child(small_caps(if sys { "System · read-only" } else { "User" }, FAINT)));
+                last_sys = Some(sys);
+            }
+            let name = u.name.clone();
+            let sel = self.sys.unit_sel.as_ref() == Some(&(name.clone(), sys));
+            let c = match u.active.as_str() {
+                "active" => GREEN,
+                "failed" => RED,
+                "activating" | "deactivating" => AMBER,
+                _ => FAINT,
+            };
+            rows = rows.child(
+                div()
+                    .id(ElementId::Name(format!("u{}{}", sys as u8, u.name).into()))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(16.))
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
+                    .border_l_2()
+                    .border_color(if sel { hs(ACCENT) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.sys.unit_sel = Some((name.clone(), sys));
+                        this.load_journal();
+                        cx.notify();
+                    }))
+                    .child(div().w(px(8.)).flex_none().text_size(px(8.)).text_color(rgb(c)).child("■"))
+                    .child(div().w(px(220.)).flex_none().truncate().text_color(rgb(if sys { MUTED } else { FG })).child(u.name.clone()))
+                    .child(div().w(px(150.)).flex_none().whitespace_nowrap().truncate().text_color(rgb(c)).child(format!("{} · {}", u.active, u.sub)))
+                    .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(u.description.clone())),
+            );
+        }
+        let mut journal = div().flex().flex_col().px(px(16.)).py(px(10.)).font_family(MONO).text_size(px(11.5));
+        match &self.sys.journal {
+            None => journal = journal.child(div().text_color(rgb(FAINT)).child("select a unit to read its journal")),
+            Some((_, l)) if l.is_empty() => journal = journal.child(div().text_color(rgb(FAINT)).child("loading…")),
+            Some((_, lines)) => {
+                for l in lines.iter().rev().take(300).rev() {
+                    let c = if l.contains("error") || l.contains("Error") || l.contains("failed") || l.contains("Failed") { 0xff9993 } else { MUTED };
+                    journal = journal.child(div().whitespace_nowrap().text_color(rgb(c)).child(l.clone()));
+                }
+            }
+        }
+        let jt = self.sys.journal.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(MONO)
+            .text_size(px(12.))
+            .child(self.toolbar(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(small_caps("Services", MUTED))
+                    .child(div().text_color(rgb(FAINT)).child(format!("{} units · {} failed", self.sys.units.len(), self.sys.units.iter().filter(|u| u.active == "failed").count())))
+                    .child(self.filter_chip()),
+                "↑↓ select   s start   x stop   r restart   ↵ journal",
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(div().id("units").w(px(620.)).flex_none().h_full().overflow_y_scroll().track_scroll(&self.sys.list_scroll).border_r_1().border_color(rgb(LINE)).pb(px(16.)).child(rows))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(div().flex_none().h(px(26.)).px(px(16.)).flex().items_center().border_b_1().border_color(rgb(LINE)).child(small_caps("Journal", FAINT)).child(div().ml(px(10.)).text_color(rgb(MUTED)).child(jt)))
+                            .child(div().id("journal").flex_1().min_h_0().overflow_scroll().child(journal)),
+                    ),
+            )
+    }
+
+    pub(crate) fn files_view(&self, cx: &mut Context<Self>) -> Div {
+        let (path, entries) = match &self.sys.dir {
+            Some((p, e)) => (p.clone(), e.clone()),
+            None => (String::new(), Vec::new()),
+        };
+        let mut list = div().flex().flex_col();
+        let mut all: Vec<(String, EntryKind, u64, i64, u32)> = vec![("..".into(), EntryKind::Dir, 0, 0, 0)];
+        all.extend(entries.iter().map(|e| (e.name.clone(), e.kind, e.size, e.mtime, e.mode)));
+        if self.sys.dir.is_none() {
+            list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("listing ~ …"));
+        }
+        for (i, (name, kind, sz, mt, mode)) in all.iter().enumerate().take(if self.sys.dir.is_some() { usize::MAX } else { 0 }) {
+            let sel = self.sys.file_sel == i;
+            let is_dir = matches!(kind, EntryKind::Dir);
+            let glyph = match kind {
+                EntryKind::Dir => "▸",
+                EntryKind::Link => "↪",
+                EntryKind::Other => "·",
+                EntryKind::File => " ",
+            };
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("f{i}").into()))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(16.))
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
+                    .border_l_2()
+                    .border_color(if sel { hs(ACCENT) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        this.sys.file_sel = i;
+                        if ev.click_count() >= 2 {
+                            this.open_entry();
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().w(px(12.)).flex_none().text_color(rgb(ACCENT)).child(glyph))
+                    .child(div().flex_1().truncate().text_color(rgb(if is_dir { ACCENT } else { FG })).child(name.clone()))
+                    .child(div().w(px(56.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if is_dir || i == 0 { String::new() } else { size(*sz) }))
+                    .child(div().w(px(36.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if i == 0 { String::new() } else { age(*mt) }))
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x5f6967)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
+            );
+        }
+
+        // right: viewer or editor
+        let mut right = div().flex_1().min_w_0().h_full().flex().flex_col();
+        match (&self.sys.file, &self.sys.editor) {
+            (None, _) => {
+                right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child("↵ or double-click opens a file · e edits it · ⌘S saves"));
+            }
+            (Some(f), ed) => {
+                let editing = ed.is_some();
+                right = right.child(
+                    div()
+                        .flex_none()
+                        .h(px(30.))
+                        .px(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .border_b_1()
+                        .border_color(rgb(LINE))
+                        .child(div().flex().gap(px(10.)).child(div().text_color(rgb(FG)).child(f.path.replace("/home/herd", "~"))).child(div().text_color(rgb(FAINT)).child(format!("{} · {}", size(f.size), age(f.mtime)))))
+                        .child(if editing {
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(keycap("save", "save".into(), Some("⌘S".into()), true, false).on_click(cx.listener(|this, _, _, cx| {
+                                    this.save(cx);
+                                    cx.notify();
+                                })))
+                                .child(keycap("cancel", "cancel".into(), Some("esc".into()), false, false).on_click(cx.listener(|this, _, window, cx| {
+                                    this.sys.editor = None;
+                                    this.focus.clone().focus(window, cx);
+                                    cx.notify();
+                                })))
+                        } else {
+                            div().child(keycap("edit", "edit".into(), Some("e".into()), false, false).on_click(cx.listener(|this, _, window, cx| {
+                                this.start_edit(window, cx);
+                                cx.notify();
+                            })))
+                        }),
+                );
+                if let Some(ed) = ed {
+                    right = right.child(div().flex_1().min_h_0().p(px(8.)).font_family(MONO).text_size(px(12.5)).child(Textarea::new(ed).h_full().appearance(false)));
+                } else if f.binary {
+                    right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child(format!("binary file, {}", size(f.size))));
+                } else {
+                    let mut body = div().flex().flex_col().py(px(8.)).font_family(MONO).text_size(px(12.));
+                    for (n, l) in f.text.lines().enumerate().take(5000) {
+                        body = body.child(
+                            div()
+                                .flex()
+                                .h(px(19.))
+                                .whitespace_nowrap()
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x434b4a)).child(format!("{}", n + 1)))
+                                .child(div().text_color(rgb(0xcddcd3)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
+                        );
+                    }
+                    if f.truncated {
+                        body = body.child(div().px(px(64.)).py(px(8.)).text_color(rgb(AMBER)).child("… truncated; the file is larger than what was loaded"));
+                    }
+                    right = right.child(div().id("viewer").flex_1().min_h_0().overflow_scroll().child(body));
+                }
+            }
+        }
+        let crumbs = path.replace("/home/herd", "~");
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(MONO)
+            .text_size(px(12.))
+            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "↑↓ select   ↵/→ open   ⌫/← up   ~ home   e edit"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(div().id("dir").w(px(460.)).flex_none().h_full().overflow_y_scroll().track_scroll(&self.sys.list_scroll).border_r_1().border_color(rgb(LINE)).pb(px(16.)).child(list))
+                    .child(right),
+            )
+    }
+
+    pub(crate) fn confirm_bar(&self) -> Option<Div> {
+        let c = self.confirm.as_ref()?;
+        let forced = matches!(c.action, Pending::Signal { force: true, .. });
+        Some(
+            div()
+                .flex_none()
+                .h(px(32.))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .bg(if c.danger { alpha(RED, 0.14) } else { hs(PANEL_HI) })
+                .border_t_1()
+                .border_color(if c.danger { hs(RED) } else { hs(ACCENT) })
+                .font_family(MONO)
+                .text_size(px(12.))
+                .child(div().text_color(rgb(FG)).child(c.text.clone()))
+                .child(div().text_color(rgb(MUTED)).child(if forced { "⇧Y do it   any other key cancels" } else { "y / ↵ confirm   any other key cancels" })),
+        )
+    }
+}
