@@ -134,20 +134,25 @@ fun Panel(modifier: Modifier = Modifier, title: String? = null, sub: String? = n
 
 /** Square keycap button: LINE border (ACCENT when primary), mono 11.5. */
 @Composable
-fun Key(text: String, primary: Boolean = false, icon: String? = null, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+fun Key(text: String, primary: Boolean = false, icon: String? = null, enabled: Boolean = true, danger: Boolean = false, why: String = "", needsVm: Boolean = true, onClick: () -> Unit) {
     val c = when { !enabled -> H.FAINT; danger -> H.RED; primary -> H.FG; else -> H.STEEL }
     Row(
         Modifier
-            .heightIn(min = 34.dp)
-            .background(if (primary) H.ACCENT.copy(alpha = .16f) else H.PANEL_HI)
-            .border(1.dp, if (primary) H.ACCENT else H.LINE)
-            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 40.dp)
+            .background(if (primary && enabled) H.ACCENT.copy(alpha = .16f) else H.PANEL_HI)
+            .border(1.dp, if (primary && enabled) H.ACCENT else H.LINE)
+            // a greyed key still answers a tap, with the reason, instead of feeling dead
+            .clickable {
+                if (enabled) onClick()
+                else if (needsVm && !Link.up) Link.say("offline: reconnecting to the vm", bad = true)
+                else Link.say(why.ifEmpty { "nothing to send yet" })
+            }
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (icon != null) Ico(icon, 14.dp, c)
-        T(text, c, 11.5.sp)
+        T(text, c, 11.5.sp, maxLines = 1)
     }
 }
 

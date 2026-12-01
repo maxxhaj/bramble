@@ -89,13 +89,17 @@ class MainActivity : ComponentActivity() {
             if (Nav.repo.isEmpty() || Link.repos.none { it.str("path") == Nav.repo })
                 Nav.repo = Link.repos.firstOrNull()?.str("path") ?: ""
         }
-        when {
-            Link.server.isEmpty() || (Link.notPaired && !Link.up) -> PairScreen(this)
-            Link.openSession != null -> TermScreen()
-            Nav.web != null -> WebScreen(Nav.web!!.first, Nav.web!!.second) { Nav.web = null }
-            Nav.file != null -> FileView(Nav.file!!) { Nav.file = null }
-            Link.openRun != null -> RunScreen()
-            else -> Shell()
+        Box(Modifier.fillMaxSize()) {
+            when {
+                Link.server.isEmpty() || (Link.notPaired && !Link.up) -> PairScreen(this@MainActivity)
+                Link.openSession != null -> TermScreen()
+                Nav.web != null -> WebScreen(Nav.web!!.first, Nav.web!!.second) { Nav.web = null }
+                Nav.file != null -> FileView(Nav.file!!) { Nav.file = null }
+                Link.openRun != null -> RunScreen()
+                else -> Shell()
+            }
+            // above every screen, clear of the bottom bar / key row
+            Toast(Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp))
         }
     }
 }
@@ -113,7 +117,7 @@ fun Shell(startMore: Boolean = false) {
         }
         if (w < 600.dp) {
             // compact: top bar, content, bottom bar; workspaces in a drawer
-            ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .6f), drawerContent = {
+            ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, scrimColor = Color.Black.copy(alpha = .6f), drawerContent = {
                 Column(Modifier.fillMaxHeight().width(300.dp).background(H.PANEL).border(1.dp, H.LINE)) {
                     WorkspaceTree { scope.launch { drawer.close() } }
                 }
@@ -140,6 +144,23 @@ fun Shell(startMore: Boolean = false) {
         }
         ActionSheet()
         LaunchSheet()
+    }
+}
+
+/** Short-lived line at the bottom: what a tap did, or why it failed. Tap to dismiss. */
+@Composable
+fun Toast(modifier: Modifier = Modifier) {
+    val t = Link.toast
+    if (t.isEmpty()) return
+    LaunchedEffect(Link.toastAt) { kotlinx.coroutines.delay(if (Link.toastBad) 6000 else 2500); Link.toast = "" }
+    Row(
+        modifier.padding(horizontal = 16.dp).widthIn(max = 520.dp).background(H.PANEL_HI).border(1.dp, if (Link.toastBad) H.RED else H.LINE)
+            .clickable { Link.toast = "" }.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ico(if (Link.toastBad) "circle-alert" else "check", 14.dp, if (Link.toastBad) H.RED else H.GREEN)
+        Spacer(Modifier.width(8.dp))
+        T(t, H.FG, 12.sp, maxLines = 3)
     }
 }
 
@@ -235,7 +256,8 @@ fun SessionRow(s: org.json.JSONObject, indent: Boolean = false, after: () -> Uni
 }
 
 @Composable
-fun Content(compact: Boolean) = androidx.compose.animation.Crossfade(Nav.tab, animationSpec = androidx.compose.animation.core.tween(140), label = "tab") { tab ->
+// no cross-fade: during a fade both tabs are composed and the old one can still take a tap
+fun Content(compact: Boolean) = Nav.tab.let { tab ->
     when (tab) {
         Tab.Home -> HomeScreen(compact)
         Tab.Live -> LiveScreen()
@@ -273,4 +295,4 @@ fun Head(title: String, sub: String = "", actions: @Composable RowScope.() -> Un
 }
 
 @Composable
-fun Offline() = Note(if (Link.bye.isNotEmpty()) "server restarting, back in a moment" else "offline, reconnecting…", H.AMBER, "wifi-off")
+fun Offline() = Note((if (Link.bye.isNotEmpty()) "server restarting, back in a moment" else "offline, reconnecting…") + "  ·  app " + BuildConfig.VERSION_NAME, H.AMBER, "wifi-off")

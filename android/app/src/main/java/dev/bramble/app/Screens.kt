@@ -82,7 +82,7 @@ fun FilesScreen() {
     }
     Column(Modifier.fillMaxSize()) {
         Head(path.replace(Regex("^/home/[^/]+"), "~"), "files") {
-            Key("up", icon = "arrow-up", enabled = path.count { it == '/' } > 1) { path = path.substringBeforeLast('/') }
+            Key("up", icon = "arrow-up", enabled = path.count { it == '/' } > 1, why = "already at the top") { path = path.substringBeforeLast('/') }
             Key("", icon = "upload", enabled = Link.up && !Transfer.busy) { pick.launch(arrayOf("*/*")) }
             Key("", icon = "refresh-cw") { Link.ask("ListDir", "Dir", JSONObject().put("path", path)) }
         }
@@ -170,7 +170,7 @@ fun FileView(path: String, close: () -> Unit) {
                 T(path.substringBeforeLast('/').replace(Regex("^/home/[^/]+"), "~"), H.FAINT, 10.sp)
             }
             if (editing) {
-                Key("save", primary = true, icon = "save", enabled = Link.up && draft != text) {
+                Key("save", primary = true, icon = "save", enabled = Link.up && draft != text, why = "no changes to save") {
                     status = "saving…"
                     Link.msg("WriteFile", JSONObject().put("path", path).put("data", JSONArray().apply { draft.toByteArray().forEach { put(it.toInt() and 0xff) } }).put("expect_mtime", if (changed) JSONObject.NULL else mtime))
                 }
@@ -182,7 +182,7 @@ fun FileView(path: String, close: () -> Unit) {
                     val t = text ?: ""
                     (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                         .setPrimaryClip(android.content.ClipData.newPlainText(path.substringAfterLast('/'), t))
-                    Link.msg("ClipSet", JSONObject().put("text", t.take(1_000_000))); status = "copied (phone + vm clipboard)"
+                    Link.msg("ClipSet", JSONObject().put("text", t.take(1_000_000))); status = "copied (phone + vm clipboard)"; Link.say(status)
                 }
                 IconKey("download", f != null && !Transfer.busy) { save.launch(path.substringAfterLast('/')) }
             }
@@ -273,8 +273,8 @@ fun GitScreen() {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field(msg, { msg = it }, "commit message", singleLine = false, minHeight = 56.dp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Key("stage all", enabled = files.isNotEmpty()) { act("StageAll") }
-                        Key("commit", primary = true, enabled = msg.isNotBlank() && files.any { it.str("staged").isNotBlank() }) {
+                        Key("stage all", enabled = files.isNotEmpty(), why = "nothing changed") { act("StageAll") }
+                        Key("commit", primary = true, enabled = msg.isNotBlank() && files.any { it.str("staged").isNotBlank() }, why = "stage files and write a message first") {
                             act(JSONObject().put("Commit", JSONObject().put("message", msg.trim()))); msg = ""
                         }
                         Key("pull", icon = "arrow-down") { act("Pull") }
@@ -448,7 +448,7 @@ fun ClientScreen() {
                 }
                 Field(url, { url = it }, "url")
                 if (method != "GET") Field(body, { body = it }, "body", singleLine = false, minHeight = 80.dp)
-                Key("send", primary = true, icon = "send", enabled = Link.up && url.isNotBlank()) {
+                Key("send", primary = true, icon = "send", enabled = Link.up && url.isNotBlank(), why = "type a url first") {
                     val b = JSONArray(); body.toByteArray().forEach { b.put(it.toInt() and 0xff) }
                     val h = JSONArray(); if (body.trimStart().startsWith("{")) h.put(JSONArray().put("content-type").put("application/json"))
                     Link.ask("Http", "HttpResp", JSONObject().put("id", Link.id()).put("method", method).put("url", url.trim()).put("headers", h).put("body", b).put("timeout_ms", 30000))
@@ -466,7 +466,7 @@ fun ClientScreen() {
             Panel(title = "query", sub = "sqlite path or postgres:// url") {
                 Field(db, { db = it }, "~/work/app/dev.db or postgres://…")
                 Field(sql, { sql = it }, "sql", singleLine = false, minHeight = 80.dp)
-                Key("run", primary = true, icon = "play", enabled = Link.up && db.isNotBlank() && sql.isNotBlank()) {
+                Key("run", primary = true, icon = "play", enabled = Link.up && db.isNotBlank() && sql.isNotBlank(), why = "pick a database and type sql first") {
                     Link.ask("DbQuery", "DbResult", JSONObject().put("id", Link.id()).put("db", db.trim()).put("sql", sql).put("max_rows", 500))
                 }
             }
@@ -678,9 +678,9 @@ private fun PrDetail(repo: String, n: Int, close: () -> Unit) {
             Panel(title = "review") {
                 Field(note, { note = it }, "comment", singleLine = false, minHeight = 64.dp)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Key("comment", enabled = note.isNotBlank()) { act(JSONObject().put("Comment", JSONObject().put("body", note))); note = "" }
+                    Key("comment", enabled = note.isNotBlank(), why = "write a comment first") { act(JSONObject().put("Comment", JSONObject().put("body", note))); note = "" }
                     Key("approve", primary = true) { act(JSONObject().put("Approve", JSONObject().put("body", note))); note = "" }
-                    Key("request changes", danger = true, enabled = note.isNotBlank()) { act(JSONObject().put("RequestChanges", JSONObject().put("body", note))); note = "" }
+                    Key("request changes", danger = true, enabled = note.isNotBlank(), why = "write what to change first") { act(JSONObject().put("RequestChanges", JSONObject().put("body", note))); note = "" }
                     Key("checkout") { act("Checkout") }
                 }
             }
@@ -710,7 +710,7 @@ fun SearchScreen() {
             Spacer(Modifier.width(6.dp))
             Key(if (content) "text" else "names", primary = content) { content = !content }
             Spacer(Modifier.width(6.dp))
-            Key("", icon = "search", primary = true, enabled = q.isNotBlank() && Link.up) {
+            Key("", icon = "search", primary = true, enabled = q.isNotBlank() && Link.up, why = "type what to search for") {
                 Link.ask("Search", "SearchResults", JSONObject().put("root", Nav.repo.ifEmpty { "~" }).put("query", q.trim()).put("content", content).put("max", 300))
             }
         }
@@ -749,12 +749,12 @@ fun PairInfoScreen() {
         }
         Panel(title = "pair another device") {
             T("Make a one-use link here and open it on the other device, or show its QR from the Mac (⌘K → Pair phone).", H.MUTED, 12.sp, maxLines = 4)
-            Key("make link", primary = true, icon = "link", enabled = Link.up) { Link.ask("PairLink", "PairLink", JSONObject()) }
+            Key("make link", primary = true, icon = "link", enabled = Link.up) { Link.askUnit("PairLink", "PairLink") }
             Link.last["PairLink"]?.let { p ->
                 val clip = androidx.compose.ui.platform.LocalClipboardManager.current
                 T(p.str("link"), H.FG, 10.5.sp, maxLines = 4)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Key("copy", icon = "copy") { clip.setText(androidx.compose.ui.text.AnnotatedString(p.str("link"))) }
+                    Key("copy", icon = "copy") { clip.setText(androidx.compose.ui.text.AnnotatedString(p.str("link"))); Link.say("link copied") }
                     Key("share", icon = "send") {
                         ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, p.str("link")), "pair link"))
                     }
@@ -782,6 +782,12 @@ fun SettingsScreen() {
             T(Link.server, H.FG, 12.sp)
             T("protocol v${Link.serverVersion}" + (Link.health?.let { "  ·  up ${uptime(it.optLong("uptime_s"))}  ·  ${it.optInt("clients")} clients" } ?: ""), H.FAINT, 10.5.sp)
             if (Link.lastError.isNotEmpty()) T("last error: " + Link.lastError, H.RED, 10.5.sp, maxLines = 4)
+            T(Link.diag(), H.FAINT, 10.5.sp, maxLines = 6)
+            Key("copy report", icon = "copy", needsVm = false) {
+                (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("bramble report", Link.report(ctx)))
+                Link.say("report copied, paste it to Claude")
+            }
             Key("forget this vm", danger = true, icon = "log-out") { Link.forget(ctx) }
         }
         Panel(title = "notifications") {

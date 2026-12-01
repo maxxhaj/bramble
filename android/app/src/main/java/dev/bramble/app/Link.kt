@@ -32,7 +32,11 @@ object Link {
     var connecting by mutableStateOf(false)
     var connErr by mutableStateOf("")
     var notPaired by mutableStateOf(false)
-    var lastError by mutableStateOf("")
+    private var _lastError = mutableStateOf("")
+    /** Anything that failed. Shown as a red toast, kept in Settings > connection. */
+    var lastError: String
+        get() = _lastError.value
+        set(v) { _lastError.value = v; if (v.isNotEmpty()) say(v, bad = true) }
     var serverVersion by mutableIntStateOf(0)
 
     // pushed by the server on connect and on change
@@ -326,6 +330,34 @@ object Link {
     // ---- request helpers ----
 
     /** Send a request and clear its old reply so the screen shows loading. */
+    /** One line: what the phone sees right now. */
+    fun diag(): String = "app ${BuildConfig.VERSION_NAME} · server v$serverVersion · " +
+        (if (up) "link up" else if (connecting) "connecting" else "offline") + (if (rtt >= 0) " · ${rtt}ms" else "") +
+        (if (lastSeen > 0) " · last msg ${ago(lastSeen).ifEmpty { "now" }}" else "")
+
+    /** Everything worth pasting into a bug report (no tokens or keys). */
+    fun report(ctx: android.content.Context): String {
+        val d = ctx.resources.displayMetrics
+        val cfg = ctx.resources.configuration
+        return buildString {
+            appendLine(diag())
+            appendLine("server: ${server.take(12)}…  sessions: ${tmux.size}  open: ${openTitle.ifEmpty { "-" }}")
+            appendLine("android ${android.os.Build.VERSION.RELEASE} (sdk ${android.os.Build.VERSION.SDK_INT}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+            appendLine("screen ${cfg.screenWidthDp}x${cfg.screenHeightDp}dp · density ${d.density} · font scale ${cfg.fontScale}")
+            appendLine("tab ${Nav.tab} · viewOnly $viewOnly")
+            if (lastError.isNotEmpty()) appendLine("last error: $lastError")
+        }
+    }
+
+    /** Same as [ask] for a variant with no fields (sent as a bare string, a `{}` body is rejected). */
+    fun askUnit(kind: String, reply: String) { last.remove(reply); last.remove("Error"); unit(kind) }
+
+    /** One-line message the shell shows for a few seconds: errors and "copied"-style confirmations. */
+    var toast by mutableStateOf("")
+    var toastBad by mutableStateOf(false)
+    var toastAt = 0L
+    fun say(s: String, bad: Boolean = false) { toast = s; toastBad = bad; toastAt = System.currentTimeMillis() }
+
     fun ask(kind: String, reply: String, body: JSONObject) {
         last.remove(reply); last.remove("Error")
         msg(kind, body)

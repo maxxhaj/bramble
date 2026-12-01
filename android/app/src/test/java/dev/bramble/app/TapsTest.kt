@@ -21,6 +21,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.click
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -87,7 +89,14 @@ class TapsTest {
         append(Link.sent.size).append('|').append(Nav.tab).append('|').append(Nav.web).append('|').append(Nav.file)
         append('|').append(WS.menu).append('|').append(WS.launch).append('|').append(Link.openSession).append('|').append(Link.openRun)
         // sheets/popups are their own roots
+        append('|').append(Link.toast)
         append('|').append(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(Int.MAX_VALUE))
+        // and what it looks like: a chip that turns red is a change even if the tree isn't
+        for (i in 0 until rule.onAllNodes(isRoot()).fetchSemanticsNodes().size) {
+            val img = rule.onAllNodes(isRoot())[i].captureToImage().asAndroidBitmap()
+            val px = IntArray(img.width * img.height); img.getPixels(px, 0, img.width, 0, 0, img.width, img.height)
+            append('|').append(px.contentHashCode())
+        }
     }
 
     private val clickable = SemanticsMatcher("clickable") { it.config.contains(SemanticsActions.OnClick) }
@@ -105,7 +114,9 @@ class TapsTest {
             val l = label(n)
             if (l in skip) continue
             if (n.config.contains(SemanticsProperties.Disabled)) { report += "$name  ·  \"$l\"  disabled (Link.up=${Link.up})"; continue }
-            if (n.boundsInRoot.width <= 0f || n.boundsInRoot.height <= 0f) continue // off screen (scrolled rows)
+            val b = n.boundsInRoot
+            val root = rule.onAllNodes(isRoot()).fetchSemanticsNodes().first().boundsInRoot
+            if (b.width <= 0f || b.height <= 0f || b.right <= root.left + 1 || b.left >= root.right - 1 || b.bottom <= root.top + 1 || b.top >= root.bottom - 1) continue // off screen: closed drawer, scrolled rows
             val before = state()
             val sentBefore = Link.sent.size
             // a real finger: tap at the centre, so an overlay on top takes the tap like on a device
