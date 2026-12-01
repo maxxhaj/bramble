@@ -28,6 +28,8 @@ pub(crate) const MONO: &str = "JetBrains Mono";
 pub(crate) const DISPLAY: &str = "JetBrains Mono";
 pub(crate) const SERIF_D: &str = "JetBrains Mono";
 pub(crate) const UI: &str = "JetBrains Mono";
+/// Only for the giant wordmark and big numbers on home (Rubik Glitch, bundled, OFL).
+pub(crate) const GLITCH: &str = "Rubik Glitch";
 pub const RAIL: f32 = 0.0; // no fixed rail: chrome floats
 pub const TOPBAR: f32 = 30.0; // drag strip under the traffic lights
 pub const STATUS: f32 = 62.0; // room for the floating dock

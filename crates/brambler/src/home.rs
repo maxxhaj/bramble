@@ -7,7 +7,7 @@ use std::time::Instant;
 use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
-use crate::view::{alpha, human_bytes, icon, label, pip, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED, SLATE};
+use crate::view::{alpha, human_bytes, icon, label, pip, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, GLITCH, LINE, MONO, MUTED, PANEL, RED, SLATE};
 use crate::Brambler;
 
 pub const HIST: usize = 72;
@@ -37,8 +37,8 @@ fn tile(name: &str, big: String, sub: String, hist: &std::collections::VecDeque<
         .flex_col()
         .gap(px(6.))
         .child(div().flex().justify_between().child(label(name, FAINT)).child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(sub)))
-        .child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).text_color(rgb(color)).child(big))
-        .child(spark(hist, color, 34.))
+        .child(div().font_family(GLITCH).text_size(px(46.)).line_height(px(50.)).text_color(rgb(color)).child(big))
+        .child(spark(hist, color, 56.))
 }
 
 pub fn rate(bps: u64) -> String {
@@ -89,31 +89,49 @@ impl Brambler {
         agents_v.sort_by_key(|t| (t.status != AgentStatus::NeedsYou, t.status != AgentStatus::Working, t.name.clone()));
         let need = agents_v.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
         let working = agents_v.iter().filter(|t| t.status == AgentStatus::Working).count();
+        // a glitch burst every ~3 s: the colour ghosts jump apart for a moment
+        let burst = (t % 3.1) < 0.18;
+        let off = if burst { 6.0 } else { 2.0 };
+        let word = |c: u32, dx: f32, a: f32| div().absolute().top_0().left(px(dx)).font_family(GLITCH).text_size(px(96.)).line_height(px(96.)).text_color(alpha(c, a)).child("BRAMBLE");
+        let wordmark = div()
+            .relative()
+            .h(px(96.))
+            .w(px(560.))
+            .child(word(RED, -off, 0.55))
+            .child(word(SLATE, off, 0.55))
+            .child(word(FG, 0.0, 1.0));
         let header = div()
+            .flex_none()
             .flex()
             .items_end()
             .justify_between()
+            .child(wordmark)
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .text_size(px(18.))
-                    .child(div().text_color(rgb(ACCENT)).child(format!("herd@{host}")))
-                    .child(div().text_color(rgb(FAINT)).child(":~$ "))
-                    .child(div().text_color(rgb(FG)).child("status"))
-                    .child(div().ml(px(4.)).w(px(10.)).h(px(18.)).bg(if blink { rgb(ACCENT).into() } else { alpha(BG, 0.0) })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(14.))
-                    .text_size(px(11.))
-                    .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(div().text_color(rgb(MUTED)).child(link)))
-                    .child(div().text_color(rgb(FAINT)).child(format!("up {up}")))
-                    .child(div().text_color(rgb(AMBER)).child(format!("{working} working")))
-                    .child(div().px(px(5.)).bg(if need > 0 { rgb(RED).into() } else { alpha(BG, 0.0) }).text_color(rgb(if need > 0 { BG } else { FAINT })).child(format!("{need} need you"))),
+                    .flex_col()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .text_size(px(15.))
+                            .child(div().text_color(rgb(ACCENT)).child(format!("herd@{host}")))
+                            .child(div().text_color(rgb(FAINT)).child(":~$ watch"))
+                            .child(div().ml(px(4.)).w(px(9.)).h(px(16.)).bg(if blink { rgb(ACCENT).into() } else { alpha(BG, 0.0) })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .text_size(px(11.))
+                            .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(div().text_color(rgb(MUTED)).child(link)))
+                            .child(div().text_color(rgb(FAINT)).child(format!("up {up}")))
+                            .child(div().text_color(rgb(AMBER)).child(format!("{working} working")))
+                            .child(div().px(px(5.)).bg(if need > 0 { rgb(RED).into() } else { alpha(BG, 0.0) }).text_color(rgb(if need > 0 { BG } else { FAINT })).child(format!("{need} need you"))),
+                    ),
             );
         let sweep = (t / 3.2).fract();
         let scan = div().relative().h(px(1.)).bg(rgb(LINE)).child(div().absolute().top(px(-1.)).left(relative(sweep)).w(px(90.)).h(px(3.)).bg(alpha(ACCENT, 0.8)));
@@ -188,7 +206,7 @@ impl Brambler {
         let mut top: Vec<_> = self.sys.procs.iter().collect();
         top.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
         let mut procs = div().flex().flex_col();
-        for p in top.iter().take(8) {
+        for p in top.iter().take(24) {
             let exe = p.command.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
             let c = if p.cpu > 0.9 { RED } else if p.cpu > 0.3 { AMBER } else { MUTED };
             procs = procs.child(
@@ -210,8 +228,8 @@ impl Brambler {
 
         // ── event feed: newest first, older lines fade
         let mut feed = div().flex().flex_col();
-        for (k, (at, c, text)) in self.events.iter().take(12).enumerate() {
-            let a = (1.0 - k as f32 * 0.07).max(0.25);
+        for (k, (at, c, text)) in self.events.iter().take(40).enumerate() {
+            let a = (1.0 - k as f32 * 0.035).max(0.25);
             feed = feed.child(
                 div()
                     .h(px(22.))
@@ -264,36 +282,69 @@ impl Brambler {
             div()
                 .flex_1()
                 .min_w_0()
+                .h_full()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().h(px(26.)).flex().items_center().justify_between().border_b_1().border_color(rgb(LINE)).child(label(name, MUTED)).child(right))
-                .child(body)
+                .child(div().flex_none().h(px(26.)).flex().items_center().justify_between().border_b_1().border_color(rgb(LINE)).child(label(name, MUTED)).child(right))
+                .child(div().flex_1().min_h_0().overflow_hidden().child(body))
         };
-        div().size_full().bg(rgb(BG)).child(
+        // oscilloscope: cpu above the centre line, network below, full width
+        let n = self.cpu_hist.len().max(self.net_hist.len()).max(1);
+        let mut scope_up = div().flex_1().flex().items_end().gap(px(1.));
+        let mut scope_dn = div().flex_1().flex().items_start().gap(px(1.));
+        for i in 0..HIST {
+            let get = |q: &std::collections::VecDeque<f32>| -> f32 {
+                let k = i as isize - (HIST as isize - q.len() as isize);
+                if k >= 0 { q[k as usize] } else { 0.0 }
+            };
+            let (c, nv) = (get(&self.cpu_hist), get(&self.net_hist));
+            let a = 0.3 + 0.7 * (i as f32 / HIST as f32);
+            scope_up = scope_up.child(div().flex_1().h(relative(c.clamp(0.02, 1.0))).bg(alpha(ACCENT, a)));
+            scope_dn = scope_dn.child(div().flex_1().h(relative(nv.clamp(0.02, 1.0))).bg(alpha(AMBER, a * 0.8)));
+        }
+        let _ = n;
+        let scope = div()
+            .flex_none()
+            .h(px(96.))
+            .flex()
+            .flex_col()
+            .child(div().flex().justify_between().child(label("cpu", ACCENT)).child(label("oscilloscope / 2 s per bar", FAINT)).child(label("net", AMBER)))
+            .child(div().flex_1().flex().flex_col().child(scope_up).child(div().h(px(1.)).bg(rgb(LINE))).child(scope_dn));
+
+        // CRT scanlines over the whole dashboard (no hitboxes: clicks pass through)
+        let mut lines = div().absolute().top_0().left_0().size_full().flex().flex_col();
+        for _ in 0..240 {
+            lines = lines.child(div().h(px(2.)).flex_none()).child(div().h(px(1.)).flex_none().bg(alpha(0x000000, 0.18)));
+        }
+
+        div().size_full().relative().bg(rgb(BG)).overflow_hidden().child(
             div()
                 .id("home")
                 .size_full()
-                .overflow_y_scroll()
                 .px(px(32.))
-                .py(px(22.))
+                .py(px(20.))
                 .font_family(MONO)
                 .flex()
                 .flex_col()
-                .gap(px(18.))
+                .gap(px(14.))
                 .child(header)
                 .child(scan)
-                .child(vitals)
+                .child(div().flex_none().child(vitals))
                 .child(
                     div()
+                        .flex_1()
+                        .min_h_0()
                         .flex()
                         .gap(px(28.))
                         .child(col("agents", launch.into_any_element(), agents).flex_grow(1.4))
                         .child(col("top processes", div().text_size(px(10.)).text_color(rgb(FAINT)).child("by cpu").into_any_element(), procs))
                         .child(col("events", div().text_size(px(10.)).text_color(rgb(FAINT)).child("live").into_any_element(), feed)),
                 )
-                .child(bar),
+                .child(scope)
+                .child(div().flex_none().child(bar)),
         )
+        .child(lines)
     }
 
     /// Repaint ~8 fps while home is on screen, so the dashboard moves.

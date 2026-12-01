@@ -59,8 +59,9 @@ impl Brambler {
             return;
         }
         for (id, _, _, w, h) in self.pane_rects() {
-            let cols = (((w - PAD * 2.0) / cw).floor() as u16).max(20);
-            let rows = (((h - HEAD - PAD) / lh).floor() as u16).max(4);
+            // pane = gap + 1px border on each side + padding
+            let cols = (((w - GAP * 2.0 - 2.0 - PAD * 2.0) / cw).floor() as u16).max(20);
+            let rows = (((h - GAP * 2.0 - 2.0 - HEAD - 4.0) / lh).floor() as u16).max(4);
             if self.sent_sizes.get(&id) != Some(&(cols, rows)) {
                 self.sent_sizes.insert(id, (cols, rows));
                 self.send(ClientMsg::Resize { session: id, cols, rows });
@@ -243,8 +244,13 @@ impl Brambler {
         };
         let (cw, lh) = self.cell;
         let mut body = div().relative().font_family(self.font.clone()).text_size(px(self.font_size)).line_height(px(lh));
+        // Exact grid: every ASCII stretch sits at its column, and every other glyph gets
+        // its own fixed-width cell, so fallback glyphs (box drawing, symbols) can never
+        // push a row past the pane edge.
+        let row_w = screen.cols as f32 * cw;
         for row in &screen.lines {
-            let mut line = div().h(px(lh)).flex().flex_row().whitespace_nowrap();
+            let mut line = div().relative().h(px(lh)).w(px(row_w)).overflow_hidden();
+            let mut col: u16 = 0;
             for run in &row.runs {
                 let st = run.style;
                 let (mut fg, mut bg) = (term::color(st.fg, theme::FG), term::color(st.bg, theme::BG));
@@ -254,20 +260,53 @@ impl Brambler {
                 if st.flags & Style::DIM != 0 {
                     fg.a = 0.6;
                 }
-                let mut span = div().text_color(fg);
-                if bg != rgb(theme::BG) {
-                    span = span.bg(bg);
-                }
-                if st.flags & Style::BOLD != 0 {
-                    span = span.font_weight(FontWeight::BOLD);
-                }
-                if st.flags & Style::ITALIC != 0 {
-                    span = span.italic();
-                }
+                let has_bg = bg != rgb(theme::BG);
+                let cell = |text: String, at: u16, cells: u16| {
+                    let mut d = div()
+                        .absolute()
+                        .top_0()
+                        .left(px(at as f32 * cw))
+                        .w(px(cells as f32 * cw))
+                        .h(px(lh))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(fg);
+                    if has_bg {
+                        d = d.bg(bg);
+                    }
+                    if st.flags & Style::BOLD != 0 {
+                        d = d.font_weight(FontWeight::BOLD);
+                    }
+                    if st.flags & Style::ITALIC != 0 {
+                        d = d.italic();
+                    }
+                    d.child(text)
+                };
                 if st.flags & Style::WIDE != 0 {
-                    span = span.w(px(cw * 2.0)).flex_none();
+                    line = line.child(cell(run.text.clone(), col, 2));
+                    col += 2;
+                    continue;
                 }
-                line = line.child(span.child(run.text.clone()));
+                let (mut seg, mut seg_at) = (String::new(), col);
+                for ch in run.text.chars() {
+                    if ch.is_ascii() {
+                        if seg.is_empty() {
+                            seg_at = col;
+                        }
+                        seg.push(ch);
+                    } else {
+                        if !seg.is_empty() {
+                            let n = seg.chars().count() as u16;
+                            line = line.child(cell(std::mem::take(&mut seg), seg_at, n));
+                        }
+                        line = line.child(cell(ch.to_string(), col, 1));
+                    }
+                    col += 1;
+                }
+                if !seg.is_empty() {
+                    let n = seg.chars().count() as u16;
+                    line = line.child(cell(seg, seg_at, n));
+                }
             }
             body = body.child(line);
         }

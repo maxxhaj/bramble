@@ -203,7 +203,7 @@ impl Brambler {
             boot: None,
             _boot_tick: None,
             font: std::env::var("BRAMBLER_FONT").unwrap_or("JetBrains Mono".into()),
-            font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.0),
+            font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(12.0),
             cell: (8.0, 18.0),
             sel: None,
             dragging: false,
@@ -896,6 +896,7 @@ fn main() {
         let _ = cx.text_system().add_fonts(vec![
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice()),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/RubikGlitch-Regular.ttf").as_slice()),
         ]);
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let opts = WindowOptions {
