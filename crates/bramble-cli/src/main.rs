@@ -465,6 +465,69 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // prs REPO | prs REPO N | prs REPO N comment|approve|changes|line PATH:LINE|checkout|close|merge METHOD [TEXT]
+        "prs" => {
+            use bramble_proto::PrAction;
+            let repo = args.get(1).cloned().unwrap_or_else(|| ".".into());
+            let repo = std::fs::canonicalize(&repo).map(|p| p.display().to_string()).unwrap_or(repo);
+            let num: Option<u32> = args.get(2).and_then(|n| n.parse().ok());
+            let text = |i: usize| args.get(i..).map(|a| a.join(" ")).unwrap_or_default();
+            let msg = match (num, args.get(3).map(String::as_str)) {
+                (None, _) => ClientMsg::Prs { repo },
+                (Some(number), None) => ClientMsg::PrGet { repo, number },
+                (Some(number), Some(verb)) => {
+                    let action = match verb {
+                        "comment" => PrAction::Comment { body: text(4) },
+                        "approve" => PrAction::Approve { body: text(4) },
+                        "changes" => PrAction::RequestChanges { body: text(4) },
+                        "line" => {
+                            let at = args.get(4).cloned().unwrap_or_default();
+                            let (path, line) = at.rsplit_once(':').context("line PATH:LINE TEXT")?;
+                            PrAction::LineComment { path: path.into(), line: line.parse()?, body: text(5) }
+                        }
+                        "checkout" => PrAction::Checkout,
+                        "close" => PrAction::Close,
+                        "merge" => PrAction::Merge { method: args.get(4).cloned().unwrap_or_else(|| "squash".into()) },
+                        v => bail!("unknown action {v}"),
+                    };
+                    ClientMsg::PrAct { repo, number, action }
+                }
+            };
+            write_msg(&mut w, &msg).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Prs { items, .. }) => {
+                        for p in items {
+                            println!("#{:<5} {:<9} {:<18} {:<8} +{}/-{} {}{}", p.number, p.checks, p.review, p.author, p.additions, p.deletions, if p.draft { "[draft] " } else { "" }, p.title);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::PrDetail { pr, body, diff, diff_truncated, checks, comments, .. }) => {
+                        println!("#{} {} ({} -> {}) by {} | {} | {} | +{}/-{}", pr.number, pr.title, pr.head, pr.base, pr.author, pr.mergeable, pr.checks, pr.additions, pr.deletions);
+                        println!("body: {}", body.lines().next().unwrap_or(""));
+                        println!("diff: {} lines{}", diff.lines().count(), if diff_truncated { " (truncated)" } else { "" });
+                        for c in checks {
+                            println!("check {:<8} {}", c.state, c.name);
+                        }
+                        for c in comments {
+                            let at = c.path.map(|p| format!(" {}:{}", p, c.line.unwrap_or(0))).unwrap_or_default();
+                            println!("comment {}{} {} {}", c.author, at, c.state, c.body.lines().next().unwrap_or(""));
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::PrDone { ok, msg, .. }) => {
+                        if !ok {
+                            bail!("{msg}");
+                        }
+                        println!("ok {msg}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // tmux NAME        attach a tmux session as a bramble session, print its id
         "tmux" if args.len() > 1 => {
             write_msg(&mut w, &ClientMsg::AttachTmux { name: args[1].clone() }).await?;

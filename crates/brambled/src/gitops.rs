@@ -17,7 +17,7 @@ fn home() -> PathBuf {
 }
 
 /// The repo root for `repo`; must be a git work tree under $HOME.
-fn root(repo: &str) -> Result<PathBuf> {
+pub fn root(repo: &str) -> Result<PathBuf> {
     let p = if let Some(r) = repo.strip_prefix("~/") {
         home().join(r)
     } else {

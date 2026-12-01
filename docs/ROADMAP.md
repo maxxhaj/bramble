@@ -63,6 +63,7 @@ Done since: 1. tunnel (c2e2628); 3. bramble-core (the shared client brain, teste
 | Database client (sqlite, postgres) | done (v15) | create/insert/select, errors | requested |
 | Logs viewer (files, journal) | done (v15) | follows new lines | requested |
 | Jupyter (JupyterLab on the VM) | done (v15) | kernel ran code | requested |
+| PR review (gh) | done (v17) | list, diff, checks, comment, line comment, close | requested |
 | Zed editor | n/a | n/a | step 4 |
 
 ## Bar: Zed parity, plus the other apps (Minhaj, 16:27)

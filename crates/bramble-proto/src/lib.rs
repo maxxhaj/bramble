@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -396,6 +396,23 @@ pub enum ClientMsg {
     Jupyter {
         path: String,
     },
+    // ---- v17: pull-request review (gh, the VM's GitHub login)
+    /// Open PRs of the repo checked out at `repo` (a dir under $HOME).
+    /// Reply: Prs.
+    Prs {
+        repo: String,
+    },
+    /// One PR: description, unified diff, checks, comments. Reply: PrDetail.
+    PrGet {
+        repo: String,
+        number: u32,
+    },
+    /// Review, comment, check out or merge. Reply: PrDone.
+    PrAct {
+        repo: String,
+        number: u32,
+        action: PrAction,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -644,6 +661,84 @@ pub enum ServerMsg {
         path: String,
         error: String,
     },
+    // ---- v17
+    Prs {
+        repo: String,
+        items: Vec<Pr>,
+    },
+    PrDetail {
+        repo: String,
+        pr: Pr,
+        body: String,
+        /// Unified diff, capped at 4 MiB (`diff_truncated`).
+        diff: String,
+        diff_truncated: bool,
+        checks: Vec<PrCheck>,
+        /// Conversation + review + line comments, oldest first.
+        comments: Vec<PrComment>,
+    },
+    PrDone {
+        repo: String,
+        number: u32,
+        ok: bool,
+        /// gh's output, or the error.
+        msg: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Pr {
+    pub number: u32,
+    pub title: String,
+    pub author: String,
+    pub head: String,
+    pub base: String,
+    pub draft: bool,
+    /// "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | ""
+    pub review: String,
+    /// "pass" | "fail" | "pending" | "" (no checks)
+    pub checks: String,
+    pub additions: u32,
+    pub deletions: u32,
+    /// "MERGEABLE" | "CONFLICTING" | "UNKNOWN"
+    pub mergeable: String,
+    pub url: String,
+    /// RFC 3339.
+    pub updated: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrCheck {
+    pub name: String,
+    /// "pass" | "fail" | "pending" | "skipping" | "cancel"
+    pub state: String,
+    pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrComment {
+    pub author: String,
+    pub body: String,
+    /// Set for line comments.
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    /// For reviews: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; else "".
+    pub state: String,
+    pub created: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum PrAction {
+    Comment { body: String },
+    /// On the new side of the diff (`line` in the PR's head version of `path`).
+    LineComment { path: String, line: u32, body: String },
+    Approve { body: String },
+    RequestChanges { body: String },
+    /// `gh pr checkout` in the repo dir (switches its branch).
+    Checkout,
+    /// "squash" | "merge" | "rebase"; deletes the branch after.
+    Merge { method: String },
+    Close,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1245,5 +1340,6 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::Pair { token: String::new(), name: String::new() }), 52);
         assert_eq!(idx(&ClientMsg::Artifacts { days: 1, max: 1 }), 53);
         assert_eq!(idx(&ClientMsg::Jupyter { path: String::new() }), 62);
+        assert_eq!(idx(&ClientMsg::PrAct { repo: String::new(), number: 0, action: PrAction::Close }), 65);
     }
 }

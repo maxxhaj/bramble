@@ -5,6 +5,7 @@
 
 mod agents;
 mod apps;
+mod prs;
 mod artifacts;
 mod comms;
 mod gitops;
@@ -971,6 +972,40 @@ where
                     if let Some(h) = tails.remove(&id) {
                         h.abort();
                     }
+                }
+                ClientMsg::Prs { repo } => {
+                    let r = repo.clone();
+                    match tokio::task::spawn_blocking(move || prs::list(&r)).await? {
+                        Ok(items) => tx.send(ServerMsg::Prs { repo, items }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("prs: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::PrGet { repo, number } => {
+                    let r = repo.clone();
+                    match tokio::task::spawn_blocking(move || prs::get(&r, number)).await? {
+                        Ok(d) => {
+                            tx.send(ServerMsg::PrDetail {
+                                repo,
+                                pr: d.pr,
+                                body: d.body,
+                                diff: d.diff,
+                                diff_truncated: d.diff_truncated,
+                                checks: d.checks,
+                                comments: d.comments,
+                            })
+                            .await?
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("pr {number}: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::PrAct { repo, number, action } => {
+                    let r = repo.clone();
+                    let res = tokio::task::spawn_blocking(move || prs::act(&r, number, action)).await?;
+                    let (ok, msg) = match res {
+                        Ok(m) => (true, m),
+                        Err(e) => (false, format!("{e:#}")),
+                    };
+                    tx.send(ServerMsg::PrDone { repo, number, ok, msg }).await?;
                 }
                 ClientMsg::Jupyter { path } => {
                     match tokio::task::spawn_blocking(move || apps::jupyter(&path)).await? {
