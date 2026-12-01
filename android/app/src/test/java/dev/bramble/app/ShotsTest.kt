@@ -25,7 +25,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Renders every screen from data captured off the live VM
  * (src/test/resources/live.jsonl) so the phone can be checked against
- * docs/design/mac/*.png without a device. Requests a screen makes are
+ * the Mac screenshots in docs/design/mac without a device. Requests a screen makes are
  * answered from replies.json, like the server would.
  */
 @RunWith(RobolectricTestRunner::class)
