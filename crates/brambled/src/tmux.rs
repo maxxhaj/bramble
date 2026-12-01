@@ -52,9 +52,13 @@ fn agent_of(command: &str, pane_pid: u32) -> Option<AgentKind> {
     }
 }
 
+/// Last status per session: (window_activity + hint, captured at, status).
+static STATUS: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, (String, u64, bramble_proto::AgentStatus)>>> =
+    std::sync::LazyLock::new(Default::default);
+
 pub fn list() -> Vec<TmuxSession> {
     // One line per session, describing its active pane.
-    let fmt = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{window_active}#{pane_active}";
+    let fmt = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{window_active}#{pane_active}\t#{window_activity}";
     let Some(out) = tmux(&["list-panes", "-a", "-F", fmt]) else {
         return vec![];
     };
@@ -70,9 +74,29 @@ pub fn list() -> Vec<TmuxSession> {
             "{name} {command} {}",
             if agent.is_some() { "claude" } else { "" }
         );
-        let screen = tmux(&["capture-pane", "-p", "-t", &format!("={name}:")]).unwrap_or_default();
+        // Re-read the screen only when the window had output since last poll
+        // (one capture-pane fork per changed session instead of per session).
+        // window_activity has 1s resolution: trust the cache only if the
+        // capture happened in a later second than the last output.
+        let act: u64 = f.get(8).and_then(|a| a.parse().ok()).unwrap_or(u64::MAX);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let key = format!("{act}\t{hint}");
+        let cached = STATUS
+            .lock()
+            .get(&name)
+            .filter(|(k, at, _)| *k == key && act < *at)
+            .map(|(_, _, st)| *st);
+        let status = cached.unwrap_or_else(|| {
+            let screen = tmux(&["capture-pane", "-p", "-t", &format!("={name}:")]).unwrap_or_default();
+            let st = classify(&screen, &hint);
+            STATUS.lock().insert(name.clone(), (key, now, st));
+            st
+        });
         v.push(TmuxSession {
-            status: classify(&screen, &hint),
+            status,
             windows: f[1].parse().unwrap_or(1),
             attached: f[2].parse().unwrap_or(0),
             created: f[3].parse().unwrap_or(0),
@@ -82,6 +106,7 @@ pub fn list() -> Vec<TmuxSession> {
             name,
         });
     }
+    STATUS.lock().retain(|n, _| v.iter().any(|s| s.name == *n));
     v.sort_by(|a, b| {
         (b.agent.is_some())
             .cmp(&a.agent.is_some())
