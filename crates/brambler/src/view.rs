@@ -201,7 +201,7 @@ fn section(name: &str, note: String) -> Div {
 impl Brambler {
     /// Left pane width: scales with the window, hidden with ⌘\.
     pub(crate) fn left_w(&self) -> f32 {
-        if self.left_hidden { 0.0 } else { (self.win_w * 0.36).clamp(300.0, 520.0) }
+        if self.left_hidden || self.mode != Mode::Work { 0.0 } else { crate::side::SIDE }
     }
 
     pub(crate) fn toggle(&mut self, run: RunId, i: u32) {
@@ -297,7 +297,7 @@ impl Brambler {
 
     pub(crate) fn workbench(&self, cx: &mut Context<Self>) -> AnyElement {
         let body: AnyElement = match self.mode {
-            Mode::Work => div().size_full().flex().children((!self.left_hidden).then(|| self.left(cx))).child(self.right(cx)).into_any_element(),
+            Mode::Work => div().size_full().flex().children((!self.left_hidden).then(|| self.sidebar(cx))).child(self.right(cx)).into_any_element(),
             Mode::Procs => self.procs_view(cx).into_any_element(),
             Mode::Units => self.units_view(cx).into_any_element(),
             Mode::Files => self.files_view(cx).into_any_element(),
@@ -369,7 +369,13 @@ impl Brambler {
         }
         div()
             .flex_none()
-            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
+                if ev.click_count == 2 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            })
             .h(px(TOPBAR))
             .pl(px(84.))
             .pr(px(14.))
@@ -390,7 +396,7 @@ impl Brambler {
             )
             .child({
                 let mut tabs = div().flex().items_center().h_full();
-                for (m, name, key) in [(Mode::Work, "work", "⌘J"), (Mode::Procs, "procs", "⌘P"), (Mode::Units, "services", "⌘U"), (Mode::Files, "files", "⌘O")] {
+                for (m, name, key) in [(Mode::Work, "sessions", "⌘J"), (Mode::Procs, "procs", "⌘P"), (Mode::Units, "services", "⌘U"), (Mode::Files, "files", "⌘O")] {
                     let on = self.mode == m;
                     let badge = if m == Mode::Work && need > 0 { format!(" {need}!") } else if m == Mode::Work && work > 0 { format!(" {work}") } else { String::new() };
                     tabs = tabs.child(
@@ -406,6 +412,7 @@ impl Brambler {
                             .border_color(if on { hs(ACCENT) } else { alpha(BG, 0.0) })
                             .text_color(rgb(if on { FG } else { MUTED }))
                             .hover(|d| d.text_color(rgb(FG)))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_mode(m);
                                 cx.notify();

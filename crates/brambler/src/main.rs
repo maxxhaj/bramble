@@ -5,16 +5,17 @@
 mod cc;
 mod demo;
 mod doc;
+mod side;
 mod sys;
 mod term;
 mod termview;
 mod transport;
 mod view;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bramble_proto::{
-    AgentKind, AgentStatus, Block, ClientMsg, Machine, Port, Repo, RunId, RunInfo, ServerMsg, SessionId, SessionInfo, TaskAction, TaskId, TaskInfo, VERSION,
+    AgentKind, AgentStatus, Block, ClientMsg, Machine, Port, Repo, RunId, RunInfo, ServerMsg, SessionId, SessionInfo, TaskAction, TmuxSession, TaskId, TaskInfo, VERSION,
 };
 use futures::StreamExt;
 use gpui_kit::*;
@@ -52,6 +53,12 @@ struct Brambler {
     sent_size: Option<(SessionId, u16, u16)>,
     auto_opened: bool,
     repos_all: bool,
+    tmux: Vec<TmuxSession>,
+    /// tmux session name → the PTY session attached to it from this app.
+    tmux_att: HashMap<String, SessionId>,
+    /// names waiting for their Spawned reply, in send order
+    attach_q: VecDeque<String>,
+    repo_open: bool,
     /// Highlighted option of the open permission prompt.
     ask_sel: usize,
     win_w: f32,
@@ -148,6 +155,10 @@ impl Brambler {
             sent_size: None,
             auto_opened: false,
             repos_all: false,
+            tmux: Vec::new(),
+            tmux_att: HashMap::new(),
+            attach_q: VecDeque::new(),
+            repo_open: false,
             ask_sel: 0,
             win_w: 1360.0,
             left_hidden: false,
@@ -226,6 +237,7 @@ impl Brambler {
                 self.conn = Conn::Online;
                 // The server forgot what this device had open.
                 self.opened.clear();
+                self.attach_q.clear();
                 self.sent_size = None;
                 self.watch();
                 if self.mode == sys::Mode::Files {
@@ -253,21 +265,29 @@ impl Brambler {
                 }
                 ServerMsg::Sessions(v) => {
                     self.sessions = v;
-                    // Like old bramble: attach to the first live shell on arrival, once.
-                    if !self.auto_opened && self.view == View::Board {
-                        if let Some(s) = self.sessions.iter().find(|s| s.alive) {
-                            self.auto_opened = true;
-                            let id = s.id;
-                            self.go(View::Term(id));
-                        }
-                    }
                     if let View::Term(id) = self.view {
                         if !self.sessions.iter().any(|s| s.id == id && s.alive) {
                             self.go(View::Board);
                         }
                     }
                 }
-                ServerMsg::Spawned { session } => self.go(View::Term(session)),
+                ServerMsg::Spawned { session } => {
+                    if let Some(name) = self.attach_q.pop_front() {
+                        self.tmux_att.insert(name, session);
+                    }
+                    self.go(View::Term(session));
+                }
+                ServerMsg::Tmux(v) => {
+                    self.tmux = v;
+                    // Like old bramble, open something on launch: whatever needs you, else the first agent.
+                    if !self.auto_opened && self.view == View::Board {
+                        let pick = self.tmux.iter().find(|t| t.status == AgentStatus::NeedsYou).or_else(|| self.tmux.iter().find(|t| t.agent.is_some())).or_else(|| self.tmux.first()).map(|t| t.name.clone());
+                        if let Some(n) = pick {
+                            self.auto_opened = true;
+                            self.open_tmux(&n);
+                        }
+                    }
+                }
                 ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
                 ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
                 ServerMsg::Tasks(t) => self.tasks = t,
@@ -448,22 +468,32 @@ impl Brambler {
     }
 
     fn spawn_shell(&mut self) {
-        self.set_mode(sys::Mode::Work);
-        self.send(ClientMsg::Spawn { name: "shell".into(), cwd: None, cmd: Vec::new() });
+        self.new_session(None);
+    }
+
+    /// Open the n-th sidebar item (attaching tmux sessions as needed).
+    fn open_item(&mut self, n: usize) {
+        if let Some((name, pty)) = self.side_items().get(n).cloned() {
+            match pty {
+                Some(id) => self.go(View::Term(id)),
+                None => self.open_tmux(&name),
+            }
+        }
     }
 
     fn step(&mut self, down: bool) {
-        let order = self.order();
-        let cur = order.iter().position(|x| *x == self.view);
+        let items = self.side_items();
+        let cur = match self.view {
+            View::Term(id) => items.iter().position(|(n, p)| *p == Some(id) || self.tmux_att.get(n) == Some(&id)),
+            _ => None,
+        };
         let next = match (down, cur) {
             (true, None) => 0,
-            (true, Some(i)) => (i + 1).min(order.len().saturating_sub(1)),
-            (false, None) => order.len().saturating_sub(1),
+            (true, Some(i)) => (i + 1).min(items.len().saturating_sub(1)),
+            (false, None) => items.len().saturating_sub(1),
             (false, Some(i)) => i.saturating_sub(1),
         };
-        if let Some(v) = order.get(next) {
-            self.go(*v);
-        }
+        self.open_item(next);
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -589,10 +619,7 @@ impl Brambler {
                         }
                         // nothing is asking: ⌘1…9 switches shells, as before
                         _ => {
-                            let alive: Vec<SessionId> = self.sessions.iter().filter(|s| s.alive).map(|s| s.id).collect();
-                            if let Some(id) = alive.get(n as usize) {
-                                self.go(View::Term(*id));
-                            }
+                            self.open_item(n as usize);
                         }
                     }
                 }
@@ -656,7 +683,11 @@ impl Render for Brambler {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus, cx);
+                    // only a click in the terminal takes keyboard focus; buttons and
+                    // text boxes keep theirs
+                    if matches!(this.view, View::Term(_)) && f32::from(ev.position.x) >= this.left_w() {
+                        window.focus(&this.focus, cx);
+                    }
                     this.term_mouse_down(ev);
                     cx.notify();
                 }),
@@ -715,6 +746,8 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(18.), px(11.))),
             }),
+            // the app owns titlebar clicks (tabs live there) and drags the window itself
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
         gpui_kit::open_window(opts, cx, |window, cx| cx.new(|cx| Brambler::new(window, cx))).expect("open window");
