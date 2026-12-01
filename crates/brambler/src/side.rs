@@ -74,16 +74,6 @@ impl Brambler {
         self.say(false, format!("starting {name}..."));
     }
 
-    /// + team: a lead Claude, a worker Claude and a shell in the chosen project, tiled live.
-    pub(crate) fn new_team(&mut self) {
-        self.set_mode(crate::sys::Mode::Work);
-        let repo = self.repos.get(self.repo_pick);
-        let cwd = repo.map(|r| r.path.clone()).unwrap_or_else(|| "~".into());
-        let name = repo.map(|r| r.name.clone()).unwrap_or_else(|| "home".into());
-        self.send(ClientMsg::NewTeam { name: name.clone(), cwd, lead: Some(AgentKind::Claude), workers: vec![Some(AgentKind::Claude), None] });
-        self.say(false, format!("starting team {name}..."));
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn side_row(&self, key: usize, name: String, sub: String, color: u32, sel: bool, live: bool, _glyph: &'static str, on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
@@ -210,7 +200,7 @@ impl Brambler {
                 .cursor_pointer()
                 .hover(|d| d.bg(rgb(PANEL_HI)).border_color(rgb(ACCENT)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.new_session(kind);
+                    this.open_launcher(crate::launch::Who::Solo(kind), None);
                     cx.notify();
                 }))
                 .child(label)
@@ -303,7 +293,7 @@ impl Brambler {
                                 .cursor_pointer()
                                 .hover(|d| d.bg(rgb(0xffffff)))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.new_team();
+                                    this.open_launcher(crate::launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude)]), None);
                                     cx.notify();
                                 }))
                                 .child("+ TEAM")

@@ -436,7 +436,7 @@ impl Brambler {
                 .text_color(rgb(MUTED))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.new_menu = true;
+                    this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Claude)), None);
                     cx.notify();
                 }))
                 .child(icon("plus", 13., ACCENT))

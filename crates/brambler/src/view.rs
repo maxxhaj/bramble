@@ -226,7 +226,7 @@ impl Brambler {
         }
         root = root.children(self.dock(cx));
         if self.new_menu {
-            root = root.child(self.new_menu_view(cx));
+            root = root.child(self.launcher_view(cx));
         }
         if let Some((err, text)) = self.notice.clone() {
             root = root.child(
@@ -343,7 +343,11 @@ impl Brambler {
                             .text_color(rgb(FG))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.new_menu = !this.new_menu;
+                                if this.new_menu {
+                                    this.new_menu = false;
+                                } else {
+                                    this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Claude)), None);
+                                }
                                 cx.notify();
                             }))
                             .child(icon("plus", 12., ACCENT))
@@ -442,19 +446,19 @@ impl Brambler {
             })))
             .child(sep())
             .child(item("d-claude", "bot", "+claude", false).on_click(cx.listener(|this, _, _, cx| {
-                this.new_session(Some(AgentKind::Claude));
+                this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Claude)), None);
                 cx.notify();
             })))
             .child(item("d-agy", "sparkles", "+agy", false).on_click(cx.listener(|this, _, _, cx| {
-                this.new_session(Some(AgentKind::Agy));
+                this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Agy)), None);
                 cx.notify();
             })))
             .child(item("d-shell", "terminal", "+shell", false).on_click(cx.listener(|this, _, _, cx| {
-                this.new_session(None);
+                this.open_launcher(crate::launch::Who::Solo(None), None);
                 cx.notify();
             })))
             .child(item("d-team", "users", "+team", false).on_click(cx.listener(|this, _, _, cx| {
-                this.new_team();
+                this.open_launcher(crate::launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude)]), None);
                 cx.notify();
             })))
             .child(sep())
@@ -471,62 +475,6 @@ impl Brambler {
     }
 
     /// What "New" opens: an agent, a shell or a team, in the chosen project.
-    fn new_menu_view(&self, cx: &mut Context<Self>) -> Div {
-        let repo = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
-        let item = |id: &'static str, ic: &'static str, text: &'static str| -> Stateful<Div> {
-            div()
-                .id(id)
-                .h(px(30.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|d| d.bg(rgb(PANEL_HI)))
-                .text_size(px(12.5))
-                .text_color(rgb(FG))
-                .child(icon(ic, 13., MUTED))
-                .child(text)
-        };
-        div()
-            .absolute()
-            .top(px(TOPBAR + 4.0))
-            .right(px(10.))
-            .w(px(220.))
-            .p(px(5.))
-            .flex()
-            .flex_col()
-            .font_family(UI)
-            .rounded(px(10.))
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(LINE))
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px(px(10.)).py(px(5.)).text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("in {repo}")))
-            .child(item("n-claude", "bot", "Claude Code").on_click(cx.listener(|this, _, _, cx| {
-                this.new_menu = false;
-                this.new_session(Some(AgentKind::Claude));
-                cx.notify();
-            })))
-            .child(item("n-agy", "sparkles", "agy").on_click(cx.listener(|this, _, _, cx| {
-                this.new_menu = false;
-                this.new_session(Some(AgentKind::Agy));
-                cx.notify();
-            })))
-            .child(item("n-team", "users", "Team: lead, worker, shell").on_click(cx.listener(|this, _, _, cx| {
-                this.new_menu = false;
-                this.new_team();
-                cx.notify();
-            })))
-            .child(item("n-shell", "terminal", "Shell").on_click(cx.listener(|this, _, _, cx| {
-                this.new_menu = false;
-                this.new_session(None);
-                cx.notify();
-            })))
-    }
-
     fn right(&self, cx: &mut Context<Self>) -> Div {
         if matches!(self.view, View::Term(_) | View::Live) {
             return self.panes_view(cx);

@@ -34,12 +34,16 @@ pub struct PaneState {
     asked: Option<Instant>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Ask {
     Info(SessionId),
     History(SessionId),
     /// A command typed on Home; its output streams into the console there.
     Run,
+    /// The launcher preparing a folder (new project or worktree).
+    Launch,
+    /// `git worktree list` for the launcher, for this repo.
+    Worktrees(String),
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -136,7 +140,7 @@ impl Brambler {
 
     // ───────────────────────── tmux questions ─────────────────────────
 
-    fn tmux_name(&self, id: SessionId) -> Option<String> {
+    pub(crate) fn tmux_name(&self, id: SessionId) -> Option<String> {
         self.tmux_att.iter().find(|(_, v)| **v == id).map(|(n, _)| n.clone())
     }
 
@@ -174,6 +178,7 @@ impl Brambler {
                 }
                 self.run_out = termrender::parse_ansi(&String::from_utf8_lossy(buf));
             }
+            Some((Ask::Launch, buf)) => buf.extend(data),
             Some((_, buf)) if !stderr => buf.extend(data),
             _ => {}
         }
@@ -185,6 +190,8 @@ impl Brambler {
         let body = text.split_once(&format!("{MARK}\n")).map(|x| x.1);
         match ask {
             Ask::Run => self.running = None,
+            Ask::Launch => self.on_prepared(&text),
+            Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
             Ask::Info(pane) => {
                 let Some(body) = body else { return };
                 let mut f = body.split_whitespace();
@@ -589,6 +596,11 @@ impl Brambler {
                             this.team_hidden = false;
                             cx.notify();
                         }))))
+                        .child(button("split", "plus").on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_launcher(crate::launch::Who::Solo(Some(bramble_proto::AgentKind::Claude)), Some(id));
+                            cx.notify();
+                        })))
                         .child(button("zoom", if self.zoom { "minimize-2" } else { "maximize-2" }).on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.view = View::Term(id);

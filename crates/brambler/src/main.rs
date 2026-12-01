@@ -9,6 +9,7 @@ mod cc;
 mod client;
 mod demo;
 mod home;
+mod launch;
 mod palette;
 mod doc;
 mod git;
@@ -118,6 +119,11 @@ struct Brambler {
     clip_offer: Option<(String, String)>,
     logs: apps::Logs,
     client: client::Client,
+    launch: launch::Launch,
+    /// New panes go after this one (how many more to place there).
+    split_after: Option<(SessionId, u8)>,
+    /// First messages waiting for their agent to start: (session, text).
+    pending_prompts: Vec<(String, String)>,
     /// Lead/worker messages by team, and the strip that shows them.
     team_msgs: HashMap<String, Vec<bramble_proto::TeamMessage>>,
     team_input: Entity<gpui_kit::component::input::InputState>,
@@ -263,6 +269,9 @@ impl Brambler {
             }
         })
         .detach();
+        let launch = launch::Launch::new(window, cx);
+        cx.subscribe_in(&launch.filter, window, |_: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&launch.wt_name, window, |_: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| cx.notify()).detach();
         let client = client::Client::new(window, cx);
         cx.subscribe_in(&client.url, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
             if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
@@ -344,6 +353,9 @@ impl Brambler {
             clip_offer: None,
             logs: apps::Logs::new(log_filter, log_source),
             client,
+            launch,
+            split_after: None,
+            pending_prompts: Vec::new(),
             team_msgs: HashMap::new(),
             team_input,
             team_to: None,
@@ -412,6 +424,11 @@ impl Brambler {
                 s.set_mode(sys::Mode::Client);
                 s.run_sql(cx);
             }
+        }
+        // --launch / --launch=team opens the launcher (used to check screens)
+        if let Some(a) = std::env::args().find(|a| a.starts_with("--launch")) {
+            let who = if a.ends_with("team") { launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude), None]) } else { launch::Who::Solo(Some(AgentKind::Claude)) };
+            s.open_launcher(who, None);
         }
         // --preview=PORT opens the preview on a VM port
         if let Some(port) = std::env::args().find_map(|a| a.strip_prefix("--preview=").and_then(|p| p.parse().ok())) {
@@ -562,6 +579,7 @@ impl Brambler {
                         }
                     }
                     self.tmux = v;
+                    self.deliver_prompts();
                     // Like old bramble, open something on launch: whatever needs you, else the first agent.
                     // Like herdr: on launch the grid fills with the agents already running.
                     if !self.auto_opened && self.view == View::Board {
@@ -582,7 +600,7 @@ impl Brambler {
                 ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
                 ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
                 ServerMsg::Tasks(t) => self.tasks = t,
-                ServerMsg::Repos(r) => self.repos = r,
+                ServerMsg::Repos(r) => self.set_repos(r),
                 ServerMsg::Ports(p) => self.ports = p,
                 ServerMsg::Machine(m) => {
                     let push = |q: &mut VecDeque<f32>, v: f32| {
@@ -771,7 +789,7 @@ impl Brambler {
         }
         if let View::Term(id) = v {
             if !self.panes.contains(&id) {
-                self.panes.push(id);
+                self.place_pane(id);
                 self.send(ClientMsg::Subscribe { session: id });
                 self.query_info(id);
                 if self.panes.len() > 9 {
@@ -882,6 +900,14 @@ impl Brambler {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        if self.new_menu {
+            if k.key == "escape" {
+                self.close_launcher(window, cx);
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.palette.is_some() {
             self.palette_key(ev, cx);
             cx.stop_propagation();
@@ -1112,6 +1138,9 @@ impl Render for Brambler {
             self.fit_panes(window);
         }
         self.sync_team();
+        if std::mem::take(&mut self.launch.focus) {
+            self.launch.filter.update(cx, |s, cx| s.focus(window, cx));
+        }
         self.sync_web(window, cx);
         let body = self.workbench(cx);
         let root = div()

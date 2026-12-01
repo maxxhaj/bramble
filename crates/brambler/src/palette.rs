@@ -151,8 +151,8 @@ impl Brambler {
             }
             Act::Live => self.show_live(),
             Act::Mode(m) => self.set_mode(m),
-            Act::New(k) => self.new_session(k),
-            Act::Team => self.new_team(),
+            Act::New(k) => self.open_launcher(crate::launch::Who::Solo(k), None),
+            Act::Team => self.open_launcher(crate::launch::Who::Team(bramble_proto::AgentKind::Claude, vec![Some(bramble_proto::AgentKind::Claude)]), None),
             Act::Sessions => self.drawer_open = true,
             Act::Session(n) => self.open_tmux(&n),
             Act::Project(i) => {
