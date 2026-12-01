@@ -302,6 +302,32 @@ async fn main() -> Result<()> {
         // tmux             list the VM's tmux sessions (v6)
         // team NAME CWD LEAD W1 W2...   seat: KIND[:MODEL][@DIR], KIND = claude | agy | shell
         //                                e.g. claude:opus  agy  claude:sonnet@~/work/.wt/x/a
+        // state KEY [DATA|-] [shared]   get / put (- deletes) a workspace blob (v19)
+        "state" => {
+            let key = args.get(1).cloned().unwrap_or_default();
+            let shared = args.iter().any(|a| a == "shared");
+            match args.get(2).filter(|a| *a != "shared") {
+                Some(d) => {
+                    let data = if d == "-" { String::new() } else { d.clone() };
+                    write_msg(&mut w, &ClientMsg::PutState { key, data, shared }).await?;
+                }
+                None => write_msg(&mut w, &ClientMsg::GetState { key, shared }).await?,
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::State { data, from, .. }) => {
+                        match data {
+                            Some(d) => println!("({})\n{d}", if from.is_empty() { "?" } else { &from }),
+                            None => println!("(nothing stored)"),
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "team" => {
             let seat = |s: &str| {
                 let (s, dir) = s.split_once('@').unwrap_or((s, ""));

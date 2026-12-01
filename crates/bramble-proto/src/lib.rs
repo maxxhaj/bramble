@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 18;
+pub const VERSION: u16 = 19;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -422,6 +422,22 @@ pub enum ClientMsg {
         lead: Member,
         workers: Vec<Member>,
     },
+    // ---- v19: workspace restore
+    /// Store a client blob (usually JSON: open panes, tabs, files, cursors,
+    /// saved connections) on the VM, so any reconnect or a new device can put
+    /// the workspace back. `key`: [A-Za-z0-9._-], 1..=64 chars; `data` ≤ 1 MiB;
+    /// empty `data` deletes it. `shared` = one copy for all devices (and it is
+    /// broadcast as `State` to the other v19 clients); else per device name.
+    PutState {
+        key: String,
+        data: String,
+        shared: bool,
+    },
+    /// Reply: State (data None when nothing is stored).
+    GetState {
+        key: String,
+        shared: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -692,6 +708,14 @@ pub enum ServerMsg {
         ok: bool,
         /// gh's output, or the error.
         msg: String,
+    },
+    // ---- v19
+    State {
+        key: String,
+        shared: bool,
+        data: Option<String>,
+        /// Device that last wrote it.
+        from: String,
     },
 }
 
@@ -1362,6 +1386,7 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::Artifacts { days: 1, max: 1 }), 53);
         assert_eq!(idx(&ClientMsg::Jupyter { path: String::new() }), 62);
         assert_eq!(idx(&ClientMsg::PrAct { repo: String::new(), number: 0, action: PrAction::Close }), 65);
+        assert_eq!(idx(&ClientMsg::GetState { key: String::new(), shared: false }), 68);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }

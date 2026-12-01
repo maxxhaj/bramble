@@ -359,6 +359,9 @@ where
             if matches!(m, ServerMsg::Clip { .. }) && ver_fwd.load(Ordering::Relaxed) < 15 {
                 continue;
             }
+            if matches!(m, ServerMsg::State { .. }) && ver_fwd.load(Ordering::Relaxed) < 19 {
+                continue;
+            }
             if matches!(m, ServerMsg::RunMoved { .. }) && ver_fwd.load(Ordering::Relaxed) < 11 {
                 continue;
             }
@@ -964,6 +967,27 @@ where
                         Err(e) => (false, format!("{e:#}")),
                     };
                     tx.send(ServerMsg::PrDone { repo, number, ok, msg }).await?;
+                }
+                ClientMsg::PutState { key, data, shared } => {
+                    let (k, d, dev) = (key.clone(), data.clone(), device.clone());
+                    match tokio::task::spawn_blocking(move || apps::state_put(&k, &d, shared, &dev)).await? {
+                        Ok(()) => {
+                            let m = ServerMsg::State { key, shared, data: (!data.is_empty()).then_some(data), from: device.clone() };
+                            if shared {
+                                let _ = events.send(m);
+                            } else {
+                                tx.send(m).await?;
+                            }
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("state: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::GetState { key, shared } => {
+                    let (k, dev) = (key.clone(), device.clone());
+                    match tokio::task::spawn_blocking(move || apps::state_get(&k, shared, &dev)).await? {
+                        Ok((data, from)) => tx.send(ServerMsg::State { key, shared, data, from }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("state: {e:#}"))).await?,
+                    }
                 }
                 ClientMsg::Jupyter { path } => {
                     match tokio::task::spawn_blocking(move || apps::jupyter(&path)).await? {

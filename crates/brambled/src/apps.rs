@@ -455,3 +455,71 @@ mod tests {
         assert_eq!(split_sql("select 1; select ';' -- x;y\n; "), vec!["select 1", "select ';'"]);
     }
 }
+
+// ---- workspace state (v19)
+
+const STATE_MAX: usize = 1 << 20;
+
+fn state_path(key: &str, shared: bool, device: &str) -> Result<PathBuf> {
+    let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) && !s.starts_with('.');
+    if !ok(key) {
+        bail!("bad state key {key:?}");
+    }
+    let scope = if shared {
+        "shared".to_string()
+    } else {
+        // Device names are free text; keep a safe, stable folder name.
+        let d: String = device.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).take(64).collect();
+        format!("device-{}", d.trim_start_matches('.'))
+    };
+    Ok(home().join(".local/state/bramble/workspace").join(scope).join(key))
+}
+
+/// Returns (data, from).
+pub fn state_get(key: &str, shared: bool, device: &str) -> Result<(Option<String>, String)> {
+    let p = state_path(key, shared, device)?;
+    match fs::read_to_string(&p) {
+        Ok(s) => {
+            let (from, data) = s.split_once('\n').unwrap_or(("", &s));
+            Ok((Some(data.to_string()), from.to_string()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((None, String::new())),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn state_put(key: &str, data: &str, shared: bool, device: &str) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let p = state_path(key, shared, device)?;
+    if data.is_empty() {
+        let _ = fs::remove_file(&p);
+        return Ok(());
+    }
+    if data.len() > STATE_MAX {
+        bail!("state {key} is {} bytes; max is 1 MiB", data.len());
+    }
+    let dir = p.parent().unwrap();
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    // Write-then-rename so a crash never leaves half a workspace.
+    let tmp = dir.join(format!(".{key}.tmp"));
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    use std::io::Write;
+    writeln!(f, "{}", device.replace('\n', " "))?;
+    f.write_all(data.as_bytes())?;
+    f.sync_all()?;
+    fs::rename(&tmp, &p)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod state_tests {
+    #[test]
+    fn keys() {
+        assert!(super::state_path("ws.main", true, "x").is_ok());
+        for k in ["", "../x", "a/b", ".hidden", &"a".repeat(65)] {
+            assert!(super::state_path(k, false, "mac").is_err(), "{k}");
+        }
+        let p = super::state_path("k", false, "../../evil mac").unwrap();
+        assert!(p.ends_with("workspace/device-_.._evil_mac/k"), "{}", p.display());
+    }
+}
