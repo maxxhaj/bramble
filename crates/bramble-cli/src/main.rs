@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 
 use anyhow::{bail, Context, Result};
 use bramble_proto::{
-    read_msg, write_msg, AgentKind, Block, ClientMsg, Color, DeviceKind, Row, ServerMsg, Style,
+    read_msg, write_msg, AgentKind, Block, ClientMsg, Member, Color, DeviceKind, Row, ServerMsg, Style,
     TaskAction, VERSION,
 };
 use crossterm::style::{
@@ -300,12 +300,18 @@ async fn main() -> Result<()> {
             }
         }
         // tmux             list the VM's tmux sessions (v6)
-        // team NAME CWD LEAD W1 W2...   kinds: claude | agy | shell
+        // team NAME CWD LEAD W1 W2...   seat: KIND[:MODEL][@DIR], KIND = claude | agy | shell
+        //                                e.g. claude:opus  agy  claude:sonnet@~/work/.wt/x/a
         "team" => {
-            let k = |s: &str| match s { "claude" => Some(AgentKind::Claude), "agy" => Some(AgentKind::Agy), _ => None };
-            let lead = k(args.get(3).map(String::as_str).unwrap_or("claude"));
-            let workers = args.iter().skip(4).map(|s| k(s)).collect();
-            write_msg(&mut w, &ClientMsg::NewTeam { name: args.get(1).cloned().unwrap_or_default(), cwd: args.get(2).cloned().unwrap_or_default(), lead, workers }).await?;
+            let seat = |s: &str| {
+                let (s, dir) = s.split_once('@').unwrap_or((s, ""));
+                let (kind, model) = s.split_once(':').unwrap_or((s, ""));
+                let kind = match kind { "claude" => Some(AgentKind::Claude), "agy" => Some(AgentKind::Agy), _ => None };
+                Member { kind, model: model.into(), cwd: dir.into() }
+            };
+            let lead = seat(args.get(3).map(String::as_str).unwrap_or("claude"));
+            let workers = args.iter().skip(4).map(|s| seat(s)).collect();
+            write_msg(&mut w, &ClientMsg::NewTeam2 { name: args.get(1).cloned().unwrap_or_default(), cwd: args.get(2).cloned().unwrap_or_default(), lead, workers }).await?;
             loop {
                 match read_msg(&mut r).await? {
                     Some(ServerMsg::Team { lead, workers }) => {

@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bramble_proto::{
-    read_msg, write_msg, AgentKind, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId,
+    read_msg, write_msg, AgentKind, ClientMsg, Member, Cursor, Frame, Role, Row, ServerMsg, SessionId,
     MIN_VERSION, VERSION,
 };
 use parking_lot::Mutex;
@@ -485,55 +485,13 @@ where
                         Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
                     }
                 }
-                ClientMsg::NewTeam {
-                    name,
-                    cwd,
-                    lead,
-                    workers,
-                } => {
-                    let r = tokio::task::spawn_blocking(
-                        move || -> anyhow::Result<(String, Vec<String>)> {
-                            let cmd = |k: Option<AgentKind>| -> Vec<String> {
-                                match k {
-                                    Some(AgentKind::Claude) => vec!["claude".into()],
-                                    Some(AgentKind::Agy) => vec!["agy".into()],
-                                    None => vec![],
-                                }
-                            };
-                            let l = tmux::create(&format!("{name}-lead"), &cwd, &cmd(lead))?;
-                            let mut ws = Vec::new();
-                            let kinds: Vec<Option<AgentKind>> =
-                                workers.iter().copied().take(12).collect();
-                            for (i, k) in workers.into_iter().enumerate().take(12) {
-                                ws.push(tmux::create(
-                                    &format!("{name}-w{}", i + 1),
-                                    &cwd,
-                                    &cmd(k),
-                                )?);
-                            }
-                            // Brief the team (queued until each agent is idle,
-                            // so it lands once claude/agy has started).
-                            if lead.is_some() {
-                                comms::queue(&l, &comms::lead_brief(&l, &ws));
-                            }
-                            for (w, k) in ws.iter().zip(kinds) {
-                                if k.is_some() {
-                                    comms::queue(w, &comms::worker_brief(w, &l));
-                                }
-                            }
-                            Ok((l, ws))
-                        },
-                    )
-                    .await?;
-                    match r {
-                        Ok((lead, workers)) => {
-                            let t = tokio::task::spawn_blocking(tmux::list).await?;
-                            *hub.world.tmux.lock() = t.clone();
-                            let _ = events.send(ServerMsg::Tmux(t));
-                            tx.send(ServerMsg::Team { lead, workers }).await?;
-                        }
-                        Err(e) => tx.send(ServerMsg::Error(format!("team: {e:#}"))).await?,
-                    }
+                ClientMsg::NewTeam { name, cwd, lead, workers } => {
+                    let seat = |kind| Member { kind, model: String::new(), cwd: String::new() };
+                    let (lead, workers) = (seat(lead), workers.into_iter().map(seat).collect());
+                    new_team(&hub, &events, &tx, name, cwd, lead, workers).await?;
+                }
+                ClientMsg::NewTeam2 { name, cwd, lead, workers } => {
+                    new_team(&hub, &events, &tx, name, cwd, lead, workers).await?;
                 }
                 ClientMsg::NewTmux { name, cwd, cmd } => {
                     let name =
@@ -1391,4 +1349,67 @@ fn chunk_err(ver: u16, path: String, error: String) -> ServerMsg {
     } else {
         ServerMsg::Error(error)
     }
+}
+
+/// The command a team seat runs (v8 NewTeam and v18 NewTeam2).
+fn seat_cmd(m: &Member) -> anyhow::Result<Vec<String>> {
+    let base = match m.kind {
+        Some(AgentKind::Claude) => "claude",
+        Some(AgentKind::Agy) => "agy",
+        None => return Ok(vec![]),
+    };
+    let mut v = vec![base.to_string()];
+    if !m.model.is_empty() {
+        let ok = m.model.len() <= 64
+            && m.model.chars().all(|c| c.is_ascii_alphanumeric() || "._-[]".contains(c));
+        if !ok {
+            anyhow::bail!("bad model name {:?}", m.model);
+        }
+        v.extend(["--model".to_string(), m.model.clone()]);
+    }
+    Ok(v)
+}
+
+async fn new_team(
+    hub: &Arc<Hub>,
+    events: &broadcast::Sender<ServerMsg>,
+    tx: &mpsc::Sender<ServerMsg>,
+    name: String,
+    cwd: String,
+    lead: Member,
+    workers: Vec<Member>,
+) -> anyhow::Result<()> {
+    let r = tokio::task::spawn_blocking(move || -> anyhow::Result<(String, Vec<String>)> {
+        let workers: Vec<Member> = workers.into_iter().take(12).collect();
+        // Validate every seat before starting any, so a bad one leaves nothing half-made.
+        let cmds = std::iter::once(&lead).chain(&workers).map(seat_cmd).collect::<anyhow::Result<Vec<_>>>()?;
+        let dir = |m: &Member| if m.cwd.is_empty() { cwd.clone() } else { m.cwd.clone() };
+        let l = tmux::create(&format!("{name}-lead"), &dir(&lead), &cmds[0])?;
+        let mut ws = Vec::new();
+        for (i, w) in workers.iter().enumerate() {
+            ws.push(tmux::create(&format!("{name}-w{}", i + 1), &dir(w), &cmds[i + 1])?);
+        }
+        // Brief the team (queued until each agent is idle, so it lands once
+        // claude/agy has started).
+        if lead.kind.is_some() {
+            comms::queue(&l, &comms::lead_brief(&l, &ws));
+        }
+        for (s, w) in ws.iter().zip(&workers) {
+            if w.kind.is_some() {
+                comms::queue(s, &comms::worker_brief(s, &l));
+            }
+        }
+        Ok((l, ws))
+    })
+    .await?;
+    match r {
+        Ok((lead, workers)) => {
+            let t = tokio::task::spawn_blocking(tmux::list).await?;
+            *hub.world.tmux.lock() = t.clone();
+            let _ = events.send(ServerMsg::Tmux(t));
+            tx.send(ServerMsg::Team { lead, workers }).await?;
+        }
+        Err(e) => tx.send(ServerMsg::Error(format!("team: {e:#}"))).await?,
+    }
+    Ok(())
 }

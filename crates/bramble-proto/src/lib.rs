@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 18;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -413,6 +413,15 @@ pub enum ClientMsg {
         number: u32,
         action: PrAction,
     },
+    // ---- v18
+    /// NewTeam with per-member options: a model and an own folder (e.g. one
+    /// worktree per worker). Same reply and session names as NewTeam.
+    NewTeam2 {
+        name: String,
+        cwd: String,
+        lead: Member,
+        workers: Vec<Member>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -803,6 +812,18 @@ pub struct TmuxSession {
 
 pub type RunId = u32;
 pub type TaskId = u32;
+
+/// One team seat (v18).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// None = a shell.
+    pub kind: Option<AgentKind>,
+    /// Passed as `--model`; empty = the agent's default. Letters, digits,
+    /// `.` `-` `_` `[` `]` only (e.g. "opus", "sonnet", "claude-opus-5-5").
+    pub model: String,
+    /// Folder for this seat; empty = the team's `cwd`. Must be under $HOME.
+    pub cwd: String,
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentKind {
@@ -1341,5 +1362,6 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::Artifacts { days: 1, max: 1 }), 53);
         assert_eq!(idx(&ClientMsg::Jupyter { path: String::new() }), 62);
         assert_eq!(idx(&ClientMsg::PrAct { repo: String::new(), number: 0, action: PrAction::Close }), 65);
+        assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }
