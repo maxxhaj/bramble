@@ -10,6 +10,8 @@ mod client;
 mod demo;
 mod home;
 mod launch;
+#[allow(dead_code)] // wired to the editor next
+mod lsp;
 mod palette;
 mod pr;
 mod radial;
