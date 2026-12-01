@@ -1,0 +1,294 @@
+//! bramble-core: the client brain shared by bramble apps.
+//!
+//! One connection per process. The app talks to it with JSON:
+//! - `connect(key_dir, server_id, pair_token, name)` starts a QUIC link to
+//!   brambled that reconnects on its own (network changes, sleep).
+//! - `send(json)` sends a `ClientMsg` (serde JSON form).
+//! - `poll(timeout_ms)` returns the next event: a `ServerMsg` as JSON, or
+//!   `{"Conn":{"up":bool,"err":"..."}}` when the link goes up or down.
+//! - `forward(vm_port)` opens the VM's 127.0.0.1:vm_port on a local port.
+//!
+//! Android reaches these through the JNI exports at the bottom
+//! (class `dev.bramble.app.Core`).
+
+use anyhow::{Context, Result};
+use bramble_proto::{read_msg, write_msg, ClientMsg, DeviceKind, ServerMsg, ALPN, ALPN_FWD, VERSION};
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::OnceLock;
+use std::time::Duration;
+use tokio::sync::mpsc as tmpsc;
+
+struct Core {
+    rt: tokio::runtime::Runtime,
+    out: Mutex<Option<tmpsc::UnboundedSender<ClientMsg>>>,
+    ev_tx: mpsc::Sender<String>,
+    ev_rx: Mutex<mpsc::Receiver<String>>,
+    link: Mutex<Option<(iroh::Endpoint, iroh::EndpointId)>>,
+}
+
+fn core() -> &'static Core {
+    static CORE: OnceLock<Core> = OnceLock::new();
+    CORE.get_or_init(|| {
+        let (ev_tx, ev_rx) = mpsc::channel();
+        Core {
+            rt: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("tokio runtime"),
+            out: Mutex::new(None),
+            ev_tx,
+            ev_rx: Mutex::new(ev_rx),
+            link: Mutex::new(None),
+        }
+    })
+}
+
+fn emit(s: String) {
+    let _ = core().ev_tx.send(s);
+}
+
+fn conn_event(up: bool, err: &str) {
+    emit(serde_json::json!({"Conn": {"up": up, "err": err}}).to_string());
+}
+
+/// Load this device's key from `dir/device.key`, creating it the first time.
+pub fn device_key(dir: &Path) -> Result<iroh::SecretKey> {
+    let p = dir.join("device.key");
+    if let Ok(b) = std::fs::read(&p) {
+        let b: [u8; 32] = b.as_slice().try_into().context("bad device.key")?;
+        return Ok(iroh::SecretKey::from_bytes(&b));
+    }
+    std::fs::create_dir_all(dir)?;
+    let k = iroh::SecretKey::generate();
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, k.to_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, &p)?;
+    Ok(k)
+}
+
+/// This device's id, which `brambled pair <id>` expects.
+pub fn device_id(key_dir: &str) -> Result<String> {
+    Ok(device_key(Path::new(key_dir))?.public().to_string())
+}
+
+/// Parse `bramble://pair?server=<id>&token=<hex>` into (server, token).
+pub fn parse_pair_link(link: &str) -> Option<(String, String)> {
+    let q = link.trim().split_once('?')?.1;
+    let (mut server, mut token) = (None, None);
+    for kv in q.split('&') {
+        match kv.split_once('=') {
+            Some(("server", v)) => server = Some(v.to_string()),
+            Some(("token", v)) => token = Some(v.to_string()),
+            _ => {}
+        }
+    }
+    Some((server?, token.unwrap_or_default()))
+}
+
+/// Start (or restart) the link. Returns at once; watch `poll` for `Conn`.
+pub fn connect(key_dir: &str, server: &str, token: &str, name: &str) -> Result<()> {
+    let c = core();
+    let server: iroh::EndpointId = server.trim().parse().context("bad server id")?;
+    let key = device_key(&PathBuf::from(key_dir))?;
+    let (tx, rx) = tmpsc::unbounded_channel();
+    // Dropping the old sender ends the old link task.
+    *c.out.lock() = Some(tx);
+    let (token, name) = (token.trim().to_string(), name.to_string());
+    c.rt.spawn(async move {
+        if let Err(e) = link(key, server, token, name, rx).await {
+            conn_event(false, &format!("{e:#}"));
+        }
+    });
+    Ok(())
+}
+
+async fn link(
+    key: iroh::SecretKey,
+    server: iroh::EndpointId,
+    mut token: String,
+    name: String,
+    mut rx: tmpsc::UnboundedReceiver<ClientMsg>,
+) -> Result<()> {
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+        .secret_key(key)
+        .bind()
+        .await
+        .context("bind endpoint")?;
+    *core().link.lock() = Some((ep.clone(), server));
+    let mut backoff = 1u64;
+    loop {
+        let r: Result<()> = async {
+            let conn = tokio::time::timeout(Duration::from_secs(20), ep.connect(server, ALPN))
+                .await
+                .context("connect timed out")?
+                .context("connect")?;
+            let (mut w, mut r) = conn.open_bi().await?;
+            if !token.is_empty() {
+                write_msg(&mut w, &ClientMsg::Pair { token: token.clone(), name: name.clone() }).await?;
+            }
+            write_msg(
+                &mut w,
+                &ClientMsg::Hello { version: VERSION, device: name.clone(), kind: DeviceKind::Phone },
+            )
+            .await?;
+            let mut up = false;
+            let mut ping = tokio::time::interval(Duration::from_secs(15));
+            loop {
+                tokio::select! {
+                    m = read_msg::<_, ServerMsg>(&mut r) => {
+                        let Some(m) = m? else { anyhow::bail!("server closed the link") };
+                        if let ServerMsg::Welcome { .. } = m {
+                            // Paired now; the token is single-use.
+                            token.clear();
+                            up = true;
+                            backoff = 1;
+                            conn_event(true, "");
+                        }
+                        emit(serde_json::to_string(&m)?);
+                    }
+                    m = rx.recv() => match m {
+                        Some(m) => write_msg(&mut w, &m).await?,
+                        None => return Ok(()), // replaced by a new connect()
+                    },
+                    _ = ping.tick() => if up { write_msg(&mut w, &ClientMsg::Ping(0)).await? },
+                }
+            }
+        }
+        .await;
+        match r {
+            Ok(()) => return Ok(()),
+            Err(e) => conn_event(false, &format!("{e:#}")),
+        }
+        if rx.is_closed() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
+        backoff = (backoff * 2).min(15);
+    }
+}
+
+/// Send a ClientMsg given as serde JSON, e.g. `{"AttachTmux":{"name":"x"}}`.
+pub fn send(json: &str) -> Result<()> {
+    let m: ClientMsg = serde_json::from_str(json).context("bad ClientMsg json")?;
+    core()
+        .out
+        .lock()
+        .as_ref()
+        .context("not connected")?
+        .send(m)
+        .ok()
+        .context("link stopped")
+}
+
+/// Next event as JSON, or None after `timeout_ms`.
+pub fn poll(timeout_ms: u64) -> Option<String> {
+    core()
+        .ev_rx
+        .lock()
+        .recv_timeout(Duration::from_millis(timeout_ms))
+        .ok()
+}
+
+/// Open the VM's 127.0.0.1:`vm_port` at 127.0.0.1:<returned port> here.
+pub fn forward(vm_port: u16) -> Result<u16> {
+    let c = core();
+    let (ep, server) = c.link.lock().clone().context("connect first")?;
+    c.rt.block_on(async move {
+        let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = l.local_addr()?.port();
+        tokio::spawn(async move {
+            let conn: tokio::sync::Mutex<Option<iroh::endpoint::Connection>> = Default::default();
+            let conn = std::sync::Arc::new(conn);
+            while let Ok((tcp, _)) = l.accept().await {
+                let (ep, conn) = (ep.clone(), conn.clone());
+                tokio::spawn(async move {
+                    let c = {
+                        let mut g = conn.lock().await;
+                        if g.as_ref().map(|c| c.close_reason().is_some()).unwrap_or(true) {
+                            *g = ep.connect(server, ALPN_FWD).await.ok();
+                        }
+                        g.clone()
+                    };
+                    let Some(c) = c else { return };
+                    let Ok((mut send, mut recv)) = c.open_bi().await else { return };
+                    use tokio::io::AsyncWriteExt;
+                    if send.write_all(&vm_port.to_be_bytes()).await.is_err() {
+                        return;
+                    }
+                    let (mut tr, mut tw) = tcp.into_split();
+                    let up = async {
+                        let _ = tokio::io::copy(&mut tr, &mut send).await;
+                        let _ = send.finish();
+                    };
+                    let down = async {
+                        let _ = tokio::io::copy(&mut recv, &mut tw).await;
+                        let _ = tw.shutdown().await;
+                    };
+                    tokio::join!(up, down);
+                });
+            }
+        });
+        Ok(port)
+    })
+}
+
+// ---------------------------------------------------------------- JNI
+mod jni_api {
+    use jni::objects::{JClass, JString};
+    use jni::sys::{jint, jlong, jstring};
+    use jni::JNIEnv;
+
+    fn s(env: &mut JNIEnv, j: &JString) -> String {
+        env.get_string(j).map(|s| s.into()).unwrap_or_default()
+    }
+    fn out(env: &mut JNIEnv, v: String) -> jstring {
+        env.new_string(v).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
+
+    /// Returns "" on success, else the error text.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_bramble_app_Core_connect(
+        mut env: JNIEnv, _: JClass, dir: JString, server: JString, token: JString, name: JString,
+    ) -> jstring {
+        let (d, sv, t, n) = (s(&mut env, &dir), s(&mut env, &server), s(&mut env, &token), s(&mut env, &name));
+        let r = super::connect(&d, &sv, &t, &n).err().map(|e| format!("{e:#}")).unwrap_or_default();
+        out(&mut env, r)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_bramble_app_Core_send(mut env: JNIEnv, _: JClass, json: JString) -> jstring {
+        let j = s(&mut env, &json);
+        let r = super::send(&j).err().map(|e| format!("{e:#}")).unwrap_or_default();
+        out(&mut env, r)
+    }
+
+    /// Returns null on timeout.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_bramble_app_Core_poll(mut env: JNIEnv, _: JClass, ms: jlong) -> jstring {
+        match super::poll(ms.max(0) as u64) {
+            Some(v) => out(&mut env, v),
+            None => std::ptr::null_mut(),
+        }
+    }
+
+    /// Local port, or -1.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_bramble_app_Core_forward(_: JNIEnv, _: JClass, port: jint) -> jint {
+        super::forward(port as u16).map(|p| p as jint).unwrap_or(-1)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_bramble_app_Core_deviceId(mut env: JNIEnv, _: JClass, dir: JString) -> jstring {
+        let d = s(&mut env, &dir);
+        let r = super::device_id(&d).unwrap_or_default();
+        out(&mut env, r)
+    }
+}

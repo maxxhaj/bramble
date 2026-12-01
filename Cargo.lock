@@ -859,6 +859,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bramble-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bramble-proto",
+ "iroh",
+ "jni 0.21.1",
+ "parking_lot",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "bramble-proto"
 version = "0.1.0"
 dependencies = [
