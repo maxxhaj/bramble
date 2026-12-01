@@ -32,6 +32,11 @@ pub struct Transfer {
     size: u64,
 }
 
+/// The server answers with the expanded path ("~/x" becomes "/home/u/x").
+pub fn same_file(ours: &str, theirs: &str) -> bool {
+    name_of(ours) == name_of(theirs)
+}
+
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }

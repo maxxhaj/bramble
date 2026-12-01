@@ -656,12 +656,7 @@ impl Brambler {
                 }
                 ServerMsg::Error(e) => {
                     self.event(view::RED, e.clone());
-                    // ponytail: errors carry no id; one that arrives mid-transfer is taken to be its
-                    if self.transfers.is_empty() {
-                        self.say(true, e)
-                    } else {
-                        self.end_transfer(Err(e))
-                    }
+                    self.say(true, e)
                 }
                 ServerMsg::Done { what } => {
                     self.say(false, what);
@@ -690,6 +685,13 @@ impl Brambler {
                 }
                 ServerMsg::Chunk { path, offset, data, size, eof } => self.on_chunk(path, offset, data, size, eof),
                 ServerMsg::ChunkAck { path, received } => self.on_chunk_ack(&path, received),
+                ServerMsg::ChunkErr { path, error } => {
+                    if self.transfers.front().map_or(false, |t| apps::same_file(&t.remote, &path)) {
+                        self.end_transfer(Err(error));
+                    } else {
+                        self.say(true, error);
+                    }
+                }
                 ServerMsg::Clip { text, from } => {
                     if from != transport::device_name() {
                         self.clip_offer = Some((text, from));
