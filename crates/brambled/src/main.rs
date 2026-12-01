@@ -3,6 +3,7 @@
 //! protocol over stdio, so `ssh bramble brambled bridge` is a transport that
 //! works anywhere ssh does (campus :443 included).
 
+mod objects;
 mod session;
 
 use std::collections::HashMap;
@@ -23,7 +24,8 @@ use tokio::task::JoinHandle;
 const FRAME_GAP: Duration = Duration::from_millis(16);
 
 #[derive(Default)]
-struct Hub {
+pub struct Hub {
+    pub world: objects::World,
     sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
     next_id: Mutex<SessionId>,
 }
@@ -82,8 +84,12 @@ async fn serve() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     eprintln!("brambled {} listening on {}", env!("CARGO_PKG_VERSION"), path.display());
-    let hub = Arc::new(Hub::default());
+    let hub = Arc::new(Hub { world: objects::World::load(), sessions: Default::default(), next_id: Default::default() });
     let (events, _) = broadcast::channel::<ServerMsg>(64);
+    {
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(async move { objects::run(hub, events).await });
+    }
     loop {
         let (stream, _) = listener.accept().await?;
         let (r, w) = stream.into_split();
@@ -132,6 +138,13 @@ where
                         tx.send(ServerMsg::Error(format!("protocol {version} != {VERSION}"))).await?;
                     }
                     tx.send(ServerMsg::Sessions(hub.list())).await?;
+                    for m in hub.world.snapshot() {
+                        tx.send(m).await?;
+                    }
+                }
+                ClientMsg::SetLayout(cards) => {
+                    hub.world.set_layout(cards.clone());
+                    let _ = events.send(ServerMsg::Layout(cards));
                 }
                 ClientMsg::ListSessions => tx.send(ServerMsg::Sessions(hub.list())).await?,
                 ClientMsg::Spawn { name, cwd, cmd } => {
@@ -286,6 +299,6 @@ async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>, mut scroll:
     }
 }
 
-fn hostname() -> String {
+pub fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "bramble".into())
 }

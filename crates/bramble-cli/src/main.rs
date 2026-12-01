@@ -136,7 +136,22 @@ async fn main() -> Result<()> {
             }
         }
         "attach" => attach(id_arg()?, r, w).await,
-        other => bail!("unknown command {other} (ls | new | peek | attach | kill)"),
+        "world" => {
+            // machine, repos, ports, layout as sent to a new device
+            let mut seen = 0;
+            while seen < 4 {
+                match read_msg(&mut r).await? {
+                    Some(m @ (ServerMsg::Machine(_) | ServerMsg::Repos(_) | ServerMsg::Ports(_) | ServerMsg::Layout(_))) => {
+                        println!("{m:#?}");
+                        seen += 1;
+                    }
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        other => bail!("unknown command {other} (ls | new | peek | attach | kill | world)"),
     }
 }
 

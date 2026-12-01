@@ -11,3 +11,5 @@ tokio.workspace = true
 alacritty_terminal = "0.26"
 portable-pty = "0.9"
 parking_lot = "0.12"
+libc = "0.2"
+serde_json = "1"

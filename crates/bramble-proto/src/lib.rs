@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const MAX_FRAME: usize = 16 << 20;
 const COMPRESS_OVER: usize = 512;
 
@@ -39,6 +39,8 @@ pub enum ClientMsg {
     Kill { session: SessionId },
     ListSessions,
     Ping(u64),
+    /// Save the Field layout (whole set of cards); broadcast to every device.
+    SetLayout(Vec<Card>),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -50,6 +52,63 @@ pub enum ServerMsg {
     Exited { session: SessionId, code: Option<u32> },
     Pong(u64),
     Error(String),
+    /// Machine vitals, about every 2 s while they change.
+    Machine(Machine),
+    /// Git repos under ~/work (whole list, sent when anything changes).
+    Repos(Vec<Repo>),
+    /// TCP servers listening on bramble (whole list, sent on change).
+    Ports(Vec<Port>),
+    /// The Field layout, shared by all devices.
+    Layout(Vec<Card>),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Machine {
+    pub host: String,
+    /// 0..=1 across all cores since the last sample.
+    pub cpu: f32,
+    pub cores: u16,
+    pub load1: f32,
+    pub mem_used: u64,
+    pub mem_total: u64,
+    pub disk_used: u64,
+    pub disk_total: u64,
+    pub uptime_s: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Repo {
+    pub path: String,
+    pub name: String,
+    pub branch: String,
+    /// changed + untracked files
+    pub dirty: u32,
+    pub ahead: u32,
+    pub behind: u32,
+    pub last_commit: String,
+    /// unix seconds of the last commit
+    pub last_commit_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Port {
+    pub port: u16,
+    /// true when bound to loopback only
+    pub local_only: bool,
+    pub pid: Option<u32>,
+    pub process: String,
+    pub cwd: String,
+}
+
+/// One card on the Field. `key` names what it shows:
+/// "session:<id>", "repo:<path>", "port:<n>", "machine", "file:<path>".
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Card {
+    pub key: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

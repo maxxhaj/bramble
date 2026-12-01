@@ -804,8 +804,10 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "bramble-proto",
+ "libc",
  "parking_lot",
  "portable-pty",
+ "serde_json",
  "tokio",
 ]
 
