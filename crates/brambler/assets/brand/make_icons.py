@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """bramble's icons. Each keeps the symbol you already know (folder, branch, chip,
-Claude's burst, agy's arch...) and works the wolf into it: ears, eyes or the head.
-Our own artwork. gpui tints these, so only the shape (alpha) matters.
+Claude's burst, agy's arch...), drawn thin and sharp. The wolf is in the details:
+narrow slit eyes, fangs, claw cuts. Our own artwork. gpui tints these, so only
+the shape (alpha) matters.
 
     python3 make_icons.py                 # writes ico/<name>.svg
     python3 make_icons.py preview.svg     # a contact sheet, large and at dock size
@@ -9,114 +10,82 @@ Our own artwork. gpui tints these, so only the shape (alpha) matters.
 import math
 import sys
 
-# front-facing wolf head on a 100 x 100 field; eyes and nose are holes
-HEAD = (
-    "M16 3L34 28L50 35L66 28L84 3L86 48L95 63L81 63L88 76L72 71L59 90L50 97L41 90L28 71L12 76L19 63L5 63L14 48Z"
-    "M24 44L44 52L31 61ZM76 44L56 52L69 61ZM40 75L60 75L50 87Z"
-)
-
-
-def head(x, y, s):
-    """The head path scaled by s and moved to (x, y), as path data."""
-    out, num, nums = [], "", []
-
-    def flush():
-        nonlocal num
-        if num:
-            nums.append(float(num))
-            num = ""
-        if len(nums) == 2:
-            out.append(f"{x + nums[0] * s:.1f} {y + nums[1] * s:.1f}")
-            nums.clear()
-
-    for c in HEAD:
-        if c.isdigit():
-            num += c
-        else:
-            flush()
-            if c in "MLZ":
-                out.append(c)
-    flush()
-    return " ".join(out)
+W = 6.5  # stroke width on the 100 x 100 field
 
 
 def fill(d):
     return f'<path d="{d}" fill="#fff" fill-rule="evenodd"/>'
 
 
-def line(d, w):
-    return f'<path d="{d}" fill="none" stroke="#fff" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round"/>'
+def line(d, w=W):
+    return f'<path d="{d}" fill="none" stroke="#fff" stroke-width="{w}" stroke-linejoin="miter" stroke-linecap="butt"/>'
+
+
+def poly(points):
+    return "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in points) + "Z"
+
+
+def eyes(cx, cy, s=1.0):
+    """A pair of narrow eyes slanting in towards the middle."""
+    left = [(-23, -9), (-4, 1), (-7, 6), (-17, 3)]
+    return fill("".join(poly([(cx + m * x * s, cy + y * s) for x, y in left]) for m in (1, -1)))
+
+
+def head(x, y, s):
+    """A lean wolf head, eyes cut out."""
+    outline = [(14, 2), (36, 31), (50, 25), (64, 31), (86, 2), (82, 40), (95, 59), (76, 60), (68, 74),
+               (50, 98), (32, 74), (24, 60), (5, 59), (18, 40)]
+    holes = [[(25, 44), (45, 55), (41, 61), (29, 55)], [(75, 44), (55, 55), (59, 61), (71, 55)], [(43, 79), (57, 79), (50, 89)]]
+    return "".join(poly([(x + a * s, y + b * s) for a, b in part]) for part in [outline, *holes])
 
 
 def claude():
-    # the burst: uneven rays around the wolf
-    rays = [(2, 49), (31, 44), (58, 49), (92, 42), (122, 49), (151, 45), (181, 49), (209, 43), (238, 49), (268, 44), (300, 49), (331, 45)]
+    # the burst, each ray a fang, uneven like the original
     d = ""
-    for deg, far in rays:
-        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-        d += f"M{50 + 31 * c:.1f} {50 + 31 * s:.1f}L{50 + (far - 3) * c:.1f} {50 + (far - 3) * s:.1f}"
-    return line(d, 8) + fill(head(24, 24, 0.52))
-
-
-def agy():
-    # the arch, with ears at its peak
-    return fill(
-        "M4 94C22 88 28 30 50 30C72 30 78 88 96 94C82 99 70 66 50 66C30 66 18 99 4 94Z"
-        "M31 40L45 47L36 50ZM69 40L55 47L64 50Z"
-    ) + fill("M32 44L30 4L49 31Z") + fill("M68 44L70 4L51 31Z")
+    for deg, far in [(0, 48), (32, 41), (61, 49), (90, 40), (121, 49), (150, 43), (180, 48), (212, 41), (240, 49), (270, 42), (299, 48), (329, 40)]:
+        a = math.radians(deg - 90)
+        at = lambda r, off: (50 + r * math.cos(a + off), 50 + r * math.sin(a + off))
+        d += poly([at(25, -0.19), at(far, 0.0), at(25, 0.19)])
+    return fill(d) + eyes(50, 50, 0.82)
 
 
 def gear():
     pts = []
-    for i in range(8):
-        for off, r in ((-15, 37), (-9, 49), (9, 49), (15, 37)):
-            a = math.radians(i * 45 + off + 22.5)
-            pts.append(f"{50 + r * math.cos(a):.1f} {50 + r * math.sin(a):.1f}")
-    return fill("M" + "L".join(pts) + "Z" + head(23, 23, 0.54))
-
-
-def cpu():
-    pins = "".join(f"M{p} 6V18M{p} 82V94M6 {p}H18M82 {p}H94" for p in (34, 50, 66))
-    return line(pins, 7) + fill("M18 18H82V82H18Z" + head(23, 23, 0.54))
-
-
-def team():
-    gap = f'<mask id="m"><rect width="100" height="100" fill="#fff"/><path d="{head(17, 32, 0.66).split(" M ")[0]}" fill="#000" stroke="#000" stroke-width="11" stroke-linejoin="round"/></mask>'
-    back = fill(head(-2, 4, 0.52)) + fill(head(50, 4, 0.52))
-    return f'{gap}<g mask="url(#m)">{back}</g>' + fill(head(17, 32, 0.66))
+    for i in range(8):  # hooked teeth, all raked the same way
+        for off, r in ((0, 34), (6, 49), (17, 44), (30, 34)):
+            a = math.radians(i * 45 + off)
+            pts.append((50 + r * math.cos(a), 50 + r * math.sin(a)))
+    return line(poly(pts), 6) + eyes(50, 49, 0.9)
 
 
 ICONS = {
     "claude": claude(),
-    "agy": agy(),
-    # a terminal window with ears: >_
-    "shell": line("M10 28H90V90H10Z", 8) + fill("M8 28L15 3L38 28ZM92 28L85 3L62 28Z") + line("M26 45L40 58L26 71M52 73H74", 9),
-    # a house whose roof ends in ears
-    "home": fill("M10 46L16 5L38 29Q50 24 62 29L84 5L90 46V95H62V68H38V95H10ZM23 41L43 49L31 57ZM77 41L57 49L69 57Z"),
-    # four panes that make a face
-    "live": fill("M5 28L11 3L33 28ZM95 28L89 3L67 28Z")
-    + fill("M5 28H47V60H5ZM15 38L38 45L25 52Z")
-    + fill("M53 28H95V60H53ZM85 38L62 45L75 52Z")
-    + fill("M5 66H47V96H5ZM53 66H95V96H53Z"),
-    # a folder with the head cut into it
-    "files": fill("M5 14H39L49 27H95V94H5Z" + head(22, 31, 0.56)),
-    # a branch whose tip is the wolf
-    "git": line("M23 26V74M23 66C23 52 40 55 62 50", 9) + fill("M23 4a13 13 0 1 0 0.1 0ZM23 70a13 13 0 1 0 0.1 0Z") + fill(head(45, 5, 0.54)),
-    "procs": cpu(),
+    # the arch drawn to a blade point, legs tapering away
+    "agy": fill("M2 96C24 82 36 40 50 3C64 40 76 82 98 96C80 91 66 66 50 66C34 66 20 91 2 96Z" + poly([(35, 43), (47, 51), (44, 55), (37, 52)]) + poly([(65, 43), (53, 51), (56, 55), (63, 52)])),
+    # a terminal: cut-corner frame, a claw for a prompt
+    "shell": line("M16 12H95V76L83 88H5V24Z") + fill("M20 28L48 48L20 70L33 48Z") + line("M52 70H78", 8),
+    # a den with eyes in it
+    "home": line("M50 7L93 42L86 42V93H14V42L7 42Z") + eyes(50, 62, 1.05),
+    # four panes, the upper two watching
+    "live": line("M16 6H44V44H6V16ZM56 6H84L94 16V44H56ZM6 56H44V94H16L6 84ZM56 56H94V84L84 94H56Z", 6)
+    + fill(poly([(14, 18), (36, 28), (33, 33), (19, 29)]) + poly([(86, 18), (64, 28), (67, 33), (81, 29)])),
+    # a folder raked by three claws
+    "files": line("M6 24L14 14H38L48 26H94V80L84 90H6Z")
+    + fill("M33 76L52 38L45 70ZM48 80L70 38L60 74ZM64 80L83 46L74 76Z"),
+    # a branch ending in the wolf
+    "git": line("M23 22V78M23 68C25 52 44 56 58 46") + fill(poly([(23, 3), (35, 15), (23, 27), (11, 15)]) + poly([(23, 73), (35, 85), (23, 97), (11, 85)])) + fill(head(46, 3, 0.54)),
+    "procs": line("M32 20H80V68L68 80H20V32Z")
+    + line("".join(f"M{p} 3V20M{p} 80V97M3 {p}H20M80 {p}H97" for p in (36, 50, 64)), 5)
+    + eyes(50, 49, 0.88),
     "services": gear(),
-    "team": team(),
-    # the globe, ears up
-    "web": line("M50 22a35 35 0 1 0 0.1 0ZM16 57H84M50 22C28 40 28 76 50 92C72 76 72 40 50 22", 7)
-    + fill("M15 40L14 3L40 24ZM85 40L86 3L60 24Z"),
-    # a lens holding a wolf's eye
-    "search": line("M43 17a29 29 0 1 0 0.1 0ZM65 67L90 92", 10)
-    + fill("M20 46Q43 24 66 46Q43 68 20 46ZM43 35Q50 46 43 57Q36 46 43 35Z")
-    + fill("M12 28L12 2L33 15ZM74 28L74 2L53 15Z"),
-    # the side drawer, ears up
-    "sessions": line("M10 28H90V92H10Z", 8)
-    + fill("M8 28L15 3L38 28ZM92 28L85 3L62 28Z")
-    + fill("M10 28H40V92H10Z")
-    + line("M53 46H76M53 60H76M53 74H68", 7),
+    # the pack: one leads, two flank
+    "team": fill(head(0, 6, 0.40)) + fill(head(60, 6, 0.40)) + fill(head(18, 32, 0.66)),
+    # a lens around an eye, the handle a fang
+    "search": line("M27 8H57L76 27V57L57 76H27L8 57V27Z") + fill("M17 42Q42 16 67 42Q42 66 17 42ZM42 29Q49 42 42 55Q35 42 42 29Z") + fill("M63 73L73 63L97 97Z"),
+    # the side drawer
+    "sessions": line("M16 10H94V78L82 90H6V22Z") + fill("M10 20L18 13H34V87H10Z") + fill("M46 28H82L76 36H46ZM46 46H82L76 54H46ZM46 64H70L64 72H46Z"),
+    # the globe as an eye on the world
+    "web": line("M50 5a45 45 0 1 0 0.1 0Z") + line("M5 50C24 20 76 20 95 50C76 80 24 80 5 50Z", 5) + fill("M50 26Q64 50 50 74Q36 50 50 26Z"),
 }
 
 
@@ -130,10 +99,8 @@ def sheet():
     for i, (name, body) in enumerate(ICONS.items()):
         x, y = 40 + (i % 4) * 215, 25 + (i // 4) * 190
         body = body.replace('"#fff"', f'"{tint.get(name, "#dbe2ea")}"')
-        # the mask itself must stay white
-        body = body.replace(f'<rect width="100" height="100" fill="{tint.get(name, "#dbe2ea")}"/>', '<rect width="100" height="100" fill="#fff"/>')
         out.append(f'<svg x="{x}" y="{y}" width="110" height="110" viewBox="0 0 100 100">{body}</svg>')
-        out.append(f'<svg x="{x + 135}" y="{y + 44}" width="22" height="22" viewBox="0 0 100 100">{body.replace("id=" + chr(34) + "m", "id=" + chr(34) + "n").replace("url(#m)", "url(#n)")}</svg>')
+        out.append(f'<svg x="{x + 135}" y="{y + 44}" width="22" height="22" viewBox="0 0 100 100">{body}</svg>')
         out.append(f'<text x="{x + 55}" y="{y + 140}" fill="#93a1b1" font-size="18" font-family="monospace" text-anchor="middle">{name}</text>')
     return "".join(out) + "</svg>"
 
