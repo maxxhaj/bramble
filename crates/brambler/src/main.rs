@@ -121,6 +121,7 @@ impl Brambler {
                 ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
                 ServerMsg::Error(e) => self.toast = Some(e),
                 ServerMsg::Pong(_) => {}
+                _ => {} // ponytail: Machine/Repos/Ports/Layout are for Field v0
             },
         }
     }
