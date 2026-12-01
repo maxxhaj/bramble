@@ -88,6 +88,64 @@ fn save_devices(all: &[(String, String)]) -> Result<()> {
     crate::write_private(&dir().join("devices"), body.as_bytes())
 }
 
+/// A one-time pairing token, valid 10 minutes, for `brambled pair-qr`.
+pub fn new_token() -> Result<String> {
+    let mut b = [0u8; 16];
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    let t: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let mut all = tokens();
+    all.push((t.clone(), now() + 600));
+    save_tokens(&all)?;
+    Ok(t)
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn tokens() -> Vec<(String, u64)> {
+    let t = now();
+    std::fs::read_to_string(dir().join("pair-tokens"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (a, b) = l.split_once(' ')?;
+            Some((a.to_string(), b.parse().ok()?))
+        })
+        .filter(|(_, exp)| *exp > t)
+        .collect()
+}
+
+fn save_tokens(all: &[(String, u64)]) -> Result<()> {
+    crate::private_dir(&dir())?;
+    let body: String = all.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
+    crate::write_private(&dir().join("pair-tokens"), body.as_bytes())
+}
+
+/// Constant-time compare, so a token can't be guessed byte by byte.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Spend a token: true (and it is gone) when it was valid.
+pub fn redeem(token: &str) -> bool {
+    let all = tokens();
+    let hit = all.iter().any(|(t, _)| same(t, token));
+    if hit {
+        let rest: Vec<_> = all.into_iter().filter(|(t, _)| !same(t, token)).collect();
+        let _ = save_tokens(&rest);
+    }
+    hit
+}
+
 pub fn server_id() -> Result<EndpointId> {
     Ok(load_key("server.key")?.public())
 }
@@ -108,17 +166,30 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
                 Err(e) => return eprintln!("quic: handshake failed: {e:#}"),
             };
             let id = conn.remote_id().to_string();
-            if !devices().iter().any(|(d, _)| *d == id) {
-                eprintln!("quic: refused unpaired device {id}");
-                conn.close(
-                    1u32.into(),
-                    b"not paired: run `brambled pair <id>` on the VM",
-                );
-                return;
-            }
-            eprintln!("quic: device {id} connected");
+            let paired = devices().iter().any(|(d, _)| *d == id);
             match conn.accept_bi().await {
-                Ok((send, recv)) => {
+                Ok((send, mut recv)) => {
+                    if !paired {
+                        // The only thing an unpaired device may send: Pair{token}.
+                        let first = tokio::time::timeout(
+                            std::time::Duration::from_secs(10),
+                            bramble_proto::read_msg::<_, bramble_proto::ClientMsg>(&mut recv),
+                        )
+                        .await;
+                        let ok = match first {
+                            Ok(Ok(Some(bramble_proto::ClientMsg::Pair { token, name }))) => {
+                                redeem(&token) && pair(&id, &name).is_ok()
+                            }
+                            _ => false,
+                        };
+                        if !ok {
+                            eprintln!("quic: refused unpaired device {id}");
+                            conn.close(1u32.into(), b"not paired: scan `brambled pair-qr` or run `brambled pair <id>` on the VM");
+                            return;
+                        }
+                        eprintln!("quic: device {id} paired by token");
+                    }
+                    eprintln!("quic: device {id} connected");
                     let revoked = async {
                         loop {
                             tokio::time::sleep(std::time::Duration::from_secs(10)).await;

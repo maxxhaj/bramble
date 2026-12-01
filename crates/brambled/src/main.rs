@@ -89,6 +89,19 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        "pair-qr" => {
+            let t = quic::new_token()?;
+            let link = format!("bramble://pair?server={}&token={t}", quic::server_id()?);
+            let q = qrcode::QrCode::new(link.as_bytes())?;
+            println!(
+                "{}",
+                q.render::<qrcode::render::unicode::Dense1x2>()
+                    .quiet_zone(true)
+                    .build()
+            );
+            println!("{link}\nScan with the bramble app within 10 minutes (one use).");
+            Ok(())
+        }
         "unpair" => {
             let Some(id) = std::env::args().nth(2) else {
                 anyhow::bail!("usage: brambled unpair <device-endpoint-id|name>")
@@ -848,6 +861,8 @@ where
                             .await?;
                     }
                 }
+                // Only meaningful as the first QUIC frame (see quic.rs).
+                ClientMsg::Pair { .. } => {}
                 ClientMsg::LspStop { id } => {
                     lsps.remove(&id);
                 }

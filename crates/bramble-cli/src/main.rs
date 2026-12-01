@@ -81,7 +81,11 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
                 .connect(server, bramble_proto::ALPN)
                 .await
                 .context("quic connect")?;
-            let (send, recv) = conn.open_bi().await?;
+            let (mut send, recv) = conn.open_bi().await?;
+            // First connect from a new device: BRAMBLE_PAIR_TOKEN from `brambled pair-qr`.
+            if let Ok(token) = std::env::var("BRAMBLE_PAIR_TOKEN") {
+                bramble_proto::write_msg(&mut send, &ClientMsg::Pair { token, name: "cli".into() }).await?;
+            }
             // Keep the endpoint and connection alive for the whole process.
             std::mem::forget((ep, conn));
             Ok((Box::new(recv), Box::new(send), None))

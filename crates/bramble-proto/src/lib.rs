@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// ALPN for the QUIC (iroh) transport. The stream carries the same frames as the unix socket.
 pub const ALPN: &[u8] = b"bramble/1";
 
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -277,6 +277,15 @@ pub enum ClientMsg {
     },
     LspStop {
         id: u32,
+    },
+    // ---- v13
+    /// QUIC only, and only as the very first frame from a device that is
+    /// not paired yet: the one-time token from `brambled pair-qr` pairs it
+    /// (as `name`), then the connection carries on as usual (Hello next).
+    /// A bad or expired token closes the connection.
+    Pair {
+        token: String,
+        name: String,
     },
     // ---- v12: lead/worker messaging (tmux is the bus)
     /// Type `text` into tmux session `name` as a prompt (bracketed paste +
