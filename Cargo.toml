@@ -9,6 +9,7 @@ version = "0.1.0"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+iroh = "1.5"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }
 anyhow = "1"

@@ -25,6 +25,26 @@ use tokio::sync::mpsc;
 type Rd = Box<dyn AsyncRead + Unpin + Send>;
 type Wr = Box<dyn AsyncWrite + Unpin + Send>;
 
+fn device_key() -> Result<iroh::SecretKey> {
+    let dir = std::path::PathBuf::from(std::env::var("HOME")?).join(".config/bramble");
+    let p = dir.join("device.key");
+    if let Ok(b) = std::fs::read(&p) {
+        let b: [u8; 32] = b.as_slice().try_into().context("bad device.key")?;
+        return Ok(iroh::SecretKey::from_bytes(&b));
+    }
+    std::fs::create_dir_all(&dir)?;
+    let k = iroh::SecretKey::generate();
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&p)?
+        .write_all(&k.to_bytes())?;
+    Ok(k)
+}
+
 async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Child>)> {
     match ssh {
         Some(host) => {
@@ -46,6 +66,25 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
             let r = child.stdout.take().unwrap();
             let w = child.stdin.take().unwrap();
             Ok((Box::new(r), Box::new(w), Some(child)))
+        }
+        // BRAMBLE_QUIC=<server endpoint id>: dial over iroh QUIC with this
+        // device's key (~/.config/bramble/device.key; pair its id on the VM).
+        None if std::env::var("BRAMBLE_QUIC").is_ok() => {
+            let server: iroh::EndpointId = std::env::var("BRAMBLE_QUIC")?
+                .parse()
+                .context("BRAMBLE_QUIC")?;
+            let ep = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+                .secret_key(device_key()?)
+                .bind()
+                .await?;
+            let conn = ep
+                .connect(server, bramble_proto::ALPN)
+                .await
+                .context("quic connect")?;
+            let (send, recv) = conn.open_bi().await?;
+            // Keep the endpoint and connection alive for the whole process.
+            std::mem::forget((ep, conn));
+            Ok((Box::new(recv), Box::new(send), None))
         }
         None => {
             let path = std::env::var("BRAMBLE_SOCKET")
@@ -72,6 +111,11 @@ async fn main() -> Result<()> {
     if args.first().map(|s| s.as_str()) == Some("--ssh") {
         args.remove(0);
         ssh = Some(args.remove(0));
+    }
+    // device-id: this device's QUIC id, to pair on the VM with `brambled pair <id>`.
+    if args.first().map(|s| s.as_str()) == Some("device-id") {
+        println!("{}", device_key()?.public());
+        return Ok(());
     }
     let (mut r, mut w, _child) = connect(ssh.as_deref()).await?;
     write_msg(

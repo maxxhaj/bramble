@@ -11,5 +11,6 @@ path = "src/main.rs"
 [dependencies]
 bramble-proto.workspace = true
 anyhow.workspace = true
+iroh.workspace = true
 tokio.workspace = true
 crossterm = "0.29"

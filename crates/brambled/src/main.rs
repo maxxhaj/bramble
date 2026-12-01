@@ -8,6 +8,7 @@ mod gitops;
 mod lsp;
 mod objects;
 mod power;
+mod quic;
 mod session;
 mod sys;
 mod tasks;
@@ -76,8 +77,28 @@ async fn main() -> Result<()> {
     match arg.as_str() {
         "serve" => serve().await,
         "bridge" => bridge().await,
+        // QUIC identity: print this server's endpoint id / list or pair devices.
+        "id" => {
+            println!("{}", quic::server_id()?);
+            Ok(())
+        }
+        "devices" => {
+            for (id, name) in quic::devices() {
+                println!("{id} {name}");
+            }
+            Ok(())
+        }
+        "pair" => {
+            let a: Vec<String> = std::env::args().skip(2).collect();
+            let Some(id) = a.first() else {
+                anyhow::bail!("usage: brambled pair <device-endpoint-id> [name]")
+            };
+            quic::pair(id, &a[1..].join(" "))?;
+            println!("paired {id}");
+            Ok(())
+        }
         _ => {
-            eprintln!("usage: brambled serve | bridge");
+            eprintln!("usage: brambled serve | bridge | id | devices | pair <id> [name]");
             std::process::exit(2);
         }
     }
@@ -140,6 +161,14 @@ async fn serve() -> Result<()> {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move { objects::run(hub, events).await });
     }
+    if std::env::var("BRAMBLE_QUIC").as_deref() != Ok("0") {
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(async move {
+            if let Err(e) = quic::run(hub, events).await {
+                eprintln!("quic disabled: {e:#}");
+            }
+        });
+    }
     loop {
         let (stream, _) = listener.accept().await?;
         let (r, w) = stream.into_split();
@@ -153,7 +182,7 @@ async fn serve() -> Result<()> {
 }
 
 /// Serve one client over any byte stream (unix socket now, QUIC later).
-async fn client<R, W>(
+pub(crate) async fn client<R, W>(
     hub: Arc<Hub>,
     events: broadcast::Sender<ServerMsg>,
     mut r: R,

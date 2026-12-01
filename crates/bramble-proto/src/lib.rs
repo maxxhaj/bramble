@@ -9,6 +9,9 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+/// ALPN for the QUIC (iroh) transport. The stream carries the same frames as the unix socket.
+pub const ALPN: &[u8] = b"bramble/1";
+
 pub const VERSION: u16 = 10;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
