@@ -17,6 +17,7 @@ mod session;
 mod sys;
 mod tasks;
 mod tmux;
+mod worktrees;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -341,6 +342,8 @@ where
     let mut lsps: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
     // v15 log tails: id -> follower task, aborted on TailStop or disconnect.
     let mut tails: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
+    // v20: worktree watcher for this client (Worktrees{repo:""}), aborted on disconnect.
+    let mut wt_watch: Option<tokio::task::JoinHandle<()>> = None;
     // v9 Exec: id -> process group, so ExecKill can stop it.
     let execs: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let event_fwd = tokio::spawn(async move {
@@ -357,6 +360,9 @@ where
                 continue;
             }
             if matches!(m, ServerMsg::Clip { .. }) && ver_fwd.load(Ordering::Relaxed) < 15 {
+                continue;
+            }
+            if matches!(m, ServerMsg::Worktrees { .. }) && ver_fwd.load(Ordering::Relaxed) < 20 {
                 continue;
             }
             if matches!(m, ServerMsg::State { .. }) && ver_fwd.load(Ordering::Relaxed) < 19 {
@@ -982,6 +988,74 @@ where
                         Err(e) => tx.send(ServerMsg::Error(format!("state: {e:#}"))).await?,
                     }
                 }
+                ClientMsg::KillTmux { name } => {
+                    let n = name.clone();
+                    let r = tokio::task::spawn_blocking(move || tmux::kill(&n)).await?;
+                    let (ok, msg) = match r { Ok(()) => (true, String::new()), Err(e) => (false, format!("{e:#}")) };
+                    if ok {
+                        let t = tokio::task::spawn_blocking(tmux::list).await?;
+                        *hub.world.tmux.lock() = t.clone();
+                        let _ = events.send(ServerMsg::Tmux(t));
+                    }
+                    tx.send(ServerMsg::TmuxDone { name, ok, msg }).await?;
+                }
+                ClientMsg::RenameTmux { name, to } => {
+                    let n = name.clone();
+                    let r = tokio::task::spawn_blocking(move || tmux::rename(&n, &to)).await?;
+                    let (ok, msg) = match r { Ok(new) => (true, new), Err(e) => (false, format!("{e:#}")) };
+                    if ok {
+                        let t = tokio::task::spawn_blocking(tmux::list).await?;
+                        *hub.world.tmux.lock() = t.clone();
+                        let _ = events.send(ServerMsg::Tmux(t));
+                    }
+                    tx.send(ServerMsg::TmuxDone { name, ok, msg }).await?;
+                }
+                ClientMsg::Worktrees { repo } => {
+                    if repo.is_empty() {
+                        let repos = tokio::task::spawn_blocking(worktrees::all).await?;
+                        tx.send(ServerMsg::Worktrees { all: true, repos: repos.clone() }).await?;
+                        // Keep this client current: re-scan every 10 s, send on change.
+                        if wt_watch.is_none() {
+                            let tx2 = tx.clone();
+                            wt_watch = Some(tokio::spawn(async move {
+                                let mut last = repos;
+                                loop {
+                                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                                    let Ok(now) = tokio::task::spawn_blocking(worktrees::all).await else { break };
+                                    if now != last {
+                                        if tx2.send(ServerMsg::Worktrees { all: true, repos: now.clone() }).await.is_err() {
+                                            break;
+                                        }
+                                        last = now;
+                                    }
+                                }
+                            }));
+                        }
+                    } else {
+                        let r = tokio::task::spawn_blocking(move || worktrees::root(&repo).and_then(|p| worktrees::list(&p))).await?;
+                        match r {
+                            Ok(t) => tx.send(ServerMsg::Worktrees { all: false, repos: vec![t] }).await?,
+                            Err(e) => tx.send(ServerMsg::Error(format!("worktrees: {e:#}"))).await?,
+                        }
+                    }
+                }
+                ClientMsg::WorktreeAdd { repo, name, base } => {
+                    let rp = repo.clone();
+                    let r = tokio::task::spawn_blocking(move || worktrees::add(&rp, &name, &base)).await?;
+                    let (ok, path, msg) = match r { Ok(p) => (true, p, String::new()), Err(e) => (false, String::new(), format!("{e:#}")) };
+                    tx.send(ServerMsg::WorktreeDone { repo, path, ok, msg }).await?;
+                }
+                ClientMsg::WorktreeRemove { repo, path, force } => {
+                    let (rp, pp) = (repo.clone(), path.clone());
+                    let r = tokio::task::spawn_blocking(move || worktrees::remove(&rp, &pp, force)).await?;
+                    let (ok, msg) = match r { Ok(m) => (true, m), Err(e) => (false, format!("{e:#}")) };
+                    if ok {
+                        let t = tokio::task::spawn_blocking(tmux::list).await?;
+                        *hub.world.tmux.lock() = t.clone();
+                        let _ = events.send(ServerMsg::Tmux(t));
+                    }
+                    tx.send(ServerMsg::WorktreeDone { repo, path, ok, msg }).await?;
+                }
                 ClientMsg::GetState { key, shared } => {
                     let (k, dev) = (key.clone(), device.clone());
                     match tokio::task::spawn_blocking(move || apps::state_get(&k, shared, &dev)).await? {
@@ -1171,6 +1245,9 @@ where
     // Leaving gives up every terminal size this client owned.
     hub.size_owner.lock().retain(|_, (id, _)| *id != me);
     for (_, h) in tails {
+        h.abort();
+    }
+    if let Some(h) = wt_watch {
         h.abort();
     }
     event_fwd.abort();

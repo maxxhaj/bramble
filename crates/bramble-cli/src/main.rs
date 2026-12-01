@@ -575,6 +575,60 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // tkill NAME | rename NAME TO     tmux session (v20)
+        "tkill" | "rename" => {
+            let name = args.get(1).cloned().unwrap_or_default();
+            if args[0] == "tkill" {
+                write_msg(&mut w, &ClientMsg::KillTmux { name }).await?;
+            } else {
+                write_msg(&mut w, &ClientMsg::RenameTmux { name, to: args.get(2).cloned().unwrap_or_default() }).await?;
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::TmuxDone { ok, msg, .. }) => {
+                        if !ok { bail!("{msg}") }
+                        println!("ok {msg}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // wt [REPO] | wt add REPO NAME [BASE] | wt rm REPO PATH [force] | wt watch   (v20)
+        "wt" => {
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let watch = a(1) == "watch";
+            match a(1).as_str() {
+                "add" => write_msg(&mut w, &ClientMsg::WorktreeAdd { repo: a(2), name: a(3), base: a(4) }).await?,
+                "rm" => write_msg(&mut w, &ClientMsg::WorktreeRemove { repo: a(2), path: a(3), force: a(4) == "force" }).await?,
+                "watch" => write_msg(&mut w, &ClientMsg::Worktrees { repo: String::new() }).await?,
+                _ => write_msg(&mut w, &ClientMsg::Worktrees { repo: a(1) }).await?,
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Worktrees { repos, .. }) => {
+                        for rt in repos {
+                            println!("{}", rt.root);
+                            for t in rt.worktrees {
+                                println!("  {}{} [{}] {}", if t.main { "*" } else { " " }, t.path, t.branch, &t.head[..t.head.len().min(8)]);
+                            }
+                        }
+                        if !watch { return Ok(()); }
+                        println!("--");
+                    }
+                    Some(ServerMsg::WorktreeDone { ok, path, msg, .. }) => {
+                        if !ok { bail!("{msg}") }
+                        println!("ok {path} {msg}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "tmux" => loop {
             match read_msg(&mut r).await? {
                 Some(ServerMsg::Tmux(v)) => {

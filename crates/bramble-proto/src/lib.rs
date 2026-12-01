@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -438,6 +438,38 @@ pub enum ClientMsg {
         key: String,
         shared: bool,
     },
+    // ---- v20: workspace management (Orca model)
+    /// Kill a tmux session by exact name. Reply: TmuxDone; Tmux is rebroadcast.
+    KillTmux {
+        name: String,
+    },
+    /// Rename (`to` is cleaned to [A-Za-z0-9_-]; refused if taken).
+    /// Reply: TmuxDone; Tmux is rebroadcast.
+    RenameTmux {
+        name: String,
+        to: String,
+    },
+    /// Git repos and their worktrees. `repo` empty = every repo under ~/work
+    /// (depth ≤ 2); the client is then subscribed and gets a fresh
+    /// `Worktrees` whenever any of it changes (checked every 10 s).
+    Worktrees {
+        repo: String,
+    },
+    /// `git worktree add -b bramble/NAME ~/work/.wt/REPO/NAME BASE`
+    /// (`base` empty = the repo's HEAD). Reply: WorktreeDone.
+    WorktreeAdd {
+        repo: String,
+        name: String,
+        base: String,
+    },
+    /// Kill tmux sessions whose cwd is inside it, `git worktree remove`
+    /// (`force` drops uncommitted changes), then `git branch -d` (keeps an
+    /// unmerged branch). Never the main worktree. Reply: WorktreeDone.
+    WorktreeRemove {
+        repo: String,
+        path: String,
+        force: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -717,6 +749,44 @@ pub enum ServerMsg {
         /// Device that last wrote it.
         from: String,
     },
+    // ---- v20
+    TmuxDone {
+        name: String,
+        ok: bool,
+        msg: String,
+    },
+    /// Repos with their worktrees. A full list after `Worktrees{repo:""}` and
+    /// on changes (`all: true`); one repo after a single-repo ask or an
+    /// add/remove (`all: false`: merge by `root`).
+    Worktrees {
+        all: bool,
+        repos: Vec<RepoTrees>,
+    },
+    WorktreeDone {
+        repo: String,
+        path: String,
+        ok: bool,
+        msg: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RepoTrees {
+    /// Main worktree path.
+    pub root: String,
+    pub worktrees: Vec<Worktree>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Worktree {
+    pub path: String,
+    /// Short branch name; empty when detached.
+    pub branch: String,
+    pub head: String,
+    pub main: bool,
+    pub locked: bool,
+    /// Its folder is gone (`git worktree prune` would drop it).
+    pub prunable: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1387,6 +1457,7 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::Jupyter { path: String::new() }), 62);
         assert_eq!(idx(&ClientMsg::PrAct { repo: String::new(), number: 0, action: PrAction::Close }), 65);
         assert_eq!(idx(&ClientMsg::GetState { key: String::new(), shared: false }), 68);
+        assert_eq!(idx(&ClientMsg::WorktreeRemove { repo: String::new(), path: String::new(), force: false }), 73);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }

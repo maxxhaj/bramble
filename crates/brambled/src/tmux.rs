@@ -188,3 +188,50 @@ mod tests {
         assert!(!super::exists("bramble-no-such-session-xyz"));
     }
 }
+
+/// v20: kill one session by exact name.
+pub fn kill(name: &str) -> anyhow::Result<()> {
+    if !exists(name) {
+        anyhow::bail!("no session {name}");
+    }
+    let out = Command::new("tmux").env_remove("TMUX").args(["kill-session", "-t", &format!("={name}")]).output()?;
+    if !out.status.success() {
+        anyhow::bail!("tmux kill-session: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+/// v20: rename; `to` is cleaned like `create` names. Returns the new name.
+pub fn rename(name: &str, to: &str) -> anyhow::Result<String> {
+    let to: String = to.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "-_".contains(c) { c } else { '-' }).collect();
+    if to.is_empty() {
+        anyhow::bail!("empty name");
+    }
+    if !exists(name) {
+        anyhow::bail!("no session {name}");
+    }
+    if exists(&to) {
+        anyhow::bail!("{to} is taken");
+    }
+    let out = Command::new("tmux").env_remove("TMUX").args(["rename-session", "-t", &format!("={name}"), &to]).output()?;
+    if !out.status.success() {
+        anyhow::bail!("tmux rename-session: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(to)
+}
+
+/// v20: kill every session whose active pane's cwd is `dir` or inside it.
+pub fn kill_under(dir: &str) -> Vec<String> {
+    let dir = dir.trim_end_matches('/');
+    let mut killed = vec![];
+    let Some(out) = tmux(&["list-sessions", "-F", "#{session_name}\t#{pane_current_path}"]) else { return killed };
+    for l in out.lines() {
+        let Some((n, p)) = l.split_once('\t') else { continue };
+        if p == dir || p.starts_with(&format!("{dir}/")) {
+            if kill(n).is_ok() {
+                killed.push(n.to_string());
+            }
+        }
+    }
+    killed
+}
