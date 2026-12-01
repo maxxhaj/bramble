@@ -14,6 +14,7 @@ pub enum Mode {
     Work,
     Git,
     Web,
+    Logs,
     Procs,
     Units,
     Files,
@@ -122,6 +123,9 @@ fn parent(dir: &str) -> String {
 
 impl Brambler {
     pub(crate) fn set_mode(&mut self, m: Mode) {
+        if self.mode == Mode::Logs && m != Mode::Logs {
+            self.logs_stop();
+        }
         if self.mode == m {
             return;
         }
@@ -204,7 +208,7 @@ impl Brambler {
                     self.sys.list_scroll.scroll_to_item(i);
                 }
             }
-            Mode::Work | Mode::Git | Mode::Web => {}
+            Mode::Work | Mode::Git | Mode::Web | Mode::Logs => {}
         }
     }
 
@@ -321,7 +325,7 @@ impl Brambler {
         let m = &k.modifiers;
         let key = k.key.as_str();
         // Git and Preview are typed into: only escape belongs to the screen
-        if matches!(self.mode, Mode::Git | Mode::Web) {
+        if matches!(self.mode, Mode::Git | Mode::Web | Mode::Logs) {
             if key == "escape" {
                 self.set_mode(Mode::Work);
                 return true;
@@ -632,13 +636,18 @@ impl Brambler {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(div().flex_none().h(px(26.)).px(px(16.)).flex().items_center().border_b_1().border_color(rgb(LINE)).child(small_caps("Journal", FAINT)).child(div().ml(px(10.)).text_color(rgb(MUTED)).child(jt)))
+                            .child(div().flex_none().h(px(26.)).px(px(16.)).flex().items_center().border_b_1().border_color(rgb(LINE)).child(small_caps("Journal", FAINT)).child(div().ml(px(10.)).flex_1().min_w_0().truncate().text_color(rgb(MUTED)).child(jt)).children(self.sys.unit_sel.clone().map(|(name, system)| {
+                                keycap("u-logs", "logs".into(), None, false, false).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_logs(format!("{}:{name}", if system { "system" } else { "unit" }));
+                                    cx.notify();
+                                }))
+                            })))
                             .child(div().id("journal").flex_1().min_h_0().overflow_scroll().child(journal)),
                     ),
             )
     }
 
-    pub(crate) fn files_view(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn files_view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (path, entries) = match &self.sys.dir {
             Some((p, e)) => (p.clone(), e.clone()),
             None => (String::new(), Vec::new()),
@@ -705,7 +714,26 @@ impl Brambler {
                         .border_b_1()
                         .border_color(rgb(LINE))
                         .child(div().flex().gap(px(10.)).child(div().text_color(rgb(FG)).child(f.path.replace("/home/herd", "~"))).child(div().text_color(rgb(FAINT)).child(format!("{} · {}", size(f.size), age(f.mtime)))))
-                        .child(if editing {
+                        .child(div().flex().gap(px(8.)).children((!editing).then(|| {
+                            let (get, tail, nb) = (f.path.clone(), f.path.clone(), f.path.clone());
+                            let mut row = div().flex().gap(px(8.)).child(keycap("f-get", "download".into(), None, false, false).on_click(cx.listener(move |this, _, _, cx| {
+                                this.download(get.clone());
+                                cx.notify();
+                            })));
+                            if !f.binary {
+                                row = row.child(keycap("f-tail", "logs".into(), None, false, false).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_logs(tail.clone());
+                                    cx.notify();
+                                })));
+                            }
+                            if f.path.ends_with(".ipynb") {
+                                row = row.child(keycap("f-nb", "jupyter".into(), None, false, false).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_jupyter(nb.clone());
+                                    cx.notify();
+                                })));
+                            }
+                            row
+                        })).child(if editing {
                             div()
                                 .flex()
                                 .gap(px(8.))
@@ -723,7 +751,7 @@ impl Brambler {
                                 this.start_edit(window, cx);
                                 cx.notify();
                             })))
-                        }),
+                        })),
                 );
                 if let Some(ed) = ed {
                     right = right.child(div().flex_1().min_h_0().p(px(8.)).font_family(MONO).text_size(px(12.5)).child(Editor::new(ed).h_full()));
@@ -750,12 +778,18 @@ impl Brambler {
         }
         let crumbs = path.replace("/home/herd", "~");
         div()
+            .id("files-drop")
+            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(alpha(ACCENT, 0.08)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.upload(paths.paths());
+                cx.notify();
+            }))
             .size_full()
             .flex()
             .flex_col()
             .font_family(MONO)
             .text_size(px(12.))
-            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "up/down select   enter/-> open   bksp/left up   ~ home   e edit"))
+            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "enter open   bksp up   e edit   drop a file to upload"))
             .child(
                 div()
                     .flex_1()

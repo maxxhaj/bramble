@@ -2,6 +2,7 @@
 //! (brambled); this app draws the runs and tasks it is sent, natively, and
 //! sends your words and decisions back.
 
+mod apps;
 mod boot;
 mod brand;
 mod cc;
@@ -109,6 +110,12 @@ struct Brambler {
     git: git::Git,
     commit_input: Entity<gpui_kit::component::input::InputState>,
     web: web::Web,
+    transfers: std::collections::VecDeque<apps::Transfer>,
+    /// A dropped file that would replace one on the VM, waiting for a second drop.
+    replace_armed: Option<String>,
+    /// Clipboard text from another device, and its name.
+    clip_offer: Option<(String, String)>,
+    logs: apps::Logs,
     /// Lead/worker messages by team, and the strip that shows them.
     team_msgs: HashMap<String, Vec<bramble_proto::TeamMessage>>,
     team_input: Entity<gpui_kit::component::input::InputState>,
@@ -241,6 +248,19 @@ impl Brambler {
             }
         })
         .detach();
+        let log_filter = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("filter (regex)"));
+        cx.subscribe_in(&log_filter, window, |_: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| cx.notify()).detach();
+        let log_source = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("file or unit:NAME"));
+        cx.subscribe_in(&log_source, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let source = st.read(cx).value().trim().to_string();
+                if !source.is_empty() {
+                    this.open_logs(source);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         dark_theme(cx);
         let mut s = Self {
             host,
@@ -293,6 +313,10 @@ impl Brambler {
             git: git::Git::default(),
             commit_input,
             web: web::Web::new(address),
+            transfers: Default::default(),
+            replace_armed: None,
+            clip_offer: None,
+            logs: apps::Logs::new(log_filter, log_source),
             team_msgs: HashMap::new(),
             team_input,
             team_to: None,
@@ -344,6 +368,7 @@ impl Brambler {
             Some("files") => s.set_mode(sys::Mode::Files),
             Some("git") => s.set_mode(sys::Mode::Git),
             Some("web") => s.set_mode(sys::Mode::Web),
+            Some("logs") => s.open_logs("system:".into()),
             _ => {}
         }
         // --preview=PORT opens the preview on a VM port
@@ -380,6 +405,11 @@ impl Brambler {
                 Event::Connected => "connected".to_string(),
                 Event::Lost(e) => format!("lost: {e}"),
                 Event::Msg(ServerMsg::Artifacts { items, .. }) => format!("Artifacts: {} files", items.len()),
+                // tokens, clipboard text and file contents stay out of logs
+                Event::Msg(ServerMsg::Jupyter { port, .. }) => format!("Jupyter on :{port}"),
+                Event::Msg(ServerMsg::Clip { from, .. }) => format!("Clip from {from}"),
+                Event::Msg(ServerMsg::Chunk { offset, data, .. }) => format!("Chunk at {offset}, {} bytes", data.len()),
+                Event::Msg(ServerMsg::TailLines { lines, .. }) => format!("TailLines: {}", lines.len()),
                 Event::Msg(m) => format!("{:?}", m).chars().take(if std::env::var("BRAMBLER_LOG").as_deref() == Ok("full") { 4000 } else { 60 }).collect(),
             };
             eprintln!("[brambler] {what}");
@@ -426,6 +456,12 @@ impl Brambler {
                     self.send(ClientMsg::ListDir { path: p });
                 }
                 self.open_needed();
+                while !self.transfers.is_empty() {
+                    self.end_transfer(Err("the link dropped; try again".into()));
+                }
+                if self.mode == sys::Mode::Logs {
+                    self.logs_start();
+                }
             }
             Event::Via(v) => self.via = v,
             Event::Lost(e) => {
@@ -576,7 +612,12 @@ impl Brambler {
                 }
                 ServerMsg::Error(e) => {
                     self.event(view::RED, e.clone());
-                    self.say(true, e)
+                    // ponytail: errors carry no id; one that arrives mid-transfer is taken to be its
+                    if self.transfers.is_empty() {
+                        self.say(true, e)
+                    } else {
+                        self.end_transfer(Err(e))
+                    }
                 }
                 ServerMsg::Done { what } => {
                     self.say(false, what);
@@ -603,6 +644,20 @@ impl Brambler {
                     let text = String::from_utf8_lossy(&data).into_owned();
                     self.sys.file = Some(sys::OpenFile { path, text, size, mtime, truncated, binary });
                 }
+                ServerMsg::Chunk { path, offset, data, size, eof } => self.on_chunk(path, offset, data, size, eof),
+                ServerMsg::ChunkAck { path, received } => self.on_chunk_ack(&path, received),
+                ServerMsg::Clip { text, from } => {
+                    if from != transport::device_name() {
+                        self.clip_offer = Some((text, from));
+                    }
+                }
+                ServerMsg::TailLines { id, lines } => self.on_tail(id, lines),
+                ServerMsg::TailEnd { id, error } => self.on_tail_end(id, error),
+                ServerMsg::Jupyter { url, .. } => match apps::loopback_target(&url) {
+                    Some(target) => self.web.jump = Some(target),
+                    None => self.say(true, "the VM sent a JupyterLab address this app does not understand".into()),
+                },
+                ServerMsg::Wrote { path, .. } if self.on_uploaded(&path) => {}
                 ServerMsg::Wrote { path, mtime } => {
                     if let Some(f) = self.sys.file.as_mut().filter(|f| f.path == path) {
                         f.mtime = mtime;
@@ -787,6 +842,12 @@ impl Brambler {
             cx.notify();
             return;
         }
+        if m.platform && m.shift && k.key == "c" {
+            self.send_clipboard(cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if m.platform && !m.shift {
             let to = match k.key.as_str() {
                 "j" => Some(sys::Mode::Work),
@@ -815,7 +876,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address].iter().any(|i| i.focus_handle(cx).is_focused(window)) || self.composer.focus_handle(cx).is_focused(window);
+        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter].iter().any(|i| i.focus_handle(cx).is_focused(window)) || self.composer.focus_handle(cx).is_focused(window);
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {

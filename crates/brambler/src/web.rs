@@ -22,6 +22,8 @@ pub struct Web {
     /// A port whose tunnel is opening for this screen, and the path to show on it.
     pub waiting: Option<u16>,
     pub path: String,
+    /// A page the VM asked us to show (JupyterLab), picked up after the event.
+    pub jump: Option<(u16, String)>,
     /// Recent viewable files on the VM, and the URL they are served under.
     pub files: Option<(String, Vec<Artifact>)>,
     building: bool,
@@ -29,7 +31,7 @@ pub struct Web {
 
 impl Web {
     pub fn new(address: Entity<InputState>) -> Self {
-        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), files: None, building: false }
+        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), jump: None, files: None, building: false }
     }
 }
 
@@ -118,6 +120,9 @@ impl Brambler {
 
     /// A preview asked for before the link was up starts once it is.
     pub(crate) fn start_waiting_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some((port, path)) = self.web.jump.take() {
+            self.preview_port(port, path, cx);
+        }
         if self.conn == crate::Conn::Online {
             if let Some(p) = self.web.waiting.filter(|p| !self.tunnels.contains_key(p)) {
                 self.toggle_tunnel(p, cx);
@@ -201,7 +206,21 @@ impl Brambler {
                                 cx.notify();
                             }))
                             .child(div().truncate().text_size(px(11.)).text_color(rgb(if on { FG } else { MUTED })).child(name))
-                            .child(div().truncate().text_size(px(9.5)).text_color(rgb(FAINT)).child(format!("{}  ·  {}  ·  {ago}", a.kind, a.project))),
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(8.))
+                                    .text_size(px(9.5))
+                                    .child(div().min_w_0().truncate().text_color(rgb(FAINT)).child(format!("{}  ·  {}  ·  {ago}", a.kind, a.project)))
+                                    .children((a.kind == "notebook").then(|| {
+                                        let full = format!("~/work/{}", a.rel);
+                                        div().id(ElementId::Name(format!("w-j{i}").into())).flex_none().text_color(rgb(ACCENT)).child("jupyter").on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.open_jupyter(full.clone());
+                                            cx.notify();
+                                        }))
+                                    })),
+                            ),
                     );
                 }
             }

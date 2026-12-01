@@ -147,6 +147,7 @@ impl Brambler {
             Mode::Work => self.right(cx).into_any_element(),
             Mode::Git => self.git_view(cx).into_any_element(),
             Mode::Web => self.web_view(cx).into_any_element(),
+            Mode::Logs => self.logs_view(cx).into_any_element(),
             Mode::Procs => self.procs_view(cx).into_any_element(),
             Mode::Units => self.units_view(cx).into_any_element(),
             Mode::Files => self.files_view(cx).into_any_element(),
@@ -161,6 +162,7 @@ impl Brambler {
                         Mode::Work => "body-work",
                         Mode::Git => "body-git",
                         Mode::Web => "body-web",
+                        Mode::Logs => "body-logs",
                         Mode::Procs => "body-procs",
                         Mode::Units => "body-units",
                         Mode::Files => "body-files",
@@ -178,6 +180,7 @@ impl Brambler {
                             Mode::Work => "live",
                             Mode::Git => "git",
                             Mode::Web => "web",
+                            Mode::Logs => "units",
                             Mode::Procs => "procs",
                             Mode::Units => "units",
                             Mode::Files => "files",
@@ -248,6 +251,12 @@ impl Brambler {
                     .child(text),
             );
         }
+        if let Some(strip) = self.transfer_strip(cx) {
+            root = root.child(strip);
+        }
+        if let Some(offer) = self.clip_toast(cx) {
+            root = root.child(offer);
+        }
         if self.palette.is_some() {
             root = root.child(self.palette_view(cx));
         }
@@ -265,6 +274,7 @@ impl Brambler {
             (Mode::Work, _) => "live",
             (Mode::Git, _) => "git",
             (Mode::Web, _) => "preview",
+            (Mode::Logs, _) => "logs",
             (Mode::Procs, _) => "processes",
             (Mode::Units, _) => "services",
             (Mode::Files, _) => "files",

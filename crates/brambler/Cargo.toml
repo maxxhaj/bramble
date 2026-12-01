@@ -18,4 +18,5 @@ futures = "0.3"
 # the preview browser (WebKit); "inspector" turns the Web Inspector on in release builds
 gpui-webview = { version = "0.12", features = ["inspector"] }
 wry = "0.57.3"
+regex = "1" # the log filter
 iroh.workspace = true

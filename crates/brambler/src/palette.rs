@@ -30,6 +30,8 @@ pub enum Act {
     Git(usize),
     Run(String),
     File(String),
+    Logs,
+    SendClipboard,
 }
 
 /// How well `q` matches `text` as a subsequence: lower is better, None is no match.
@@ -83,6 +85,8 @@ impl Brambler {
             ("globe", "Preview".into(), "browse a dev server on the VM".into(), Act::Mode(Mode::Web)),
             ("cpu", "Processes".into(), "signal and inspect".into(), Act::Mode(Mode::Procs)),
             ("server-cog", "Services".into(), "systemd units and journal".into(), Act::Mode(Mode::Units)),
+            ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
+            ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
         ];
         for t in &self.tmux {
@@ -95,7 +99,7 @@ impl Brambler {
             }
         }
         if q.is_empty() {
-            all.truncate(15);
+            all.truncate(17);
             return all;
         }
         let mut scored: Vec<_> = all.into_iter().filter_map(|it| fuzzy(q, &format!("{} {}", it.1, it.2)).map(|s| (fuzzy(q, &it.1).map_or(s + 100, |t| t), it))).collect();
@@ -134,7 +138,7 @@ impl Brambler {
         }
     }
 
-    fn palette_run(&mut self, act: Act) {
+    fn palette_run(&mut self, act: Act, cx: &mut Context<Self>) {
         self.palette = None;
         match act {
             Act::Home => {
@@ -165,6 +169,8 @@ impl Brambler {
                 self.run_command(cmd);
             }
             Act::File(path) => self.show_file(path),
+            Act::Logs => self.open_logs("system:".into()),
+            Act::SendClipboard => self.send_clipboard(cx),
         }
     }
 
@@ -180,7 +186,7 @@ impl Brambler {
             "enter" => {
                 let sel = p.sel;
                 if let Some(item) = self.palette_items().into_iter().nth(sel) {
-                    self.palette_run(item.3);
+                    self.palette_run(item.3, cx);
                 }
             }
             "backspace" => {
@@ -226,7 +232,7 @@ impl Brambler {
                     .bg(if on { alpha(ACCENT, 0.18) } else { alpha(BG, 0.0) })
                     .hover(|d| d.bg(rgb(PANEL_HI)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.palette_run(act.clone());
+                        this.palette_run(act.clone(), cx);
                         cx.notify();
                     }))
                     .child(icon(ic, 14., if on { ACCENT } else { MUTED }))

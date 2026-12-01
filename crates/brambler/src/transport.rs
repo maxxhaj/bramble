@@ -118,6 +118,11 @@ async fn serve(l: std::net::TcpListener, ep: iroh::Endpoint, server: iroh::Endpo
     }
 }
 
+/// How this Mac names itself to the server.
+pub fn device_name() -> String {
+    std::env::var("HOSTNAME").unwrap_or_else(|_| "laptop".into())
+}
+
 /// QUIC state that lives as long as the app: one endpoint, one cached server id.
 #[derive(Default)]
 struct Quic {
@@ -251,7 +256,7 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin,
 {
-    let device = std::env::var("HOSTNAME").unwrap_or_else(|_| "laptop".into());
+    let device = device_name();
     write_msg(&mut w, &ClientMsg::Hello { version: VERSION, device, kind: DeviceKind::Desktop }).await?;
     let ui2 = ui.clone();
     let mut reader = tokio::spawn(async move {
