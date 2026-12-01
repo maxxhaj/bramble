@@ -11313,7 +11313,7 @@
   "State": {
    "key": "ws.last",
    "shared": true,
-   "data": "{\"panes\": [\"herd-vm\"], \"focus\": \"herd-vm\"}",
+   "data": "{\"panes\": [\"herd-vm-claude\"], \"focus\": \"herd-vm-claude\"}",
    "from": "mac"
   }
  },
