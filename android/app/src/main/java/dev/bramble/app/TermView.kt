@@ -1,0 +1,242 @@
+package dev.bramble.app
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.InputType
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/**
+ * Draws Link.term and sends keys. A plain View (like Termux) because the IME
+ * needs a raw InputConnection: no autocorrect, every key goes straight out.
+ */
+class TermView(ctx: Context) : View(ctx) {
+    private val prefs = ctx.getSharedPreferences("bramble", 0)
+    private var fontPx = prefs.getFloat("font", 13f * resources.displayMetrics.scaledDensity)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
+    private val bold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val bgPaint = Paint()
+    private var cw = 0f
+    private var ch = 0f
+    private var ascent = 0f
+    private var sentCols = 0
+    private var sentRows = 0
+
+    /** Sticky modifiers from the key bar; cleared after the next key. */
+    var ctrl = false
+    var alt = false
+    var onMods: () -> Unit = {}
+
+    private val fg = 0xFFE6E8EB.toInt()
+    private val bg = 0xFF0E1012.toInt()
+    private val cursorColor = 0xFF7FD18B.toInt()
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        measureFont()
+    }
+
+    private fun measureFont() {
+        paint.textSize = fontPx
+        cw = paint.measureText("M")
+        val fm = paint.fontMetrics
+        ascent = -fm.ascent
+        ch = fm.descent - fm.ascent
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = sendSize()
+
+    private fun sendSize() {
+        if (width == 0 || height == 0 || Link.openSession == null) return
+        val cols = floor(width / cw).toInt().coerceIn(20, 400)
+        val rows = floor(height / ch).toInt().coerceIn(5, 200)
+        if (cols != sentCols || rows != sentRows) {
+            sentCols = cols; sentRows = rows
+            Link.resize(cols, rows)
+        }
+    }
+
+    /** Re-send our size, e.g. when a new session opens in this view. */
+    fun resync() { sentCols = 0; sentRows = 0; sendSize() }
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(bg)
+        val t = Link.term
+        for (r in 0 until t.rows) {
+            val line = t.lines.getOrNull(r) ?: continue
+            val y = r * ch
+            var col = 0
+            for (cell in line) {
+                val x = col * cw
+                val inv = cell.flags and Term.INVERSE != 0
+                var f = Term.argb(cell.fg, fg)
+                var b = Term.argb(cell.bg, bg)
+                if (inv) { val s = f; f = b; b = s }
+                val wcells = if (cell.wide) 2 else 1
+                if (b != bg) {
+                    bgPaint.color = b
+                    c.drawRect(x, y, x + cw * wcells, y + ch, bgPaint)
+                }
+                if (cell.text.isNotEmpty() && cell.text != " ") {
+                    paint.color = f
+                    paint.alpha = if (cell.flags and Term.DIM != 0) 0x99 else 0xFF
+                    paint.typeface = if (cell.flags and Term.BOLD != 0) bold else Typeface.MONOSPACE
+                    paint.textSkewX = if (cell.flags and Term.ITALIC != 0) -0.2f else 0f
+                    paint.isUnderlineText = cell.flags and Term.UNDERLINE != 0
+                    paint.isStrikeThruText = cell.flags and Term.STRIKE != 0
+                    c.drawText(cell.text, x, y + ascent, paint)
+                }
+                col++
+            }
+        }
+        if (t.curVisible && t.offset == 0 && t.rows > 0) {
+            bgPaint.color = cursorColor
+            bgPaint.alpha = 0xAA
+            c.drawRect(t.curCol * cw, t.curRow * ch, (t.curCol + 1) * cw, (t.curRow + 1) * ch, bgPaint)
+            bgPaint.alpha = 0xFF
+        }
+    }
+
+    // ---- touch: tap = keyboard, drag = scrollback (or arrows in full-screen apps), pinch = font size
+    private var scrollAcc = 0f
+    private val scale = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            fontPx = (fontPx * d.scaleFactor).coerceIn(7f * resources.displayMetrics.scaledDensity, 28f * resources.displayMetrics.scaledDensity)
+            measureFont(); invalidate()
+            return true
+        }
+        override fun onScaleEnd(d: ScaleGestureDetector) {
+            prefs.edit().putFloat("font", fontPx).apply()
+            sendSize()
+        }
+    })
+    private val gestures = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent) = true
+        override fun onSingleTapUp(e: MotionEvent): Boolean { showKeyboard(); return true }
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (scale.isInProgress) return true
+            scrollAcc += dy
+            val n = (scrollAcc / ch).toInt()
+            if (n == 0) return true
+            scrollAcc -= n * ch
+            val t = Link.term
+            if (t.altScreen) {
+                // vim/less: finger up = move down, like scrolling a page.
+                repeat(abs(n)) { send(if (n > 0) "\u001b[B" else "\u001b[A") }
+            } else {
+                val off = (t.offset - n).coerceIn(0, t.history)
+                if (off != t.offset) Link.scroll(off)
+            }
+            return true
+        }
+    })
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        scale.onTouchEvent(e)
+        gestures.onTouchEvent(e)
+        return true
+    }
+
+    fun showKeyboard() {
+        requestFocus()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    // ---- keys
+    fun send(s: String) {
+        // Typing jumps back to live output.
+        if (Link.term.offset != 0) Link.scroll(0)
+        Link.input(s.toByteArray())
+    }
+
+    /** Text from the IME or the key bar, with sticky ctrl/alt applied once. */
+    fun type(s: String) {
+        var out = s
+        if (ctrl && s.length == 1) {
+            val c = s[0].lowercaseChar()
+            out = when (c) {
+                in 'a'..'z' -> (c - 'a' + 1).toChar().toString()
+                ' ', '2', '@' -> "\u0000"
+                '[', '3' -> "\u001b"
+                '\\', '4' -> "\u001c"
+                ']', '5' -> "\u001d"
+                '/', '7', '_' -> "\u001f"
+                else -> s
+            }
+        }
+        if (alt) out = "\u001b" + out
+        if (ctrl || alt) { ctrl = false; alt = false; onMods() }
+        send(out)
+    }
+
+    override fun onCheckIsTextEditor() = true
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection {
+        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
+            EditorInfo.IME_ACTION_NONE
+        return object : BaseInputConnection(this, false) {
+            override fun commitText(text: CharSequence, pos: Int): Boolean {
+                val s = text.toString().replace('\n', '\r')
+                if (s.isNotEmpty()) type(s)
+                return true
+            }
+            override fun deleteSurroundingText(before: Int, after: Int): Boolean {
+                repeat(before.coerceAtLeast(1)) { send("\u007f") }
+                return true
+            }
+            override fun sendKeyEvent(e: KeyEvent): Boolean {
+                if (e.action == KeyEvent.ACTION_DOWN) onKeyDown(e.keyCode, e)
+                return true
+            }
+        }
+    }
+
+    override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
+        val seq = when (code) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "\r"
+            KeyEvent.KEYCODE_DEL -> "\u007f"
+            KeyEvent.KEYCODE_FORWARD_DEL -> "\u001b[3~"
+            KeyEvent.KEYCODE_TAB -> "\t"
+            KeyEvent.KEYCODE_ESCAPE -> "\u001b"
+            KeyEvent.KEYCODE_DPAD_UP -> "\u001b[A"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "\u001b[B"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "\u001b[C"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "\u001b[D"
+            KeyEvent.KEYCODE_MOVE_HOME -> "\u001b[H"
+            KeyEvent.KEYCODE_MOVE_END -> "\u001b[F"
+            KeyEvent.KEYCODE_PAGE_UP -> "\u001b[5~"
+            KeyEvent.KEYCODE_PAGE_DOWN -> "\u001b[6~"
+            KeyEvent.KEYCODE_BACK -> return super.onKeyDown(code, e)
+            else -> null
+        }
+        if (seq != null) { send(seq); return true }
+        // Hardware keyboards: ctrl+letter and printable keys.
+        val u = e.getUnicodeChar(e.metaState and KeyEvent.META_CTRL_MASK.inv())
+        if (u != 0) {
+            if (e.isCtrlPressed) ctrl = true
+            if (e.isAltPressed) alt = true
+            type(String(Character.toChars(u)))
+            return true
+        }
+        return super.onKeyDown(code, e)
+    }
+
+    @Suppress("unused")
+    private fun px(dp: Float) = (dp * resources.displayMetrics.density).roundToInt()
+}

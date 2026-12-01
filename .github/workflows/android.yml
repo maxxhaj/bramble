@@ -1,0 +1,58 @@
+# Builds the Android app (Rust core via cargo-ndk + Compose UI) and publishes
+# the signed APK as a GitHub release. Run by hand, or push a tag android-v*.
+name: android
+on:
+  workflow_dispatch:
+  push:
+    tags: ["android-v*"]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - name: NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: android }
+      - name: Rust core (libbramble_core.so)
+        run: |
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a -P 29 -o android/app/src/main/jniLibs build --release -p bramble-core
+          ls -la android/app/src/main/jniLibs/arm64-v8a
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - name: Build APK
+        working-directory: android
+        env:
+          KS_B64: ${{ secrets.BRAMBLE_KEYSTORE_B64 }}
+          BRAMBLE_KEYSTORE_PASS: ${{ secrets.BRAMBLE_KEYSTORE_PASS }}
+          BRAMBLE_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            export BRAMBLE_KEYSTORE="$RUNNER_TEMP/release.p12"
+          fi
+          export BRAMBLE_VERSION_NAME="0.1.${{ github.run_number }}"
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/bramble-$BRAMBLE_VERSION_NAME.apk"
+          echo "APK=$RUNNER_TEMP/bramble-$BRAMBLE_VERSION_NAME.apk" >> "$GITHUB_ENV"
+          echo "VER=$BRAMBLE_VERSION_NAME" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: "${{ env.APK }}" }
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="android-v$VER"
+          [ "${GITHUB_REF_TYPE}" = tag ] && tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" "$APK" --target "$GITHUB_SHA" --title "bramble android $VER" \
+            --notes "Install on the phone, then on the VM run \`brambled pair-qr\` and scan it." \
+            || gh release upload "$tag" "$APK" --clobber
