@@ -72,19 +72,19 @@ impl Screen {
     }
 }
 
-/// Theme: editorial dark, after a16z.
+/// Theme: game-dev graphite.
 pub mod theme {
-    pub const BG: u32 = 0x0b0f14;
-    pub const FG: u32 = 0xeee6e2;
-    pub const MUTED: u32 = 0xc7bda9;
-    pub const LINE: u32 = 0x252d38;
-    pub const ACCENT: u32 = 0xf7eeeb;
+    pub const BG: u32 = 0x101113;
+    pub const FG: u32 = 0xdfe2e6;
+    pub const MUTED: u32 = 0xa4aab3;
+    pub const LINE: u32 = 0x2a2e33;
+    pub const ACCENT: u32 = 0xff8a3d;
 }
 
-// Editorial dark (a16z): red/green/yellow keep their hue so diffs and errors stay readable.
+// Graphite: red/green/yellow keep their hue so diffs and errors stay readable.
 const ANSI: [u32; 16] = [
-    0x252d38, 0xf5564e, 0x8fb35a, 0xc69344, 0x5a91a3, 0xc98b6b, 0x6fb1a8, 0xe1d9c7, //
-    0x727069, 0xff7a6f, 0xaacd76, 0xe0b366, 0x7fb1c4, 0xe0a589, 0x8fd0c6, 0xf7eeeb,
+    0x2a2e33, 0xff5c5c, 0x6fdc8c, 0xf2c94c, 0x5ab0ff, 0xff9e64, 0x5fd7d7, 0xc8ccd4, //
+    0x6b717b, 0xff7b7b, 0x8ff0a8, 0xffdd6e, 0x82c4ff, 0xffb488, 0x87e8e8, 0xf2f4f7,
 ];
 
 pub fn color(c: Color, default: u32) -> Rgba {

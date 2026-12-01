@@ -17,7 +17,7 @@ fn status_of(s: AgentStatus, agent: bool) -> (u32, &'static str) {
         (AgentStatus::Working, _) => (AMBER, "working"),
         (AgentStatus::Idle, true) => (GREEN, "idle"),
         (_, true) => (GREEN, "ready"),
-        _ => (0x8f897c, "shell"),
+        _ => (0x6b717b, "shell"),
     }
 }
 
@@ -113,7 +113,7 @@ impl Brambler {
                     .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if sel { 0xffffff } else { FG })).child(name))
                     .child(div().truncate().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(sub)),
             )
-            .children(live.then(|| div().flex_none().px(px(4.)).border_1().border_color(rgb(GREEN)).font_family(DISPLAY).text_size(px(8.0)).text_color(rgb(GREEN)).child("LIVE")))
+            .children(live.then(|| div().flex_none().px(px(4.)).border_1().border_color(rgb(GREEN)).font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(GREEN)).child("LIVE")))
     }
 
     pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> Div {
@@ -128,7 +128,7 @@ impl Brambler {
                 let Some(s) = self.sessions.iter().find(|s| s.id == *id) else { continue };
                 let id = *id;
                 let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.cwd.replace("/home/herd", "~"));
-                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x8f897c, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
+                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x6b717b, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
                 continue;
             }
             let Some(t) = self.tmux.iter().find(|t| &t.name == name) else { continue };
@@ -188,7 +188,7 @@ impl Brambler {
                     }))
                     .flex()
                     .flex_col()
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(8.5)).text_color(rgb(RED)).child("NEEDS YOU"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(10.0)).text_color(rgb(RED)).child("NEEDS YOU"))
                     .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(label)),
             );
         }
@@ -265,7 +265,7 @@ impl Brambler {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x0e1319))
+            .bg(rgb(0x131518))
             .border_r_1()
             .border_color(rgb(LINE))
             .child(div().pt(px(12.)).child(banner))
@@ -300,7 +300,7 @@ impl Brambler {
                                 .font_family(DISPLAY)
                                 .font_weight(FontWeight::BOLD)
                                 .text_size(px(16.))
-                                .text_color(rgb(0x0b0f14))
+                                .text_color(rgb(0x101113))
                                 .cursor_pointer()
                                 .hover(|d| d.bg(rgb(0xffffff)))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -308,7 +308,7 @@ impl Brambler {
                                     cx.notify();
                                 }))
                                 .child("+ TEAM")
-                                .child(div().text_size(px(12.)).text_color(rgb(0x3a3126)).child("LEAD · WORKER · SHELL")),
+                                .child(div().text_size(px(12.)).text_color(rgb(0x3a2a1c)).child("LEAD · WORKER · SHELL")),
                         ),
                     ),
             )

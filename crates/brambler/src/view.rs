@@ -9,26 +9,25 @@ use crate::doc::{self, Inline, Mark, Md};
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 
-// Editorial dark, after a16z's own CSS: ink + cream, taupe rules, earthy status colours.
-pub const BG: u32 = 0x0b0f14; // ink
-pub const FG: u32 = 0xf7eeeb; // cream
-pub(crate) const PANEL: u32 = 0x121821; // raised
-pub(crate) const PANEL_HI: u32 = 0x1a222d;
-pub(crate) const LINE: u32 = 0x252d38;
-pub(crate) const MUTED: u32 = 0xc7bda9; // taupe
-pub(crate) const FAINT: u32 = 0x8f897c;
-pub(crate) const ACCENT: u32 = 0xf7eeeb; // focus is cream: quiet, editorial
-pub(crate) const MINT: u32 = 0x8fb35a; // olive: idle / live
-pub(crate) const GREEN: u32 = 0x8fb35a;
-pub(crate) const AMBER: u32 = 0xc69344; // ochre: working
-pub(crate) const RED: u32 = 0xf5564e; // coral: needs you, errors
-pub(crate) const SLATE: u32 = 0x5a91a3; // info
-pub(crate) const MONO: &str = "Menlo";
-/// Small uppercase labels: wide geometric (Michroma, bundled, OFL) like a16z's Termina tags.
-pub(crate) const DISPLAY: &str = "Michroma";
-/// Big editorial display.
-pub(crate) const SERIF_D: &str = "Didot";
-pub(crate) const UI: &str = "Helvetica Neue";
+// Game-dev graphite: neutral greys, one orange accent, status colours only for status.
+pub const BG: u32 = 0x101113;
+pub const FG: u32 = 0xe6e8eb;
+pub(crate) const PANEL: u32 = 0x16181b;
+pub(crate) const PANEL_HI: u32 = 0x1e2125;
+pub(crate) const LINE: u32 = 0x2a2e33;
+pub(crate) const MUTED: u32 = 0xa4aab3;
+pub(crate) const FAINT: u32 = 0x6b717b;
+pub(crate) const ACCENT: u32 = 0xff8a3d; // the one accent: focus, selection, primary action
+pub(crate) const MINT: u32 = 0x6fdc8c;
+pub(crate) const GREEN: u32 = 0x6fdc8c; // idle / live
+pub(crate) const AMBER: u32 = 0xf2c94c; // working
+pub(crate) const RED: u32 = 0xff5c5c; // needs you, errors
+pub(crate) const SLATE: u32 = 0x5ab0ff; // info
+/// One font everywhere — chrome and terminals (JetBrains Mono, bundled, OFL).
+pub(crate) const MONO: &str = "JetBrains Mono";
+pub(crate) const DISPLAY: &str = "JetBrains Mono";
+pub(crate) const SERIF_D: &str = "JetBrains Mono";
+pub(crate) const UI: &str = "JetBrains Mono";
 pub const RAIL: f32 = 0.0; // no fixed rail: chrome floats
 pub const TOPBAR: f32 = 30.0; // drag strip under the traffic lights
 pub const STATUS: f32 = 62.0; // room for the floating dock
@@ -67,7 +66,7 @@ fn status_color(s: AgentStatus) -> u32 {
 
 /// The a16z-style tag: wide, small, uppercase.
 pub(crate) fn label(text: &str, color: u32) -> Div {
-    div().font_family(DISPLAY).text_size(px(8.0)).text_color(rgb(color)).child(text.to_uppercase())
+    div().font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(color)).child(text.to_uppercase())
 }
 
 pub(crate) fn small_caps(text: &str, color: u32) -> Div {
@@ -244,7 +243,7 @@ impl Brambler {
             .flex()
             .items_center()
             .justify_between()
-            .bg(rgb(0x080b0f))
+            .bg(rgb(0x0b0c0e))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(
@@ -252,7 +251,7 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().font_family(SERIF_D).text_size(px(19.)).text_color(rgb(FG)).child("bramble"))
+                    .child(div().font_family(SERIF_D).text_size(px(13.0)).text_color(rgb(FG)).child("bramble"))
                     .child(div().flex().items_center().gap(px(6.)).child(pip(6., dot)).child(label(&line, MUTED))),
             )
             .child(
@@ -284,7 +283,7 @@ impl Brambler {
                 .cursor_pointer()
                 .hover(|d| d.bg(rgb(PANEL_HI)))
                 .child(icon(ic, 17., if on { FG } else { FAINT }))
-                .child(div().font_family(DISPLAY).text_size(px(6.5)).text_color(rgb(if on { FG } else { FAINT })).child(tag))
+                .child(div().font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(if on { FG } else { FAINT })).child(tag))
                 .children(on.then(|| div().absolute().bottom_0().left(px(18.)).w(px(22.)).h(px(2.)).bg(rgb(FG))))
         };
         let sep = || div().w(px(1.)).h(px(26.)).mx(px(6.)).bg(rgb(LINE));
@@ -344,7 +343,7 @@ impl Brambler {
                 cx.notify();
             })))
             .children((need > 0).then(|| {
-                div().ml(px(6.)).px(px(8.)).h(px(26.)).flex().items_center().bg(rgb(RED)).font_family(DISPLAY).text_size(px(8.)).text_color(rgb(BG)).child(format!("{need} NEED YOU"))
+                div().ml(px(6.)).px(px(8.)).h(px(26.)).flex().items_center().bg(rgb(RED)).font_family(DISPLAY).text_size(px(10.0)).text_color(rgb(BG)).child(format!("{need} NEED YOU"))
             }));
         div().absolute().left_0().right_0().bottom(px(9.)).flex().justify_center().child(island)
     }

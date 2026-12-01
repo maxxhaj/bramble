@@ -13,7 +13,7 @@ use crate::{Brambler, Conn, View};
 const SIZE: f32 = 13.0;
 const LH: f32 = 20.0;
 const ORANGE: u32 = 0xd77757; // Claude's spinner colour
-const CODE: u32 = 0x7fb1c4; // inline code, Caelestia tertiary
+const CODE: u32 = 0x82c4ff; // inline code, Caelestia tertiary
 const ADD_BG: u32 = 0x1f4d2a;
 const DEL_BG: u32 = 0x5c2430;
 
@@ -75,7 +75,7 @@ fn md(src: &str) -> Div {
                 .child(div().flex_1().min_w_0().child(inline(&t))),
             Md::Quote(t) => div().mt(px(gap)).pl(px(12.)).border_l_2().border_color(rgb(LINE)).text_color(rgb(MUTED)).italic().child(inline(&t)),
             Md::Code(s) => {
-                let mut b = div().mt(px(gap)).pl(px(12.)).flex().flex_col().text_color(rgb(0xe1d9c7));
+                let mut b = div().mt(px(gap)).pl(px(12.)).flex().flex_col().text_color(rgb(0xc8ccd4));
                 for l in s.lines() {
                     b = b.child(div().whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
                 }
@@ -177,7 +177,7 @@ impl Brambler {
                 .flex()
                 .px(px(6.))
                 .py(px(2.))
-                .bg(rgb(0x161d27))
+                .bg(rgb(0x1a1d21))
                 .text_color(rgb(MUTED))
                 .child(div().w(px(16.)).flex_none().child(">"))
                 .child(div().flex_1().min_w_0().text_color(rgb(FG)).child(text.clone()))
@@ -223,7 +223,7 @@ impl Brambler {
                 } else if !lines.is_empty() {
                     let fail = *state == ToolState::Failed;
                     let show = if open || fail { lines.len().min(200) } else { lines.len().min(4) };
-                    let mut o = div().flex().flex_col().text_color(rgb(if fail { 0xff7a6f } else { MUTED }));
+                    let mut o = div().flex().flex_col().text_color(rgb(if fail { 0xff7b7b } else { MUTED }));
                     for l in &lines[..show] {
                         o = o.child(div().whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
                     }
@@ -289,7 +289,7 @@ impl Brambler {
             Block::TurnEnd { cost_usd, duration_ms } => mono()
                 .pl(px(22.))
                 .text_size(px(11.5))
-                .text_color(rgb(0x4d4a44))
+                .text_color(rgb(0x4a4f57))
                 .child(format!("done in {:.1}s · ${:.3}", *duration_ms as f32 / 1000.0, cost_usd))
                 .into_any_element(),
         })
@@ -315,8 +315,8 @@ impl Brambler {
                 .mb(px(6.))
                 .border_1()
                 .rounded(px(5.))
-                .border_color(rgb(if agy { 0x5a91a3 } else { ORANGE }))
-                .child(div().flex().gap(px(8.)).child(crate::view::icon("asterisk", 14., if agy { 0x5a91a3 } else { ORANGE })).child(div().font_weight(FontWeight::BOLD).text_color(rgb(FG)).child(if agy { "agy" } else { "Claude Code" })).child(div().text_color(rgb(FAINT)).child(format!("· run r{id} on {}", self.host))))
+                .border_color(rgb(if agy { 0x5ab0ff } else { ORANGE }))
+                .child(div().flex().gap(px(8.)).child(crate::view::icon("asterisk", 14., if agy { 0x5ab0ff } else { ORANGE })).child(div().font_weight(FontWeight::BOLD).text_color(rgb(FG)).child(if agy { "agy" } else { "Claude Code" })).child(div().text_color(rgb(FAINT)).child(format!("· run r{id} on {}", self.host))))
                 .child(div().pl(px(22.)).text_color(rgb(MUTED)).child(format!("cwd: {cwd}")))
                 .children((!model.is_empty()).then(|| div().pl(px(22.)).text_color(rgb(MUTED)).child(format!("model: {model}")))),
         );

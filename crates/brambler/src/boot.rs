@@ -136,7 +136,7 @@ impl Brambler {
                             .flex()
                             .items_end()
                             .justify_between()
-                            .child(div().font_family(SERIF_D).text_size(px(92.)).line_height(px(92.)).text_color(rgb(FG)).child("bramble"))
+                            .child(div().font_family(SERIF_D).text_size(px(40.0)).text_color(rgb(FG)).child("bramble"))
                             .child(
                                 div()
                                     .flex()

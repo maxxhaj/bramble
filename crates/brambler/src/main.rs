@@ -180,8 +180,8 @@ impl Brambler {
             drawer_open: false,
             boot: None,
             _boot_tick: None,
-            font: std::env::var("BRAMBLER_FONT").unwrap_or("Menlo".into()),
-            font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.5),
+            font: std::env::var("BRAMBLER_FONT").unwrap_or("JetBrains Mono".into()),
+            font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.0),
             cell: (8.0, 18.0),
             sel: None,
             dragging: false,
@@ -798,26 +798,29 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xf7eeeb).into();
+    let mut sel: Hsla = rgb(0xe6e8eb).into();
     sel.a = 0.28;
-    t.colors.background = c(0x121821);
-    t.colors.foreground = c(0xf7eeeb);
-    t.colors.caret = c(0xf7eeeb);
+    t.colors.background = c(0x16181b);
+    t.colors.foreground = c(0xe6e8eb);
+    t.colors.caret = c(0xe6e8eb);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x8f897c);
-    t.colors.input = c(0x252d38);
-    t.colors.border = c(0x252d38);
-    t.colors.ring = c(0xf7eeeb);
-    t.colors.primary = c(0xf7eeeb);
-    t.colors.accent = c(0x1a222d);
+    t.colors.muted_foreground = c(0x6b717b);
+    t.colors.input = c(0x2a2e33);
+    t.colors.border = c(0x2a2e33);
+    t.colors.ring = c(0xe6e8eb);
+    t.colors.primary = c(0xe6e8eb);
+    t.colors.accent = c(0x1e2125);
 }
 
 fn main() {
     let _ = VERSION; // the transport sends it in Hello
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
-        // the label font ships inside the app (Michroma, OFL, see assets/fonts)
-        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Michroma-Regular.ttf").as_slice())]);
+        // one font for everything ships inside the app (JetBrains Mono, OFL, see assets/fonts)
+        let _ = cx.text_system().add_fonts(vec![
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice()),
+        ]);
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
