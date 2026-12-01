@@ -8,8 +8,16 @@ Environment=PATH=%h/.local/bin:%h/.npm-global/bin:%h/.cargo/bin:%h/.bun/bin:/usr
 Environment=LANG=C.UTF-8
 WorkingDirectory=%h
 ExecStart=%h/.local/bin/brambled serve
-Restart=on-failure
-RestartSec=2
+# Sessions live in tmux (own scopes) and agent runs in their own scopes, so
+# stopping this unit only drops brokers: tmux attach clients, LSP/ACP/DAP
+# bridges (clients get LspExit/Bye and restart them).
+Restart=always
+RestartSec=1
+TimeoutStopSec=10
+LimitNOFILE=65536
+CPUWeight=1000
+# OOMScoreAdjust can only be raised by a user manager, never lowered, so the
+# requested -800 is not possible here without a system unit.
 
 [Install]
 WantedBy=default.target

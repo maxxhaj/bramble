@@ -6,7 +6,9 @@
 //! device draws natively. Official CLIs and logins only; nothing is proxied.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +19,7 @@ use bramble_proto::{
 };
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::{broadcast, mpsc};
 
@@ -59,6 +61,99 @@ pub struct Run {
     pub account: String,
     /// Set once a usage-limit failover was requested, so it fires once.
     limited: Mutex<bool>,
+    /// The run's journal dir (meta.json, in fifo, out.log, err.log, ctl.jsonl, exit).
+    dir: PathBuf,
+    /// Re-reading out.log after a brambled restart: nothing is sent to the agent.
+    replaying: AtomicBool,
+    /// Bytes of out.log handled so far (prompts are logged against it).
+    offset: AtomicU64,
+    /// Ask answers from ctl.jsonl, keyed by request id, used while replaying.
+    answered: Mutex<HashMap<String, u8>>,
+}
+
+/// Where run journals live. A run is a process in its own systemd scope that
+/// reads a fifo and appends to out.log, so it outlives brambled; a restarted
+/// brambled replays out.log to rebuild the transcript and carries on.
+fn runs_dir() -> PathBuf {
+    // Tests point this somewhere else so they never touch live runs.
+    if let Some(d) = std::env::var_os("BRAMBLE_RUNS_DIR") {
+        return d.into();
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    PathBuf::from(home).join(".local/state/bramble/runs")
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Meta {
+    info: RunInfo,
+    account: String,
+    pid: Option<u32>,
+}
+
+/// Lines of ctl.jsonl: things brambled did that the agent's output doesn't echo.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum Ctl {
+    User { at: u64, user: String },
+    Answer { key: String, opt: u8 },
+}
+
+fn append_ctl(dir: &Path, c: &Ctl) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ctl.jsonl")) {
+        let _ = writeln!(f, "{}", serde_json::to_string(c).unwrap_or_default());
+    }
+}
+
+fn read_ctl(dir: &Path) -> Vec<Ctl> {
+    std::fs::read_to_string(dir.join("ctl.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// `pid` is alive, not a zombie, and is this run's process (not a reused pid).
+fn run_alive(pid: u32, dir: &Path) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let state = stat.rsplit(')').next().unwrap_or("").trim_start().chars().next();
+    if state == Some('Z') || state.is_none() {
+        return false;
+    }
+    let tag = format!("BRAMBLE_RUN={}", dir.display());
+    std::fs::read(format!("/proc/{pid}/environ"))
+        .map(|e| e.split(|b| *b == 0).any(|kv| kv == tag.as_bytes()))
+        .unwrap_or(false)
+}
+
+fn mkfifo(p: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let _ = std::fs::remove_file(p);
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes())?;
+    if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
+        anyhow::bail!("mkfifo {}: {}", p.display(), std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Open the run's input fifo read+write (never blocks, never sees EOF) and
+/// feed it from a channel.
+fn stdin_writer(dir: &Path) -> Result<mpsc::UnboundedSender<String>> {
+    let f = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("in"))
+        .context("open run fifo")?;
+    let mut f = tokio::fs::File::from_std(f);
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            if f.write_all(line.as_bytes()).await.is_err() || f.write_all(b"\n").await.is_err() {
+                break;
+            }
+            let _ = f.flush().await;
+        }
+    });
+    Ok(tx)
 }
 
 /// Runs that hit a usage limit are sent here; main moves them to another account.
@@ -287,7 +382,7 @@ impl Runs {
             *n += 1;
             *n
         };
-        let mut cmd = match kind {
+        let cmd = match kind {
             AgentKind::Claude => {
                 let mut c = Command::new("claude");
                 c.args([
@@ -320,28 +415,61 @@ impl Runs {
                 c
             }
         };
-        cmd.current_dir(&cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+        let dir = runs_dir().join(id.to_string());
+        std::fs::create_dir_all(&dir)?;
+        mkfifo(&dir.join("in"))?;
+        // The holder opens the fifo read+write first so the agent never sees
+        // EOF when brambled goes away, then execs the agent on it.
+        let program = cmd.as_std().get_program().to_os_string();
+        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_os_string()).collect();
+        let envs: Vec<_> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| (k.to_os_string(), v.map(|v| v.to_os_string())))
+            .collect();
+        let mut holder = if crate::tmux::scoped() {
+            let mut c = Command::new("systemd-run");
+            c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
+                .arg(format!("bramble-run-{id}-{}", now()))
+                .arg("sh");
+            c
+        } else {
+            Command::new("sh")
+        };
+        holder
+            .arg("-c")
+            .arg(r#"d=$1; shift; exec 3<>"$d/in" <"$d/in" >>"$d/out.log" 2>>"$d/err.log"; exec "$@""#)
+            .arg("bramble-run")
+            .arg(&dir)
+            .arg(program)
+            .args(args);
+        for (k, v) in envs {
+            match v {
+                Some(v) => holder.env(k, v),
+                None => holder.env_remove(k),
+            };
+        }
+        holder
+            .current_dir(&cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env("BRAMBLE_RUN", &dir)
             .env_remove("HERDR_ENV")
             .env_remove("CLAUDECODE")
-            .process_group(0)
-            .kill_on_drop(true);
-        let mut child: Child = cmd.spawn().with_context(|| format!("start {kind:?}"))?;
+            .process_group(0);
+        let stdin_tx = stdin_writer(&dir)?;
+        let mut child: Child = holder.spawn().with_context(|| format!("start {kind:?}"))?;
         let pid = child.id();
-        let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
-        let mut stdin = child.stdin.take().context("stdin")?;
-        tokio::spawn(async move {
-            while let Some(line) = stdin_rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err()
-                    || stdin.write_all(b"\n").await.is_err()
-                {
-                    break;
+        {
+            let dir = dir.clone();
+            tokio::spawn(async move {
+                // Reap it while it's ours, and leave the exit code for a later replay.
+                if let Ok(st) = child.wait().await {
+                    let _ = std::fs::write(dir.join("exit"), st.code().unwrap_or(-1).to_string());
                 }
-                let _ = stdin.flush().await;
-            }
-        });
+            });
+        }
         let title: String = prompt
             .lines()
             .next()
@@ -377,54 +505,17 @@ impl Runs {
             pid,
             events: events.clone(),
             claude_session: Mutex::new(resume.as_ref().map(|r| r.session.clone())),
-            account,
+            account: account.clone(),
             limited: Mutex::new(false),
+            dir: dir.clone(),
+            replaying: AtomicBool::new(false),
+            offset: AtomicU64::new(0),
+            answered: Mutex::new(HashMap::new()),
         });
+        let meta = Meta { info: run.info.lock().clone(), account, pid };
+        std::fs::write(dir.join("meta.json"), serde_json::to_vec(&meta)?)?;
         self.map.lock().insert(id, run.clone());
-
-        let stdout = child.stdout.take().context("stdout")?;
-        let stderr = child.stderr.take().context("stderr")?;
-        {
-            let run = run.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(l)) = lines.next_line().await {
-                    let Ok(v) = serde_json::from_str::<Value>(&l) else {
-                        continue;
-                    };
-                    match kind {
-                        AgentKind::Claude => run.on_claude(v),
-                        AgentKind::Agy => run.on_acp(v),
-                    }
-                }
-            });
-        }
-        {
-            let run = run.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                let mut tail = Vec::new();
-                while let Ok(Some(l)) = lines.next_line().await {
-                    tail.push(l);
-                    if tail.len() > 20 {
-                        tail.remove(0);
-                    }
-                }
-                let status = child.wait().await.ok();
-                let ok = status.map(|s| s.success()).unwrap_or(false);
-                if !ok && !tail.is_empty() {
-                    run.push(Block::Notice {
-                        text: tail.join("\n"),
-                        error: true,
-                    });
-                }
-                run.set(|i| {
-                    i.alive = false;
-                    i.status = AgentStatus::Idle;
-                    i.activity.clear();
-                });
-            });
-        }
+        tokio::spawn(follow(run.clone(), kind, Vec::new()));
 
         match kind {
             AgentKind::Claude => {
@@ -445,6 +536,178 @@ impl Runs {
         }
         let _ = events.send(ServerMsg::Runs(self.list()));
         Ok(run)
+    }
+}
+
+/// Read out.log from the start, feeding the run; then keep following it
+/// until the agent process is gone. `ctl` holds prompts to re-insert by offset.
+async fn follow(run: Arc<Run>, kind: AgentKind, ctl: Vec<Ctl>) {
+    use tokio::io::AsyncReadExt;
+    let path = run.dir.join("out.log");
+    let mut users: std::collections::VecDeque<(u64, String)> = ctl
+        .into_iter()
+        .filter_map(|c| match c {
+            Ctl::User { at, user } => Some((at, user)),
+            _ => None,
+        })
+        .collect();
+    let mut file = loop {
+        match tokio::fs::File::open(&path).await {
+            Ok(f) => break Some(f),
+            Err(_) if run.pid.is_some_and(|p| run_alive(p, &run.dir)) => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await
+            }
+            Err(_) => break None,
+        }
+    };
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut gone = false;
+    let replay_user = |run: &Run, text: String| {
+        run.push(Block::User { text });
+        run.begin_turn();
+    };
+    loop {
+        let n = match file.as_mut() {
+            Some(f) => f.read(&mut chunk).await.unwrap_or(0),
+            None => 0,
+        };
+        if n > 0 {
+            buf.extend_from_slice(&chunk[..n]);
+            while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=nl).collect();
+                let off = run.offset.load(Ordering::Relaxed);
+                while users.front().is_some_and(|(at, _)| *at <= off) {
+                    let (_, t) = users.pop_front().unwrap();
+                    replay_user(&run, t);
+                }
+                run.offset.fetch_add(line.len() as u64, Ordering::Relaxed);
+                if let Ok(v) = serde_json::from_slice::<Value>(&line) {
+                    match kind {
+                        AgentKind::Claude => run.on_claude(v),
+                        AgentKind::Agy => run.on_acp(v),
+                    }
+                }
+            }
+            continue;
+        }
+        // At the end of what's written so far.
+        if run.replaying.swap(false, Ordering::Relaxed) {
+            for (_, t) in users.drain(..) {
+                replay_user(&run, t);
+            }
+        }
+        let alive = run.pid.is_some_and(|p| run_alive(p, &run.dir));
+        if !alive {
+            // One more pass in case it wrote just before exiting.
+            if gone {
+                break;
+            }
+            gone = true;
+            continue;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    }
+    let code: Option<i32> = std::fs::read_to_string(run.dir.join("exit"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
+    if code.is_some_and(|c| c != 0) {
+        let err = std::fs::read_to_string(run.dir.join("err.log")).unwrap_or_default();
+        let tail: Vec<&str> = err.lines().rev().take(20).collect();
+        if !tail.is_empty() {
+            run.push(Block::Notice {
+                text: tail.into_iter().rev().collect::<Vec<_>>().join("\n"),
+                error: true,
+            });
+        }
+    }
+    run.pending.lock().clear();
+    run.set(|i| {
+        i.alive = false;
+        i.status = AgentStatus::Idle;
+        i.activity.clear();
+    });
+}
+
+impl Runs {
+    /// Pick up the runs a previous brambled started: live ones keep running
+    /// (we reattach to their fifo and output), dead ones come back as history.
+    /// Journals of runs that ended over a week ago are deleted.
+    pub fn load(&self, events: broadcast::Sender<ServerMsg>) {
+        let Ok(rd) = std::fs::read_dir(runs_dir()) else {
+            return;
+        };
+        let mut metas: Vec<(PathBuf, Meta)> = Vec::new();
+        for e in rd.flatten() {
+            let dir = e.path();
+            let Some(m) = std::fs::read(dir.join("meta.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Meta>(&b).ok())
+            else {
+                continue;
+            };
+            let alive = m.pid.is_some_and(|p| run_alive(p, &dir));
+            let age = std::fs::metadata(dir.join("out.log"))
+                .or_else(|_| std::fs::metadata(dir.join("meta.json")))
+                .and_then(|md| md.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if !alive && age > 7 * 86400 {
+                let _ = std::fs::remove_dir_all(&dir);
+                continue;
+            }
+            metas.push((dir, m));
+        }
+        metas.sort_by_key(|(_, m)| m.info.id);
+        for (dir, m) in metas {
+            let id = m.info.id;
+            let alive = m.pid.is_some_and(|p| run_alive(p, &dir));
+            let stdin = if alive { stdin_writer(&dir).ok() } else { None };
+            let stdin = stdin.unwrap_or_else(|| mpsc::unbounded_channel().0);
+            let kind = m.info.kind;
+            let mut info = m.info;
+            info.alive = alive;
+            info.status = AgentStatus::Idle;
+            info.cost_usd = 0.0;
+            info.blocks = 0;
+            let mut answered = HashMap::new();
+            let ctl = read_ctl(&dir);
+            for c in &ctl {
+                if let Ctl::Answer { key, opt } = c {
+                    answered.insert(key.clone(), *opt);
+                }
+            }
+            let run = Arc::new(Run {
+                info: Mutex::new(info),
+                blocks: Mutex::new(Vec::new()),
+                stdin,
+                pending: Mutex::new(HashMap::new()),
+                tools: Mutex::new(HashMap::new()),
+                acp_session: Mutex::new(None),
+                // past any JSON-RPC id the last brambled used
+                rpc: Mutex::new(now()),
+                queued: Mutex::new(Vec::new()),
+                turn_started: Mutex::new(None),
+                streaming: Mutex::new(false),
+                pid: if alive { m.pid } else { None },
+                events: events.clone(),
+                claude_session: Mutex::new(None),
+                account: m.account,
+                limited: Mutex::new(false),
+                dir,
+                replaying: AtomicBool::new(true),
+                offset: AtomicU64::new(0),
+                answered: Mutex::new(answered),
+            });
+            {
+                let mut n = self.next.lock();
+                *n = (*n).max(id);
+            }
+            self.map.lock().insert(id, run.clone());
+            tokio::spawn(follow(run, kind, ctl));
+        }
     }
 }
 
@@ -479,7 +742,27 @@ impl Run {
     }
 
     fn send(&self, v: Value) {
-        let _ = self.stdin.send(v.to_string());
+        // While replaying, everything was already sent by the last brambled.
+        if !self.replaying.load(Ordering::Relaxed) {
+            let _ = self.stdin.send(v.to_string());
+        }
+    }
+
+    fn log_user(&self, text: &str) {
+        append_ctl(&self.dir, &Ctl::User { at: self.offset.load(Ordering::Relaxed), user: text.into() });
+    }
+
+    /// An Ask that was already answered before a restart: mark it, don't wait on it.
+    fn pre_answered(&self, idx: u32, key: &str) -> bool {
+        let Some(opt) = self.answered.lock().get(key).copied() else {
+            return false;
+        };
+        self.update(idx, |b| {
+            if let Block::Ask { answered, .. } = b {
+                *answered = Some(opt);
+            }
+        });
+        true
     }
 
     fn set(&self, f: impl FnOnce(&mut RunInfo)) {
@@ -552,11 +835,13 @@ impl Run {
         let kind = self.info.lock().kind;
         match kind {
             AgentKind::Claude => {
+                self.log_user(&text);
                 self.push(Block::User { text: text.clone() });
                 self.send(json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null}));
                 self.begin_turn();
             }
             AgentKind::Agy => {
+                self.log_user(&text);
                 let sid = self.acp_session.lock().clone();
                 match sid {
                     Some(sid) => {
@@ -613,6 +898,11 @@ impl Run {
         let Some(p) = self.pending.lock().remove(&idx) else {
             return;
         };
+        let key = match &p {
+            Pending::Claude { request_id, .. } => request_id.clone(),
+            Pending::Acp { rpc_id, .. } => rpc_id.to_string(),
+        };
+        append_ctl(&self.dir, &Ctl::Answer { key, opt });
         match p {
             Pending::Claude {
                 request_id,
@@ -780,6 +1070,9 @@ impl Run {
                     options: vec!["Allow".into(), "Always allow".into(), "Deny".into()],
                     answered: None,
                 });
+                if self.pre_answered(idx, v["request_id"].as_str().unwrap_or("")) {
+                    return;
+                }
                 self.pending.lock().insert(
                     idx,
                     Pending::Claude {
@@ -804,7 +1097,7 @@ impl Run {
                             text: r.into(),
                             error: true,
                         });
-                        if is_limit_text(r) && !std::mem::replace(&mut *self.limited.lock(), true) {
+                        if is_limit_text(r) && !self.replaying.load(Ordering::Relaxed) && !std::mem::replace(&mut *self.limited.lock(), true) {
                             if let Some(tx) = LIMITS.get() {
                                 let _ = tx.send(self.id());
                             }
@@ -835,6 +1128,9 @@ impl Run {
                             .collect(),
                         answered: None,
                     });
+                    if self.pre_answered(idx, &v["id"].to_string()) {
+                        return;
+                    }
                     self.pending.lock().insert(
                         idx,
                         Pending::Acp {

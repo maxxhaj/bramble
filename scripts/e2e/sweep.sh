@@ -50,4 +50,6 @@ t "state put/get"          'sweep-state'              sh -c "$B state sweep.k sw
 t "worktrees"              "$R"                       $B wt "$R"
 t "accounts"               '.'                        $B accounts
 rm -f "$S"/sweep.*; $B state sweep.k '' >/dev/null 2>&1
+# Sessions and agent runs must survive a brambled restart (throwaway server).
+if "$(dirname "$0")/restart-survives.sh" >/tmp/claude-$(id -u)-rs.log 2>&1; then echo "ok   restart survives"; else echo "FAIL restart survives"; tail -5 /tmp/claude-$(id -u)-rs.log; fails=$((fails+1)); fi
 echo "failures: $fails"; exit $((fails>0))

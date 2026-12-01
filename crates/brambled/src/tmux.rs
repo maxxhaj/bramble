@@ -144,7 +144,18 @@ pub fn create(name: &str, cwd: &str, cmd: &[String]) -> anyhow::Result<String> {
     } else {
         cwd.replacen('~', &home, 1)
     };
-    let mut c = Command::new("tmux");
+    // If this starts the tmux server, it must not live in brambled's cgroup:
+    // `systemctl restart brambled` kills the whole cgroup and every agent in
+    // tmux with it. A transient scope gives the server a home of its own.
+    let mut c = if scoped() {
+        let mut c = Command::new("systemd-run");
+        c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
+            .arg(format!("bramble-tmux-{}", std::process::id() as u64 * 1000 + seq()))
+            .arg("tmux");
+        c
+    } else {
+        Command::new("tmux")
+    };
     c.env_remove("TMUX").args([
         "new-session",
         "-d",
@@ -169,6 +180,24 @@ pub fn create(name: &str, cwd: &str, cmd: &[String]) -> anyhow::Result<String> {
         );
     }
     Ok(n)
+}
+
+/// systemd-run --user works (a user manager is running), so scopes are available.
+pub fn scoped() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        std::env::var_os("XDG_RUNTIME_DIR").is_some()
+            && Command::new("systemctl")
+                .args(["--user", "is-system-running"])
+                .output()
+                .map(|o| !o.stdout.is_empty())
+                .unwrap_or(false)
+    })
+}
+
+fn seq() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn exists(name: &str) -> bool {

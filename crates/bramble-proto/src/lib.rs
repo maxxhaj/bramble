@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 25;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -822,6 +822,21 @@ pub enum ServerMsg {
     PairLink {
         link: String,
         expires: u64,
+    },
+    // ---- v25
+    /// Sent to every client just before brambled exits (deploy / stop).
+    /// Sessions live in tmux and agent runs in their own scopes, so they
+    /// keep going: show "server restarting", reconnect, keep view state.
+    Bye {
+        reason: String,
+    },
+    /// Every 5 s: server health for the title bar.
+    Health {
+        uptime_s: u64,
+        load1: f32,
+        cores: u32,
+        sessions: u32,
+        clients: u32,
     },
 }
 

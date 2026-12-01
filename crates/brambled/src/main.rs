@@ -51,6 +51,10 @@ pub struct Hub {
     /// Who sets each terminal's size: (client id, device name). See TakeSize.
     pub size_owner: Mutex<HashMap<SessionId, (u64, String)>>,
     next_client: AtomicU64,
+    /// Spawn sessions run in a tmux session of their own (so a brambled
+    /// restart can't kill them); Kill on one ends that tmux session.
+    pub owned: Mutex<HashMap<SessionId, String>>,
+    pub clients: AtomicU64,
 }
 
 impl Hub {
@@ -223,9 +227,13 @@ async fn serve() -> Result<()> {
         tasks: tasks::Tasks::load(),
         size_owner: Default::default(),
         next_client: AtomicU64::new(1),
+        owned: Default::default(),
+        clients: AtomicU64::new(0),
     });
     // Streaming agent text sends many small events; keep room for bursts.
     let (events, _) = broadcast::channel::<ServerMsg>(1024);
+    // Runs outlive brambled (own scopes): reattach to the ones still going.
+    hub.runs.load(events.clone());
     {
         // Task states follow their agents; diff stats follow the worktree.
         let (hub, events) = (hub.clone(), events.clone());
@@ -287,6 +295,44 @@ async fn serve() -> Result<()> {
             }
         });
     }
+    {
+        // v25 Health every 5 s.
+        let (hub, events) = (hub.clone(), events.clone());
+        let started = std::time::Instant::now();
+        tokio::spawn(async move {
+            let cores = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1);
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let load1 = std::fs::read_to_string("/proc/loadavg")
+                    .ok()
+                    .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
+                    .unwrap_or(0.0);
+                let sessions = hub.world.tmux.lock().len() as u32 + hub.runs.list().iter().filter(|r| r.alive).count() as u32;
+                let _ = events.send(ServerMsg::Health {
+                    uptime_s: started.elapsed().as_secs(),
+                    load1,
+                    cores,
+                    sessions,
+                    clients: hub.clients.load(Ordering::Relaxed) as u32,
+                });
+            }
+        });
+    }
+    {
+        // v25 Bye: tell clients before we go; sessions and runs live on.
+        let events = events.clone();
+        tokio::spawn(async move {
+            use tokio::signal::unix::{signal, SignalKind};
+            let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
+                return;
+            };
+            tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+            let _ = events.send(ServerMsg::Bye { reason: "restarting".into() });
+            // Let the writers flush the Bye out.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::process::exit(0);
+        });
+    }
     if std::env::var_os("BRAMBLE_NO_QUIC").is_none() {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
@@ -334,6 +380,14 @@ where
     let open: Arc<Mutex<HashSet<u32>>> = Default::default();
     let open_fwd = open.clone();
     let me = hub.next_client.fetch_add(1, Ordering::Relaxed);
+    hub.clients.fetch_add(1, Ordering::Relaxed);
+    struct Gone(Arc<Hub>);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            self.0.clients.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    let _gone = Gone(hub.clone());
     // Newer messages only go to clients whose Hello version can decode them.
     let ver = Arc::new(AtomicU16::new(0));
     let ver_fwd = ver.clone();
@@ -374,6 +428,11 @@ where
                 continue;
             }
             if matches!(m, ServerMsg::Notify { .. }) && ver_fwd.load(Ordering::Relaxed) < 9 {
+                continue;
+            }
+            if matches!(m, ServerMsg::Bye { .. } | ServerMsg::Health { .. })
+                && ver_fwd.load(Ordering::Relaxed) < 25
+            {
                 continue;
             }
             if let ServerMsg::Block { run, .. } = &m {
@@ -685,17 +744,18 @@ where
                 }
                 ClientMsg::ListSessions => tx.send(ServerMsg::Sessions(hub.list())).await?,
                 ClientMsg::Spawn { name, cwd, cmd } => {
-                    let id = {
-                        let mut n = hub.next_id.lock();
-                        *n += 1;
-                        *n
-                    };
-                    match Session::spawn(id, name, cwd, cmd) {
-                        Ok(s) => {
-                            hub.sessions.lock().insert(id, s.clone());
-                            watch_exit(s, events.clone());
-                            tx.send(ServerMsg::Spawned { session: id }).await?;
-                            let _ = events.send(ServerMsg::Sessions(hub.list()));
+                    // Never a bare PTY child: it would die with brambled.
+                    // A detached tmux session holds the program; we attach.
+                    let base = if name.is_empty() { "shell".to_string() } else { name };
+                    let dir = cwd.unwrap_or_default();
+                    match tokio::task::spawn_blocking(move || tmux::create(&base, &dir, &cmd)).await? {
+                        Ok(t) => {
+                            let l = tokio::task::spawn_blocking(tmux::list).await?;
+                            *hub.world.tmux.lock() = l.clone();
+                            let _ = events.send(ServerMsg::Tmux(l));
+                            if let Some(id) = attach_tmux(&hub, &events, &tx, t.clone(), false).await? {
+                                hub.owned.lock().insert(id, t);
+                            }
                         }
                         Err(e) => tx.send(ServerMsg::Error(format!("spawn: {e:#}"))).await?,
                     }
@@ -1267,6 +1327,9 @@ where
                     }
                 }
                 ClientMsg::Kill { session } => {
+                    if let Some(t) = hub.owned.lock().remove(&session) {
+                        let _ = tmux::kill(&t);
+                    }
                     if let Some(s) = hub.get(session) {
                         s.kill();
                     }
@@ -1306,7 +1369,7 @@ async fn attach_tmux(
     tx: &mpsc::Sender<ServerMsg>,
     name: String,
     ignore_size: bool,
-) -> Result<()> {
+) -> Result<Option<SessionId>> {
     let id = {
         let mut n = hub.next_id.lock();
         *n += 1;
@@ -1332,13 +1395,14 @@ async fn attach_tmux(
             watch_exit(s, events.clone());
             tx.send(ServerMsg::Spawned { session: id }).await?;
             let _ = events.send(ServerMsg::Sessions(hub.list()));
+            Ok(Some(id))
         }
         Err(e) => {
             tx.send(ServerMsg::Error(format!("attach {name}: {e:#}")))
-                .await?
+                .await?;
+            Ok(None)
         }
     }
-    Ok(())
 }
 
 fn done_or_err(r: Result<String>) -> ServerMsg {
