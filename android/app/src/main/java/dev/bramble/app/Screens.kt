@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -229,8 +231,8 @@ fun FileView(path: String, close: () -> Unit) {
 }
 
 @Composable
-fun IconKey(icon: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.size(42.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+fun IconKey(icon: String, enabled: Boolean = true, on: Boolean = false, why: String = "not available here yet", onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).semantics { selected = on }.clickable { if (enabled) onClick() else Link.say(if (!Link.up) "offline: reconnecting to the vm" else why, bad = !Link.up) }, contentAlignment = Alignment.Center) {
         Ico(icon, 17.dp, when { !enabled -> H.LINE; on -> H.ACCENT; else -> H.MUTED })
     }
 }
@@ -569,13 +571,13 @@ fun ServicesScreen() {
 
 // ------------------------------------------------------------------ logs
 
-object LogsState { var source by mutableStateOf("unit:brambled.service") }
+object LogsState { var source by mutableStateOf("unit:brambled.service"); var gen by mutableIntStateOf(0) }
 
 @Composable
 fun LogsScreen() {
     var src by remember { mutableStateOf(LogsState.source) }
     var id by remember { mutableStateOf<Int?>(null) }
-    DisposableEffect(LogsState.source, Link.up) {
+    DisposableEffect(LogsState.source, LogsState.gen, Link.up) {
         src = LogsState.source
         if (Link.up) id = Link.tail(LogsState.source)
         onDispose { id?.let { Link.tailStop(it) } }
@@ -585,7 +587,7 @@ fun LogsScreen() {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Field(src, { src = it }, "unit:NAME, system:NAME or a file path", Modifier.weight(1f))
             Spacer(Modifier.width(6.dp))
-            Key("tail", primary = true, enabled = Link.up) { LogsState.source = src.trim() }
+            Key("tail", primary = true, enabled = Link.up) { LogsState.source = src.trim(); LogsState.gen++; Link.say("tailing " + src.trim()) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (s in listOf("unit:brambled.service", "unit:herd-serve.service", "system:ssh.service", "~/.local/state/bramble/brambled.log"))

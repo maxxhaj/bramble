@@ -15,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -139,6 +141,7 @@ fun Key(text: String, primary: Boolean = false, icon: String? = null, enabled: B
     Row(
         Modifier
             .heightIn(min = 40.dp)
+            .semantics { selected = primary }
             .background(if (primary && enabled) H.ACCENT.copy(alpha = .16f) else H.PANEL_HI)
             .border(1.dp, if (primary && enabled) H.ACCENT else H.LINE)
             // a greyed key still answers a tap, with the reason, instead of feeling dead

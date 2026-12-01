@@ -57,7 +57,7 @@ class TapsTest {
 
     @Before fun setup() { loadFixtures() }
 
-    private fun settle() = repeat(3) { shadowOf(Looper.getMainLooper()).idle(); rule.waitForIdle() }
+    private fun settle() = repeat(3) { shadowOf(Looper.getMainLooper()).idle(); rule.mainClock.advanceTimeBy(600); rule.waitForIdle() }
 
     private var mounted = false
 
@@ -90,6 +90,8 @@ class TapsTest {
         append('|').append(WS.menu).append('|').append(WS.launch).append('|').append(Link.openSession).append('|').append(Link.openRun)
         // sheets/popups are their own roots
         append('|').append(Link.toast)
+        // a share sheet / browser / settings intent counts as doing something
+        append('|').append(shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).nextStartedActivity?.toString())
         append('|').append(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(Int.MAX_VALUE))
         // and what it looks like: a chip that turns red is a change even if the tree isn't
         // (only the main window: capturing popup windows times out under Robolectric)

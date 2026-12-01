@@ -8,6 +8,7 @@ fun res(n: String) = Link::class.java.classLoader!!.getResource(n).readText()
 /** Live VM data + canned replies, shared by the screenshot and tap tests. */
 fun loadFixtures() {
     Link.test = true
+    Link.toast = ""; Link.lastError = ""
     Link.server = "test"
     Link.openRun = null; Link.blocks.clear(); Link.openSession = null
     Nav.web = null; Nav.file = null; Nav.back.clear(); WS.launch = null; WS.menu = null; Link.viewOnly = false; Link.term.reset()
