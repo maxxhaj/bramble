@@ -518,7 +518,16 @@ where
                     let t = tokio::task::spawn_blocking(tmux::list).await?;
                     *hub.world.tmux.lock() = t.clone();
                     let _ = events.send(ServerMsg::Tmux(t));
-                    attach_tmux(&hub, &events, &tx, name).await?;
+                    attach_tmux(&hub, &events, &tx, name, false).await?;
+                }
+                ClientMsg::AttachTmuxView { name, ignore_size } => {
+                    let n = name.clone();
+                    if !tokio::task::spawn_blocking(move || tmux::exists(&n)).await? {
+                        tx.send(ServerMsg::Error(format!("no tmux session {name}")))
+                            .await?;
+                        continue;
+                    }
+                    attach_tmux(&hub, &events, &tx, name, ignore_size).await?;
                 }
                 ClientMsg::AttachTmux { name } => {
                     let n = name.clone();
@@ -527,7 +536,7 @@ where
                             .await?;
                         continue;
                     }
-                    attach_tmux(&hub, &events, &tx, name).await?;
+                    attach_tmux(&hub, &events, &tx, name, false).await?;
                 }
                 ClientMsg::StartRun {
                     kind,
@@ -1288,6 +1297,7 @@ async fn attach_tmux(
     events: &broadcast::Sender<ServerMsg>,
     tx: &mpsc::Sender<ServerMsg>,
     name: String,
+    ignore_size: bool,
 ) -> Result<()> {
     let id = {
         let mut n = hub.next_id.lock();
@@ -1302,12 +1312,12 @@ async fn attach_tmux(
         .find(|t| t.name == name)
         .map(|t| t.cwd.clone());
     // `=name` is an exact match; killing this PTY only detaches.
-    let cmd = vec![
-        "tmux".into(),
-        "attach-session".into(),
-        "-t".into(),
-        format!("={name}"),
-    ];
+    let mut cmd: Vec<String> = vec!["tmux".into(), "attach-session".into()];
+    if ignore_size {
+        // tmux 3.2+: this client's size is not used to size the windows.
+        cmd.extend(["-f".into(), "ignore-size".into()]);
+    }
+    cmd.extend(["-t".into(), format!("={name}")]);
     match Session::spawn(id, format!("tmux:{name}"), cwd, cmd) {
         Ok(s) => {
             hub.sessions.lock().insert(id, s.clone());
