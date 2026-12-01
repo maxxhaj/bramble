@@ -25,8 +25,9 @@ import kotlin.math.roundToInt
 class TermView(ctx: Context) : View(ctx) {
     private val prefs = ctx.getSharedPreferences("bramble", 0)
     private var fontPx = prefs.getFloat("font", 13f * resources.displayMetrics.scaledDensity)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
-    private val bold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val regular: Typeface = runCatching { androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.krypton_regular) }.getOrNull() ?: Typeface.MONOSPACE
+    private val bold: Typeface = runCatching { androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.krypton_bold) }.getOrNull() ?: Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = regular }
     private val bgPaint = Paint()
     private var cw = 0f
     private var ch = 0f
@@ -39,9 +40,9 @@ class TermView(ctx: Context) : View(ctx) {
     var alt = false
     var onMods: () -> Unit = {}
 
-    private val fg = 0xFFE6E8EB.toInt()
-    private val bg = 0xFF0E1012.toInt()
-    private val cursorColor = 0xFF7FD18B.toInt()
+    private val fg = 0xFFDCD6D0.toInt()
+    private val bg = 0xFF070707.toInt()
+    private val cursorColor = 0xFFC8443D.toInt()
 
     init {
         isFocusable = true
@@ -93,7 +94,7 @@ class TermView(ctx: Context) : View(ctx) {
                 if (cell.text.isNotEmpty() && cell.text != " ") {
                     paint.color = f
                     paint.alpha = if (cell.flags and Term.DIM != 0) 0x99 else 0xFF
-                    paint.typeface = if (cell.flags and Term.BOLD != 0) bold else Typeface.MONOSPACE
+                    paint.typeface = if (cell.flags and Term.BOLD != 0) bold else regular
                     paint.textSkewX = if (cell.flags and Term.ITALIC != 0) -0.2f else 0f
                     paint.isUnderlineText = cell.flags and Term.UNDERLINE != 0
                     paint.isStrikeThruText = cell.flags and Term.STRIKE != 0

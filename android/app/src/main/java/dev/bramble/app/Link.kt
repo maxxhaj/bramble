@@ -7,24 +7,22 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Tmux(
-    val name: String, val cwd: String, val command: String,
-    val agent: String?, val status: String, val attached: Int,
-)
+fun JSONArray?.objs(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-data class Machine(
-    val host: String, val cpu: Double, val cores: Int,
-    val memUsed: Long, val memTotal: Long, val diskUsed: Long, val diskTotal: Long,
-)
+fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
 
-data class Artifact(val rel: String, val kind: String, val project: String, val size: Long, val mtime: Long)
-
-/** App-wide state, fed by one thread that polls bramble-core. */
+/**
+ * App-wide state, fed by one thread that polls bramble-core. Server lists are
+ * kept as the JSON the server sent (bramble-proto field names), so a screen
+ * reads exactly what the Mac client reads.
+ */
 object Link {
     private val main = Handler(Looper.getMainLooper())
     private var started = false
@@ -35,21 +33,49 @@ object Link {
     var connErr by mutableStateOf("")
     var notPaired by mutableStateOf(false)
     var lastError by mutableStateOf("")
-    var machine by mutableStateOf<Machine?>(null)
-    val tmux = mutableStateListOf<Tmux>()
+    var serverVersion by mutableIntStateOf(0)
+
+    // pushed by the server on connect and on change
+    var machine by mutableStateOf<JSONObject?>(null)
+    var tmux by mutableStateOf<List<JSONObject>>(emptyList())
     var tmuxLoaded by mutableStateOf(false)
+    var repos by mutableStateOf<List<JSONObject>>(emptyList())
+    var ports by mutableStateOf<List<JSONObject>>(emptyList())
+    var procs by mutableStateOf<List<JSONObject>>(emptyList())
+    var units by mutableStateOf<List<JSONObject>>(emptyList())
+    var net by mutableStateOf<JSONObject?>(null)
+    val notes = mutableStateListOf<JSONObject>()
+    var health by mutableStateOf<JSONObject?>(null)
+    /** "restarting" while the server said Bye and we haven't reconnected yet. */
+    var bye by mutableStateOf("")
+    var runs by mutableStateOf<List<JSONObject>>(emptyList())
+    /** Transcript of the open agent run (Block JSON, index = position). */
+    val blocks = mutableStateListOf<JSONObject>()
+    var openRun by mutableStateOf<Int?>(null)
+
+    /** Newest reply per kind for request/reply screens (Dir, File, Git, Prs, ...). */
+    val last = mutableStateMapOf<String, JSONObject>()
+
+    // Exec / Tail output keyed by id
+    val streams = mutableStateMapOf<Int, String>()
+    val streamDone = mutableStateMapOf<Int, String>()
 
     var artifactsBase by mutableStateOf("")
-    val artifacts = mutableStateListOf<Artifact>()
+    var artifacts by mutableStateOf<List<JSONObject>>(emptyList())
     var artifactsState by mutableStateOf("idle") // idle | loading | done
 
     /** Set when we asked to attach/create; the next Spawned opens it. */
     var wantOpen: String? = null
     var openSession by mutableStateOf<Int?>(null)
     var openTitle by mutableStateOf("")
+    /** The phone joins as a viewer that doesn't shrink the window (v23) unless told to take the size. */
+    var viewOnly by mutableStateOf(true)
 
     val term = Term()
     var termTick by mutableIntStateOf(0)
+
+    private var nextId = 1000
+    fun id(): Int = ++nextId
 
     fun name() = "android-" + Build.MODEL.replace(' ', '-')
 
@@ -65,6 +91,7 @@ object Link {
     }
 
     fun resume(ctx: Context): Boolean {
+        viewOnly = ctx.getSharedPreferences("bramble", 0).getBoolean("viewOnly", true)
         val s = ctx.getSharedPreferences("bramble", 0).getString("server", null) ?: return false
         if (started) return true
         connect(ctx, s, "")
@@ -76,12 +103,14 @@ object Link {
         server = ""
     }
 
-    fun send(j: JSONObject) {
-        val e = Core.send(j.toString())
+    private fun raw(s: String) {
+        val e = Core.send(s)
         if (e.isNotEmpty()) lastError = e
     }
 
-    fun msg(kind: String, body: JSONObject) = send(JSONObject().put(kind, body))
+    fun msg(kind: String, body: JSONObject) = raw(JSONObject().put(kind, body).toString())
+    /** A variant with no fields, e.g. "ListRepos". */
+    fun unit(kind: String) = raw("\"$kind\"")
 
     private fun startPolling() {
         if (started) return
@@ -102,6 +131,8 @@ object Link {
         }, "bramble-poll").apply { isDaemon = true; start() }
     }
 
+    private fun arr(v: Any?) = (v as? JSONArray).objs()
+
     private fun handle(k: String, v: Any?) {
         when (k) {
             "Conn" -> {
@@ -110,26 +141,41 @@ object Link {
                 connecting = false
                 connErr = c.optString("err")
                 if (connErr.contains("not paired")) notPaired = true
+                if (up) { bye = ""; openRun?.let { msg("OpenRun", JSONObject().put("run", it)) } }
             }
-            "Machine" -> {
-                val m = v as JSONObject
-                machine = Machine(
-                    m.optString("host"), m.optDouble("cpu"), m.optInt("cores"),
-                    m.optLong("mem_used"), m.optLong("mem_total"), m.optLong("disk_used"), m.optLong("disk_total"),
-                )
+            "Health" -> health = v as? JSONObject
+            "Bye" -> bye = (v as? JSONObject)?.str("reason") ?: "restarting"
+            "Runs" -> runs = arr(v)
+            "RunInfo" -> {
+                val r = v as JSONObject
+                val id = r.optInt("id")
+                runs = if (runs.any { it.optInt("id") == id }) runs.map { if (it.optInt("id") == id) r else it } else runs + r
             }
-            "Tmux" -> {
-                val a = v as JSONArray
-                val l = (0 until a.length()).map { i ->
-                    val t = a.getJSONObject(i)
-                    Tmux(
-                        t.optString("name"), t.optString("cwd"), t.optString("command"),
-                        if (t.isNull("agent")) null else t.optString("agent"),
-                        t.optString("status"), t.optInt("attached"),
-                    )
+            "Transcript" -> {
+                val o = v as JSONObject
+                if (o.optInt("run") == openRun) {
+                    val start = o.optInt("start")
+                    while (blocks.size > start) blocks.removeAt(blocks.size - 1)
+                    blocks.addAll(o.optJSONArray("blocks").objs())
                 }
-                tmux.clear(); tmux.addAll(l); tmuxLoaded = true
             }
+            "Block" -> {
+                val o = v as JSONObject
+                if (o.optInt("run") == openRun) {
+                    val i = o.optInt("index")
+                    val b = o.optJSONObject("block") ?: JSONObject()
+                    if (i < blocks.size) blocks[i] = b else if (i == blocks.size) blocks.add(b)
+                }
+            }
+            "Welcome" -> serverVersion = (v as JSONObject).optInt("version")
+            "Machine" -> machine = v as? JSONObject
+            "Tmux" -> { tmux = arr(v); tmuxLoaded = true }
+            "Repos" -> repos = arr(v)
+            "Ports" -> ports = arr(v)
+            "Procs" -> procs = arr(v)
+            "Units" -> units = arr(v)
+            "Net" -> net = v as? JSONObject
+            "Notify" -> { notes.add(0, v as JSONObject); while (notes.size > 50) notes.removeAt(notes.size - 1) }
             "Spawned" -> {
                 val id = (v as JSONObject).optInt("session")
                 val want = wantOpen ?: return
@@ -146,33 +192,75 @@ object Link {
             "Artifacts" -> {
                 val o = v as JSONObject
                 artifactsBase = o.optString("base")
-                val a = o.getJSONArray("items")
-                artifacts.clear()
-                artifacts.addAll((0 until a.length()).map { i ->
-                    val x = a.getJSONObject(i)
-                    Artifact(x.optString("rel"), x.optString("kind"), x.optString("project"), x.optLong("size"), x.optLong("mtime"))
-                })
+                artifacts = o.optJSONArray("items").objs()
                 artifactsState = "done"
+            }
+            "ExecOut" -> {
+                val o = v as JSONObject
+                val id = o.optInt("id")
+                val d = o.optJSONArray("data")
+                val b = ByteArray(d?.length() ?: 0) { d!!.optInt(it).toByte() }
+                streams[id] = ((streams[id] ?: "") + String(b)).takeLast(200_000)
+            }
+            "ExecDone" -> {
+                val o = v as JSONObject
+                streamDone[o.optInt("id")] = when {
+                    o.optBoolean("timed_out") -> "timed out"
+                    o.isNull("code") -> "killed"
+                    else -> "exit ${o.optInt("code")}"
+                }
+            }
+            "TailLines" -> {
+                val o = v as JSONObject
+                val id = o.optInt("id")
+                val l = o.optJSONArray("lines")
+                val add = (0 until (l?.length() ?: 0)).joinToString("") { l!!.optString(it) + "\n" }
+                streams[id] = ((streams[id] ?: "") + add).takeLast(200_000)
+            }
+            "TailEnd" -> {
+                val o = v as JSONObject
+                streamDone[o.optInt("id")] = o.str("error").ifEmpty { "ended" }
             }
             "Error" -> {
                 lastError = v.toString()
                 wantOpen = null
+                last["Error"] = JSONObject().put("value", v.toString())
+            }
+            else -> last[k] = when (v) {
+                is JSONObject -> v
+                is JSONArray -> JSONObject().put("items", v)
+                else -> JSONObject().put("value", v?.toString() ?: "")
             }
         }
     }
 
+    // ---- sessions ----
+
     fun attach(name: String) {
         wantOpen = name
-        msg("AttachTmux", JSONObject().put("name", name))
+        if (serverVersion >= 23) msg("AttachTmuxView", JSONObject().put("name", name).put("ignore_size", viewOnly))
+        else msg("AttachTmux", JSONObject().put("name", name))
     }
 
-    fun newTmux(name: String, cmd: List<String>) {
+    /** Re-attach the open session in the other size mode. */
+    fun toggleSize(ctx: Context) {
+        viewOnly = !viewOnly
+        ctx.getSharedPreferences("bramble", 0).edit().putBoolean("viewOnly", viewOnly).apply()
+        val name = openTitle
+        if (openSession != null && name.isNotEmpty()) { closeTerm(); attach(name) }
+    }
+
+    fun newTmux(name: String, cwd: String, cmd: List<String>) {
         wantOpen = name
-        msg("NewTmux", JSONObject().put("name", name).put("cwd", "~/work").put("cmd", JSONArray(cmd)))
+        msg("NewTmux", JSONObject().put("name", name).put("cwd", cwd).put("cmd", JSONArray(cmd)))
     }
 
-    fun close() {
-        openSession?.let { msg("Unsubscribe", JSONObject().put("session", it)) }
+    /** Leave the terminal. Killing our PTY only detaches the tmux client. */
+    fun closeTerm() {
+        openSession?.let {
+            msg("Unsubscribe", JSONObject().put("session", it))
+            msg("Kill", JSONObject().put("session", it))
+        }
         openSession = null
     }
 
@@ -193,16 +281,67 @@ object Link {
         msg("Scroll", JSONObject().put("session", id).put("offset", offset))
     }
 
+    // ---- agent runs ----
+
+    fun openRun(id: Int) {
+        openRun?.let { if (it != id) msg("CloseRun", JSONObject().put("run", it)) }
+        blocks.clear(); openRun = id
+        msg("OpenRun", JSONObject().put("run", id))
+    }
+
+    fun closeRun() {
+        openRun?.let { msg("CloseRun", JSONObject().put("run", it)) }
+        openRun = null; blocks.clear()
+    }
+
+    fun startRun(kind: String, cwd: String, prompt: String, model: String?) {
+        val b = JSONObject().put("kind", kind).put("cwd", cwd).put("prompt", prompt).put("task", JSONObject.NULL)
+            .put("model", model ?: JSONObject.NULL)
+        msg("StartRun", b)
+    }
+
+    // ---- request helpers ----
+
+    /** Send a request and clear its old reply so the screen shows loading. */
+    fun ask(kind: String, reply: String, body: JSONObject) {
+        last.remove(reply); last.remove("Error")
+        msg(kind, body)
+    }
+
+    fun exec(cwd: String, cmd: String): Int {
+        val id = id()
+        streams[id] = ""; streamDone.remove(id)
+        msg("Exec", JSONObject().put("id", id).put("cwd", cwd).put("cmd", cmd).put("timeout_s", 600))
+        return id
+    }
+
+    fun tail(source: String): Int {
+        val id = id()
+        streams[id] = ""; streamDone.remove(id)
+        msg("Tail", JSONObject().put("id", id).put("source", source).put("lines", 300))
+        return id
+    }
+
+    fun tailStop(id: Int) = msg("TailStop", JSONObject().put("id", id))
+
     fun loadArtifacts() {
         artifactsState = "loading"
         msg("Artifacts", JSONObject().put("days", 30).put("max", 300))
     }
 
-    private var filesPort = 0
+    private val fwd = HashMap<Int, Int>()
+    /** A local port tunnelled to `vmPort` on the VM. Call off the main thread. */
+    fun forward(vmPort: Int): Int = synchronized(fwd) {
+        fwd[vmPort]?.let { return it }
+        val p = Core.forward(vmPort)
+        if (p > 0) fwd[vmPort] = p
+        p
+    }
+
     /** herd-serve's URL for `rel`, reachable here through the tunnel. Call off the main thread. */
     fun artifactUrl(rel: String): String? {
-        if (filesPort <= 0) filesPort = Core.forward(8421)
-        if (filesPort <= 0) return null
-        return artifactsBase.replace("127.0.0.1:8421", "127.0.0.1:$filesPort") + rel
+        val p = forward(8421)
+        if (p <= 0) return null
+        return artifactsBase.replace("127.0.0.1:8421", "127.0.0.1:$p") + rel
     }
 }

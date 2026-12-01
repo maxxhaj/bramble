@@ -3,6 +3,8 @@
 name: android
 on:
   workflow_dispatch:
+    inputs:
+      release: { description: "publish a GitHub release", type: boolean, default: true }
   push:
     tags: ["android-v*"]
 permissions:
@@ -54,6 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: "${{ env.APK }}" }
       - name: Release
+        if: github.ref_type == 'tag' || inputs.release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           tag="android-v$VER"
