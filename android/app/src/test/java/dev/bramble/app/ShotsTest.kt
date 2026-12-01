@@ -51,6 +51,8 @@ class ShotsTest {
                 val rk = r.keys().next()
                 val body = JSONObject(r.getJSONObject(rk).toString())
                 req?.optJSONObject(kind)?.opt("id")?.let { body.put("id", it) }
+                // a diff answers for whatever file was asked
+                if (kind == "GitDiff") req!!.getJSONObject(kind).getString("path").let { p -> body.put("path", p); body.optJSONObject("diff")?.put("path", p) }
                 android.os.Handler(Looper.getMainLooper()).post { Link.feed(JSONObject().put(rk, body).toString()) }
             }
         }

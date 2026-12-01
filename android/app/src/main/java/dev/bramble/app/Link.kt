@@ -46,6 +46,8 @@ object Link {
     var net by mutableStateOf<JSONObject?>(null)
     val notes = mutableStateListOf<JSONObject>()
     var health by mutableStateOf<JSONObject?>(null)
+    /** epoch s of the last Machine sample, for the offline strip */
+    var lastSeen by mutableStateOf(0L)
     /** "restarting" while the server said Bye and we haven't reconnected yet. */
     var bye by mutableStateOf("")
     var runs by mutableStateOf<List<JSONObject>>(emptyList())
@@ -177,7 +179,7 @@ object Link {
                 }
             }
             "Welcome" -> serverVersion = (v as JSONObject).optInt("version")
-            "Machine" -> machine = v as? JSONObject
+            "Machine" -> { machine = v as? JSONObject; lastSeen = System.currentTimeMillis() / 1000 }
             "Tmux" -> { tmux = arr(v); tmuxLoaded = true }
             "Repos" -> repos = arr(v)
             "Ports" -> ports = arr(v)

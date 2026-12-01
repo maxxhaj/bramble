@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
@@ -121,10 +122,18 @@ private fun Wolf(size: Dp) {
                 val o = r; val n = r - (if (long) 7f else 4f)
                 drawLine(H.BRONZE, Offset(r + (n * cos(a)).toFloat(), r + (n * sin(a)).toFloat()), Offset(r + (o * cos(a)).toFloat(), r + (o * sin(a)).toFloat()), 1.2f)
             }
-            drawCircle(H.LINE, r * .82f, style = Stroke(1.5f))
+            drawCircle(H.LINE, r * .80f, style = Stroke(1.5f))
+            // dashed ring between the ticks and the inner ring
+            for (i in 0 until 36) {
+                val a0 = i * 10f
+                drawArc(H.LINE, a0, 5f, false, Offset(r * .1f, r * .1f), Size(r * 1.8f, r * 1.8f), style = Stroke(1.5f))
+            }
+            // load as a thin arc on the inner ring
+            val load = ((Link.health?.optDouble("load1") ?: Link.machine?.optDouble("load1") ?: 0.0) / (Link.machine?.optInt("cores")?.coerceAtLeast(1) ?: 1)).toFloat().coerceIn(0f, 1f)
+            drawArc(H.STEEL, 90f, 360f * load, false, Offset(r * .2f, r * .2f), Size(r * 1.6f, r * 1.6f), style = Stroke(2f))
         }
-        Box(Modifier.size(size * .58f).background(H.STEEL.copy(alpha = .9f), CircleShape), contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.ic_wolf_howl), null, Modifier.size(size * .42f), colorFilter = ColorFilter.tint(H.BG))
+        Box(Modifier.size(size * .56f).clip(CircleShape).background(H.MOON), contentAlignment = Alignment.BottomCenter) {
+            Image(painterResource(R.drawable.ic_wolf_howl), null, Modifier.size(size * .50f).offset(x = size * .03f, y = size * .06f), colorFilter = ColorFilter.tint(H.BG))
         }
     }
 }
@@ -142,9 +151,16 @@ private fun Stats() {
         Triple("uptime", uptime(m?.optLong("uptime_s") ?: 0), "$ports port${if (ports == 1) "" else "s"} open"),
     )
     Divider()
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-        for ((l, v, s) in items) Column {
-            Label(l); T(v, H.FG, 15.sp); T(s, H.FAINT, 10.sp)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        // five across when there's room (Mac), else rows of three
+        val cols = if (maxWidth >= 560.dp) 5 else 3
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (row in items.chunked(cols)) Row(Modifier.fillMaxWidth()) {
+                for ((l, v, s) in row) Column(Modifier.weight(1f)) {
+                    Label(l); T(v, H.FG, 15.sp); T(s, H.FAINT, 10.sp)
+                }
+                repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
     Divider()
@@ -221,7 +237,7 @@ private fun Busiest() {
         if (p.isEmpty()) T(if (Link.up) "loading…" else "offline", H.FAINT, 11.sp)
         for (x in p) Row(verticalAlignment = Alignment.CenterVertically) {
             T("%5.1f%%".format(x.optDouble("cpu") * 100), if (x.optDouble("cpu") > .5) H.AMBER else H.STEEL, 11.sp, modifier = Modifier.width(56.dp))
-            T(x.str("command").substringAfterLast('/').take(60), H.FG, 11.5.sp, modifier = Modifier.weight(1f))
+            T(procName(x.str("command")).take(60), H.FG, 11.5.sp, modifier = Modifier.weight(1f))
             T(human(x.optLong("mem")), H.FAINT, 10.5.sp)
         }
     }

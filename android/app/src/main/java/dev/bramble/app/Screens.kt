@@ -194,7 +194,11 @@ fun GitScreen() {
                         Row(Modifier.fillMaxWidth().clickable { diff = f.str("path") }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             T(st.ifEmpty { " " }, H.GREEN, 12.sp, modifier = Modifier.width(14.dp))
                             T(un.ifEmpty { " " }, H.AMBER, 12.sp, modifier = Modifier.width(18.dp))
-                            T(f.str("path"), H.FG, 12.5.sp, modifier = Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                T(f.str("path").substringAfterLast('/'), H.FG, 12.5.sp)
+                                val dir = f.str("path").substringBeforeLast('/', "")
+                                if (dir.isNotEmpty()) T(dir, H.FAINT, 10.sp)
+                            }
                             T("+${f.optInt("added")}", H.GREEN, 11.sp); T(" −${f.optInt("removed")}", H.RED, 11.sp)
                             Spacer(Modifier.width(8.dp))
                             Box(Modifier.size(32.dp).clickable {
@@ -383,7 +387,7 @@ fun ProcsScreen() {
         LazyColumn {
             items(ps, key = { it.optInt("pid") }) { p ->
                 Row1(
-                    p.str("command").substringAfterLast('/').take(80), sub = "pid ${p.optInt("pid")}  ·  ${p.str("user")}  ·  ${human(p.optLong("mem"))}",
+                    procName(p.str("command")).take(60), sub = "pid ${p.optInt("pid")}  ·  ${p.str("user")}  ·  ${human(p.optLong("mem"))}",
                     trailing = "%.1f%%".format(p.optDouble("cpu") * 100), trailingColor = if (p.optDouble("cpu") > .5) H.AMBER else H.STEEL,
                     selected = sel?.optInt("pid") == p.optInt("pid"),
                 ) { sel = if (sel?.optInt("pid") == p.optInt("pid")) null else p }

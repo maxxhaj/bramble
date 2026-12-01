@@ -45,6 +45,8 @@ object H {
     val RED = Color(0xFFFF6B3D)
     val COPPER = Color(0xFFC98F5F)
     val STEEL = Color(0xFFB9B2AC)
+    /** the wolf dial's disk on Home */
+    val MOON = Color(0xFFA8A39D)
     val GOLD = Color(0xFFC9A15B)
     val BRONZE = Color(0xFF3D3834)
     val CLAUDE = Color(0xFFD97757)
@@ -221,6 +223,16 @@ fun Note(text: String, color: Color = H.FAINT, icon: String? = null) {
 
 @Composable
 fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(H.LINE))
+
+/** "node index.js" out of "/usr/bin/node /x/index.js start --port 1"; kernel threads stay "[kworker/0:1]". */
+fun procName(cmd: String): String {
+    if (cmd.startsWith("[")) return cmd
+    val t = cmd.trim().split(' ').filter { it.isNotEmpty() }
+    val b = t.firstOrNull()?.substringAfterLast('/') ?: return cmd
+    val interp = b in setOf("node", "python", "python3", "bash", "sh", "ruby", "perl", "deno", "bun") || b.startsWith("python3.")
+    val arg = t.drop(1).firstOrNull { !it.startsWith("-") }?.substringAfterLast('/')
+    return if (interp && arg != null) "$b $arg" else b
+}
 
 fun human(b: Long): String {
     val u = listOf("B", "K", "M", "G", "T")

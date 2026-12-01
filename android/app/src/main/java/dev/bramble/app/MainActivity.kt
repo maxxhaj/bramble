@@ -142,6 +142,7 @@ fun Shell(startMore: Boolean = false) {
 @Composable
 private fun TopBar(menu: (() -> Unit)?) {
     val m = Link.machine
+    val wide = menu == null
     Row(
         Modifier.fillMaxWidth().height(48.dp).background(H.BG).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -150,12 +151,12 @@ private fun TopBar(menu: (() -> Unit)?) {
         else Spacer(Modifier.width(8.dp))
         T("bramble", H.FG, 14.sp, androidx.compose.ui.text.font.FontWeight.SemiBold)
         T("  /  ${Nav.tab.label}", H.FAINT, 13.sp, modifier = Modifier.weight(1f))
-        if (m != null && Link.up) T("cpu ${(m.optDouble("cpu") * 100).toInt()}%  ram ${(m.optDouble("mem_used") * 100 / m.optDouble("mem_total").coerceAtLeast(1.0)).toInt()}%", H.FAINT, 11.sp, modifier = Modifier.padding(end = 10.dp))
+        if (wide && m != null && Link.up) T("cpu ${(m.optDouble("cpu") * 100).toInt()}%  ram ${(m.optDouble("mem_used") * 100 / m.optDouble("mem_total").coerceAtLeast(1.0)).toInt()}%", H.FAINT, 11.sp, modifier = Modifier.padding(end = 10.dp))
         Pip(when { Link.bye.isNotEmpty() -> H.AMBER; Link.up -> H.GREEN; Link.connecting -> H.AMBER; else -> H.RED })
         T(
             " " + when {
                 Link.bye.isNotEmpty() -> "restarting"
-                Link.up -> m?.str("host")?.ifEmpty { null } ?: "online"
+                Link.up -> if (wide) m?.str("host")?.ifEmpty { null } ?: "online" else ""
                 Link.connecting -> "connecting"
                 else -> "offline"
             },
@@ -163,6 +164,10 @@ private fun TopBar(menu: (() -> Unit)?) {
         )
     }
     Divider()
+    if (!Link.up && !Link.connecting) Row(Modifier.fillMaxWidth().background(H.AMBER.copy(alpha = .12f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ico("wifi-off", 13.dp, H.AMBER); Spacer(Modifier.width(8.dp))
+        T(if (Link.bye.isNotEmpty()) "server restarting, back in a moment" else ago(Link.lastSeen).let { if (it.isEmpty() || it == "now") "offline, reconnecting…" else "offline for $it, reconnecting…" }, H.AMBER, 11.sp, modifier = Modifier.weight(1f))
+    }
 }
 
 @Composable
