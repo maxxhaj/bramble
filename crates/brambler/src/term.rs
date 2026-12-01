@@ -1,6 +1,6 @@
 //! Terminal helpers: the screen model, colours, and key → bytes.
 
-use bramble_proto::{Color, Cursor, Frame, Row};
+use bramble_proto::{Color, Cursor, Frame, Row, Style};
 use gpui_kit::{self as gpui, KeyDownEvent, Rgba};
 
 #[derive(Default)]
@@ -28,6 +28,39 @@ impl Screen {
         if let Some(t) = f.title {
             self.title = t;
         }
+    }
+
+    /// Text between two (row, col) cells, inclusive, in reading order.
+    /// A wide run is one cell of width 2 (the server decides widths).
+    pub fn text_between(&self, a: (u16, u16), b: (u16, u16)) -> String {
+        let (s, e) = if a <= b { (a, b) } else { (b, a) };
+        let mut out = String::new();
+        for r in s.0..=e.0 {
+            let Some(row) = self.lines.get(r as usize) else { break };
+            let c0 = if r == s.0 { s.1 } else { 0 };
+            let c1 = if r == e.0 { e.1 } else { u16::MAX };
+            let (mut line, mut col) = (String::new(), 0u16);
+            for run in &row.runs {
+                if run.style.flags & Style::WIDE != 0 {
+                    if col + 2 > c0 && col <= c1 {
+                        line.push_str(&run.text);
+                    }
+                    col += 2;
+                } else {
+                    for ch in run.text.chars() {
+                        if col >= c0 && col <= c1 {
+                            line.push(ch);
+                        }
+                        col += 1;
+                    }
+                }
+            }
+            out.push_str(line.trim_end());
+            if r != e.0 {
+                out.push('\n');
+            }
+        }
+        out
     }
 }
 
@@ -122,4 +155,22 @@ pub fn key_bytes(ev: &KeyDownEvent) -> Option<Vec<u8>> {
     }
     v.extend_from_slice(text.as_bytes());
     Some(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bramble_proto::Run;
+
+    fn row(parts: &[(&str, u8)]) -> Row {
+        Row { runs: parts.iter().map(|(t, f)| Run { text: t.to_string(), style: Style { flags: *f, ..Default::default() } }).collect() }
+    }
+
+    #[test]
+    fn selection_text() {
+        let s = Screen { lines: vec![row(&[("hello world  ", 0)]), row(&[("a", 0), ("漢", Style::WIDE), ("b", 0)])], ..Default::default() };
+        assert_eq!(s.text_between((0, 6), (0, 10)), "world");
+        assert_eq!(s.text_between((0, 6), (1, 0)), "world  \na".replace("  \n", "\n"));
+        assert_eq!(s.text_between((1, 3), (1, 0)), "a漢b"); // reversed, wide = 2 cols
+    }
 }

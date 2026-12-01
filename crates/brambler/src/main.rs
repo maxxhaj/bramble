@@ -37,6 +37,10 @@ struct Brambler {
     font: String,
     font_size: f32,
     toast: Option<String>,
+    /// Mouse selection as (row, col) cells: anchor and head. `cell` is (width, height) in px.
+    sel: Option<((u16, u16), (u16, u16))>,
+    dragging: bool,
+    cell: (f32, f32),
     _rx: Task<()>,
 }
 
@@ -74,6 +78,9 @@ impl Brambler {
             font: std::env::var("BRAMBLER_FONT").unwrap_or(default_font.into()),
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(13.5),
             toast: None,
+            sel: None,
+            dragging: false,
+            cell: (8.0, 18.0),
             _rx: rx,
         }
     }
@@ -151,6 +158,13 @@ impl Brambler {
                         self.send(ClientMsg::Input { session: id, data });
                     }
                 }
+                "c" => {
+                    let text = self.sel.zip(self.active.and_then(|id| self.screens.get(&id))).map(|(s, sc)| sc.text_between(s.0, s.1));
+                    match text {
+                        Some(t) if !t.is_empty() => cx.write_to_clipboard(ClipboardItem::new_string(t)),
+                        _ => return, // ponytail: no selection → fall through, nothing to copy
+                    }
+                }
                 "=" | "+" => self.font_size = (self.font_size + 1.0).min(28.0),
                 "-" => self.font_size = (self.font_size - 1.0).max(9.0),
                 d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" => {
@@ -167,9 +181,18 @@ impl Brambler {
             return;
         }
         if let (Some(id), Some(data)) = (self.active, term::key_bytes(ev)) {
+            self.sel = None;
             self.send(ClientMsg::Input { session: id, data });
             cx.stop_propagation();
         }
+    }
+
+    /// Window point → (row, col) in the active screen, clamped to its edges.
+    fn cell_at(&self, p: Point<Pixels>) -> Option<(u16, u16)> {
+        let sc = self.screens.get(&self.active?)?;
+        let col = ((f32::from(p.x) - SIDEBAR - PAD) / self.cell.0).floor().clamp(0.0, sc.cols.saturating_sub(1) as f32);
+        let row = ((f32::from(p.y) - TOPBAR - PAD) / self.cell.1).floor().clamp(0.0, sc.rows.saturating_sub(1) as f32);
+        Some((row as u16, col as u16))
     }
 
     // ---------- view ----------
@@ -295,6 +318,7 @@ impl Brambler {
         let fs = px(self.font_size);
         let cw: f32 = window.text_system().advance(fid, fs, 'm').map(|s| s.width.into()).unwrap_or(self.font_size * 0.6);
         let lh = (self.font_size * 1.32).round();
+        self.cell = (cw, lh);
 
         let Some(id) = self.active else {
             return div()
@@ -352,6 +376,18 @@ impl Brambler {
             }
             body = body.child(line);
         }
+        if let Some((a, b)) = self.sel {
+            let (s, e) = if a <= b { (a, b) } else { (b, a) };
+            let mut c = rgb(theme::ACCENT);
+            c.a = 0.28;
+            for r in s.0..=e.0.min(screen.rows.saturating_sub(1)) {
+                let c0 = if r == s.0 { s.1 } else { 0 };
+                let c1 = if r == e.0 { e.1 } else { screen.cols.saturating_sub(1) };
+                body = body.child(
+                    div().absolute().left(px(c0 as f32 * cw)).top(px(r as f32 * lh)).w(px((c1 - c0 + 1) as f32 * cw)).h(px(lh)).bg(c),
+                );
+            }
+        }
         if screen.cursor.visible {
             let mut c = rgb(theme::ACCENT);
             c.a = 0.55;
@@ -402,7 +438,38 @@ impl Render for Brambler {
             .text_color(rgb(theme::FG))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.sel = None;
+                    if f32::from(ev.position.x) >= SIDEBAR {
+                        if let Some(c) = this.cell_at(ev.position) {
+                            this.sel = Some((c, c));
+                            this.dragging = true;
+                        }
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if this.dragging {
+                    if let (Some(c), Some((a, _))) = (this.cell_at(ev.position), this.sel) {
+                        this.sel = Some((a, c));
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.dragging = false;
+                    if this.sel.map_or(false, |(a, b)| a == b) {
+                        this.sel = None; // plain click, not a drag
+                    }
+                    cx.notify();
+                }),
+            )
             .child(sidebar)
             .child(terminal);
         if let Some(t) = self.toast.clone() {
