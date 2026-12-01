@@ -901,7 +901,6 @@ name = "bramble-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bramble-logic",
  "bramble-proto",
  "iroh",
  "jni 0.21.1",
@@ -961,8 +960,10 @@ dependencies = [
  "gpui-kit",
  "gpui-webview",
  "iroh",
+ "lsp-types",
  "qrcode",
  "regex",
+ "serde",
  "serde_json",
  "tokio",
  "wry",
