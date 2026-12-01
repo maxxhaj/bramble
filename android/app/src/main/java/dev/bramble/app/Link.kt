@@ -73,7 +73,8 @@ object Link {
     var openSession by mutableStateOf<Int?>(null)
     var openTitle by mutableStateOf("")
     /** The phone joins as a viewer that doesn't shrink the window (v23) unless told to take the size. */
-    var viewOnly by mutableStateOf(true)
+    // default: the phone sets the size. View-only keeps the Mac's width (190+ columns), which is unreadable in portrait
+    var viewOnly by mutableStateOf(false)
 
     val term = Term()
     var termTick by mutableIntStateOf(0)
@@ -95,7 +96,7 @@ object Link {
     }
 
     fun resume(ctx: Context): Boolean {
-        viewOnly = ctx.getSharedPreferences("bramble", 0).getBoolean("viewOnly", true)
+        viewOnly = ctx.getSharedPreferences("bramble", 0).getBoolean("viewOnly", false)
         val s = ctx.getSharedPreferences("bramble", 0).getString("server", null) ?: return false
         if (started) return true
         connect(ctx, s, "")

@@ -76,6 +76,10 @@ class TermView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         c.drawColor(bg)
         val t = Link.term
+        // the session can be wider than the screen (view-only next to the Mac): shrink to fit, never cut off
+        val fit = if (t.cols > 0 && t.rows > 0) minOf(1f, width / (t.cols * cw), height / (t.rows * ch)) else 1f
+        c.save()
+        c.scale(fit, fit)
         for (r in 0 until t.rows) {
             val line = t.lines.getOrNull(r) ?: continue
             val y = r * ch
