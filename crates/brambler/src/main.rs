@@ -1,21 +1,23 @@
 //! brambler — the laptop window onto bramble. Everything runs on the VM
-//! (brambled); this app only draws the state it is sent and forwards keys.
+//! (brambled); this app draws the runs and tasks it is sent, natively, and
+//! sends your words and decisions back.
 
+mod demo;
+mod doc;
+#[allow(dead_code)] // terminal cards come back later as one kind of card
 mod term;
 mod transport;
+mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use bramble_proto::{AgentStatus, ClientMsg, ServerMsg, SessionId, SessionInfo, Style};
+use bramble_proto::{
+    AgentKind, AgentStatus, Block, ClientMsg, Repo, RunId, RunInfo, ServerMsg, TaskAction, TaskId, TaskInfo, VERSION,
+};
 use futures::StreamExt;
 use gpui_kit::*;
-use term::{theme, Screen};
 use tokio::sync::mpsc::UnboundedSender;
 use transport::Event;
-
-const SIDEBAR: f32 = 240.0;
-const TOPBAR: f32 = 38.0;
-const PAD: f32 = 12.0;
 
 #[derive(PartialEq)]
 enum Conn {
@@ -24,31 +26,45 @@ enum Conn {
     Lost(String),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Board,
+    Run(RunId),
+}
+
 struct Brambler {
     host: String,
     net: UnboundedSender<ClientMsg>,
     conn: Conn,
     server: String,
-    sessions: Vec<SessionInfo>,
-    active: Option<SessionId>,
-    screens: HashMap<SessionId, Screen>,
-    sent_size: Option<(SessionId, u16, u16)>,
+    demo: bool,
+    runs: Vec<RunInfo>,
+    tasks: Vec<TaskInfo>,
+    repos: Vec<Repo>,
+    /// Transcripts, only for runs this device has opened.
+    blocks: HashMap<RunId, Vec<Block>>,
+    opened: HashSet<RunId>,
+    view: View,
+    /// Collapsed-by-default rows (thinking, tool output) that the user opened.
+    expanded: HashSet<(RunId, u32)>,
+    draft: String,
+    repo_pick: usize,
+    scroll: ScrollHandle,
     focus: FocusHandle,
-    font: String,
-    font_size: f32,
     toast: Option<String>,
-    /// Mouse selection as (row, col) cells: anchor and head. `cell` is (width, height) in px.
-    sel: Option<((u16, u16), (u16, u16))>,
-    dragging: bool,
-    cell: (f32, f32),
     _rx: Task<()>,
 }
 
 impl Brambler {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let host = std::env::args().nth(1).or_else(|| std::env::var("BRAMBLE_HOST").ok()).unwrap_or("bramble".into());
+        let demo = std::env::var("BRAMBLER_DEMO").is_ok();
         let (ui_tx, mut ui_rx) = futures::channel::mpsc::unbounded::<Event>();
-        let net = transport::start(host.clone(), ui_tx);
+        let net = if demo {
+            tokio::sync::mpsc::unbounded_channel().0 // demo: nothing listens, sends are dropped
+        } else {
+            transport::start(host.clone(), ui_tx)
+        };
         let rx = cx.spawn(async move |this, cx| {
             while let Some(ev) = ui_rx.next().await {
                 if this
@@ -64,25 +80,30 @@ impl Brambler {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let default_font = if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
-        Self {
+        let mut s = Self {
             host,
             net,
-            conn: Conn::Connecting,
+            conn: if demo { Conn::Online } else { Conn::Connecting },
             server: String::new(),
-            sessions: Vec::new(),
-            active: None,
-            screens: HashMap::new(),
-            sent_size: None,
+            demo,
+            runs: Vec::new(),
+            tasks: Vec::new(),
+            repos: Vec::new(),
+            blocks: HashMap::new(),
+            opened: HashSet::new(),
+            view: View::Board,
+            expanded: HashSet::new(),
+            draft: String::new(),
+            repo_pick: 0,
+            scroll: ScrollHandle::new(),
             focus,
-            font: std::env::var("BRAMBLER_FONT").unwrap_or(default_font.into()),
-            font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(13.5),
             toast: None,
-            sel: None,
-            dragging: false,
-            cell: (8.0, 18.0),
             _rx: rx,
+        };
+        if demo {
+            demo::fill(&mut s);
         }
+        s
     }
 
     fn send(&self, m: ClientMsg) {
@@ -98,412 +119,232 @@ impl Brambler {
             }
             Event::Connected => {
                 self.conn = Conn::Online;
-                self.sent_size = None;
-                if let Some(id) = self.active {
-                    self.send(ClientMsg::Subscribe { session: id });
-                }
+                // The server forgot what this device had open.
+                self.opened.clear();
+                self.open_needed();
             }
             Event::Lost(e) => self.conn = Conn::Lost(e),
             Event::Msg(m) => match m {
                 ServerMsg::Welcome { server, .. } => self.server = server,
-                ServerMsg::Sessions(s) => {
-                    self.sessions = s;
-                    if self.active.map_or(true, |a| !self.sessions.iter().any(|s| s.id == a)) {
-                        let first = self.sessions.iter().find(|s| s.alive).map(|s| s.id);
-                        self.active = None;
-                        if let Some(id) = first {
-                            self.select(id);
-                        }
+                ServerMsg::Runs(r) => {
+                    self.runs = r;
+                    self.open_needed();
+                }
+                ServerMsg::RunInfo(r) => {
+                    match self.runs.iter_mut().find(|x| x.id == r.id) {
+                        Some(x) => *x = r,
+                        None => self.runs.push(r),
+                    }
+                    self.open_needed();
+                }
+                ServerMsg::Tasks(t) => self.tasks = t,
+                ServerMsg::Repos(r) => self.repos = r,
+                ServerMsg::Transcript { run, start, blocks } => {
+                    let stick = self.at_bottom();
+                    let v = self.blocks.entry(run).or_default();
+                    v.truncate(start as usize);
+                    v.extend(blocks);
+                    if stick {
+                        self.scroll.scroll_to_bottom();
                     }
                 }
-                ServerMsg::Spawned { session } => self.select(session),
-                ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
-                ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
+                ServerMsg::Block { run, index, block } => {
+                    let stick = self.at_bottom(); // follow the stream only if the reader is already at the end
+                    let v = self.blocks.entry(run).or_default();
+                    match v.get_mut(index as usize) {
+                        Some(b) => *b = block,
+                        None => v.push(block),
+                    }
+                    if stick {
+                        self.scroll.scroll_to_bottom();
+                    }
+                }
+                ServerMsg::RunStarted { run } => {
+                    self.opened.insert(run); // the starter receives its transcript unasked
+                    self.view = View::Run(run);
+                }
                 ServerMsg::Error(e) => self.toast = Some(e),
-                ServerMsg::Pong(_) => {}
-                _ => {} // ponytail: Machine/Repos/Ports/Layout are for Field v0
+                _ => {} // sessions, frames, machine, ports, layout: later cards
             },
         }
     }
 
-    fn select(&mut self, id: SessionId) {
-        if self.active == Some(id) {
-            return;
-        }
-        if let Some(old) = self.active {
-            self.send(ClientMsg::Unsubscribe { session: old });
-        }
-        self.active = Some(id);
-        self.sent_size = None;
-        self.send(ClientMsg::Subscribe { session: id });
+    fn at_bottom(&self) -> bool {
+        let (o, m) = (self.scroll.offset(), self.scroll.max_offset());
+        f32::from(m.y) <= 0.0 || f32::from(-o.y) + 40.0 >= f32::from(m.y)
     }
 
-    fn spawn(&mut self, name: &str, cmd: &[&str]) {
-        self.send(ClientMsg::Spawn {
-            name: name.into(),
-            cwd: None,
-            cmd: cmd.iter().map(|s| s.to_string()).collect(),
-        });
+    /// Runs whose blocks this device needs: the one on screen, and any
+    /// waiting on a decision (so the Board can show the question itself).
+    fn wanted_runs(&self) -> Vec<RunId> {
+        let mut v: Vec<RunId> = self.runs.iter().filter(|r| r.status == AgentStatus::NeedsYou).map(|r| r.id).collect();
+        if let View::Run(id) = self.view {
+            v.push(id);
+        }
+        v
+    }
+
+    fn open_needed(&mut self) {
+        for id in self.wanted_runs() {
+            self.open(id);
+        }
+    }
+
+    fn open(&mut self, id: RunId) {
+        if self.opened.insert(id) {
+            self.send(ClientMsg::OpenRun { run: id });
+        }
+    }
+
+    fn go(&mut self, v: View) {
+        if let View::Run(old) = self.view {
+            let needs = self.runs.iter().any(|r| r.id == old && r.status == AgentStatus::NeedsYou);
+            if v != View::Run(old) && !needs && self.opened.remove(&old) {
+                self.send(ClientMsg::CloseRun { run: old });
+            }
+        }
+        self.view = v;
+        if let View::Run(id) = v {
+            self.open(id);
+            self.scroll.scroll_to_bottom();
+        }
+        self.draft.clear();
+    }
+
+    fn answer(&mut self, run: RunId, block: u32, option: u8) {
+        self.send(ClientMsg::Answer { run, block, option });
+        if let Some(Block::Ask { answered, .. }) = self.blocks.get_mut(&run).and_then(|v| v.get_mut(block as usize)) {
+            *answered = Some(option); // optimistic; the server's replacement block confirms
+        }
+    }
+
+    /// Latest unanswered Ask in a run, if any.
+    fn pending_ask(&self, run: RunId) -> Option<(u32, &Block)> {
+        self.blocks.get(&run)?.iter().enumerate().rev().find(|(_, b)| matches!(b, Block::Ask { answered: None, .. })).map(|(i, b)| (i as u32, b))
+    }
+
+    fn submit(&mut self) {
+        let text = self.draft.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        match self.view {
+            View::Run(run) => {
+                self.blocks.entry(run).or_default().push(Block::User { text: text.clone() }); // shown at once; the server's copy replaces by index
+                self.send(ClientMsg::Prompt { run, text });
+                self.scroll.scroll_to_bottom();
+            }
+            View::Board => {
+                let cwd = self.repos.get(self.repo_pick).map(|r| r.path.clone());
+                match cwd {
+                    Some(cwd) => self.send(ClientMsg::StartRun { kind: AgentKind::Claude, cwd, prompt: text, task: None, model: None }),
+                    None => {
+                        self.toast = Some("No repository known yet. Waiting for the server's repo list.".into());
+                        return;
+                    }
+                }
+            }
+        }
+        self.draft.clear();
+    }
+
+    fn task_action(&mut self, task: TaskId, action: TaskAction) {
+        self.send(ClientMsg::TaskAction { task, action });
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
-        if k.modifiers.platform {
+        let m = &k.modifiers;
+        if m.platform {
             match k.key.as_str() {
-                "t" => self.spawn("shell", &[]),
                 "v" => {
-                    if let (Some(id), Some(text)) = (self.active, cx.read_from_clipboard().and_then(|c| c.text())) {
-                        let mut data = b"\x1b[200~".to_vec();
-                        data.extend_from_slice(text.as_bytes());
-                        data.extend_from_slice(b"\x1b[201~");
-                        self.send(ClientMsg::Input { session: id, data });
+                    if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        self.draft.push_str(&t);
                     }
                 }
-                "c" => {
-                    let text = self.sel.zip(self.active.and_then(|id| self.screens.get(&id))).map(|(s, sc)| sc.text_between(s.0, s.1));
-                    match text {
-                        Some(t) if !t.is_empty() => cx.write_to_clipboard(ClipboardItem::new_string(t)),
-                        _ => return, // ponytail: no selection → fall through, nothing to copy
+                "." => {
+                    if let View::Run(run) = self.view {
+                        self.send(ClientMsg::Interrupt { run });
                     }
                 }
-                "=" | "+" => self.font_size = (self.font_size + 1.0).min(28.0),
-                "-" => self.font_size = (self.font_size - 1.0).max(9.0),
                 d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" => {
-                    let n = d.parse::<usize>().unwrap() - 1;
-                    if let Some(s) = self.sessions.get(n) {
-                        let id = s.id;
-                        self.select(id);
+                    // ⌘1…9 answers the open question of the run on screen, or the first one on the Board
+                    let n = d.parse::<u8>().unwrap() - 1;
+                    let run = match self.view {
+                        View::Run(r) => Some(r),
+                        View::Board => self.runs.iter().find(|r| r.status == AgentStatus::NeedsYou).map(|r| r.id),
+                    };
+                    if let Some(r) = run {
+                        if let Some((idx, Block::Ask { options, .. })) = self.pending_ask(r) {
+                            if (n as usize) < options.len() {
+                                self.answer(r, idx, n);
+                            }
+                        }
                     }
                 }
                 _ => return,
             }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if let (Some(id), Some(data)) = (self.active, term::key_bytes(ev)) {
-            self.sel = None;
-            self.send(ClientMsg::Input { session: id, data });
-            cx.stop_propagation();
-        }
-    }
-
-    /// Window point → (row, col) in the active screen, clamped to its edges.
-    fn cell_at(&self, p: Point<Pixels>) -> Option<(u16, u16)> {
-        let sc = self.screens.get(&self.active?)?;
-        let col = ((f32::from(p.x) - SIDEBAR - PAD) / self.cell.0).floor().clamp(0.0, sc.cols.saturating_sub(1) as f32);
-        let row = ((f32::from(p.y) - TOPBAR - PAD) / self.cell.1).floor().clamp(0.0, sc.rows.saturating_sub(1) as f32);
-        Some((row as u16, col as u16))
-    }
-
-    // ---------- view ----------
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (dot, label) = match &self.conn {
-            Conn::Online => (theme::GREEN, format!("{} · live", if self.server.is_empty() { &self.host } else { &self.server })),
-            Conn::Connecting => (theme::AMBER, format!("{} · connecting…", self.host)),
-            Conn::Lost(_) => (theme::RED, format!("{} · reconnecting…", self.host)),
-        };
-        let mut list = div().flex().flex_col().gap_1().px_2();
-        for (i, s) in self.sessions.iter().enumerate() {
-            let id = s.id;
-            let active = self.active == Some(id);
-            let (sc, st) = match (s.alive, s.status) {
-                (false, _) => (theme::MUTED, "exited"),
-                (_, AgentStatus::NeedsYou) => (theme::RED, "needs you"),
-                (_, AgentStatus::Working) => (theme::AMBER, "working"),
-                (_, AgentStatus::Idle) => (theme::GREEN, "idle"),
-                _ => (theme::GREEN, "running"),
-            };
-            let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or(s.cwd.clone());
-            let mut row = div()
-                .id(ElementId::Name(format!("s{id}").into()))
-                .flex()
-                .gap_2()
-                .items_center()
-                .px_2()
-                .py_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|d| d.bg(rgb(theme::PANEL_HI)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select(id);
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                }));
-            if active {
-                row = row.bg(rgb(theme::PANEL_HI)).border_l_2().border_color(rgb(theme::ACCENT));
-            }
-            let key = if i < 9 { format!("⌘{}", i + 1) } else { String::new() };
-            list = list.child(
-                row.child(div().size(px(8.)).flex_none().rounded_full().bg(rgb(sc))).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(if active { theme::FG } else { 0xb4b8c2 }))
-                                .child(format!("{}  {}", s.name, key)),
-                        )
-                        .child(div().text_xs().text_color(rgb(theme::MUTED)).truncate().child(format!("{st} · {title}"))),
-                ),
-            );
-        }
-        let button = |label: &'static str, cmd: &'static [&'static str], cx: &mut Context<Self>| {
-            div()
-                .id(label)
-                .flex_1()
-                .py_1()
-                .text_xs()
-                .text_center()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(theme::LINE))
-                .text_color(rgb(theme::FG))
-                .cursor_pointer()
-                .hover(|d| d.bg(rgb(theme::PANEL_HI)).border_color(rgb(theme::ACCENT)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let name = if cmd.is_empty() { "shell" } else { cmd[0] };
-                    this.spawn(name, cmd);
-                    window.focus(&this.focus, cx);
-                }))
-                .child(label)
-        };
-        let b1 = button("+ shell", &[], cx);
-        let b2 = button("+ claude", &["claude"], cx);
-        let b3 = button("+ agy", &["agy"], cx);
-        div()
-            .w(px(SIDEBAR))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::PANEL))
-            .border_r_1()
-            .border_color(rgb(theme::LINE))
-            .child(
-                div()
-                    .px_4()
-                    .pt_4()
-                    .pb_3()
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(rgb(theme::ACCENT)).child("⬡ brambler"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .mt_1()
-                            .child(div().size(px(6.)).rounded_full().bg(rgb(dot)))
-                            .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label)),
-                    ),
-            )
-            .child(div().px_4().pb_1().text_xs().text_color(rgb(theme::MUTED)).child("SESSIONS"))
-            .child(div().flex_1().child(list))
-            .child(
-                div()
-                    .p_3()
-                    .flex()
-                    .gap_1p5()
-                    .border_t_1()
-                    .border_color(rgb(theme::LINE))
-                    .child(b1)
-                    .child(b2)
-                    .child(b3),
-            )
-    }
-
-    fn terminal(&mut self, window: &mut Window) -> AnyElement {
-        let fid = window.text_system().resolve_font(&font(self.font.clone()));
-        let fs = px(self.font_size);
-        let cw: f32 = window.text_system().advance(fid, fs, 'm').map(|s| s.width.into()).unwrap_or(self.font_size * 0.6);
-        let lh = (self.font_size * 1.32).round();
-        self.cell = (cw, lh);
-
-        let Some(id) = self.active else {
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(div().text_xl().text_color(rgb(theme::FG)).child("Nothing running yet"))
-                .child(div().text_sm().text_color(rgb(theme::MUTED)).child("⌘T for a shell, or start claude / agy from the sidebar"))
-                .into_any_element();
-        };
-
-        // Size follows this window: tell brambled how many cells fit.
-        let vp = window.viewport_size();
-        let w: f32 = f32::from(vp.width) - SIDEBAR - PAD * 2.0;
-        let h: f32 = f32::from(vp.height) - TOPBAR - PAD * 2.0;
-        let cols = ((w / cw).floor() as u16).max(20);
-        let rows = ((h / lh).floor() as u16).max(5);
-        if self.conn == Conn::Online && self.sent_size != Some((id, cols, rows)) {
-            self.sent_size = Some((id, cols, rows));
-            self.send(ClientMsg::Resize { session: id, cols, rows });
-        }
-
-        let Some(screen) = self.screens.get(&id) else {
-            return div().flex_1().into_any_element();
-        };
-        let mut body = div().relative().font_family(self.font.clone()).text_size(fs).line_height(px(lh));
-        for row in &screen.lines {
-            let mut line = div().h(px(lh)).flex().flex_row().whitespace_nowrap();
-            for run in &row.runs {
-                let st = run.style;
-                let (mut fg, mut bg) = (term::color(st.fg, theme::FG), term::color(st.bg, theme::BG));
-                if st.flags & Style::INVERSE != 0 {
-                    std::mem::swap(&mut fg, &mut bg);
+        } else {
+            match k.key.as_str() {
+                "enter" if m.shift => self.draft.push('\n'),
+                "enter" => self.submit(),
+                "backspace" => {
+                    self.draft.pop();
                 }
-                if st.flags & Style::DIM != 0 {
-                    fg.a = 0.6;
+                "escape" => {
+                    if self.view != View::Board {
+                        self.go(View::Board);
+                    } else {
+                        self.draft.clear();
+                    }
                 }
-                let mut span = div().text_color(fg);
-                if bg != rgb(theme::BG) {
-                    span = span.bg(bg);
-                }
-                if st.flags & Style::BOLD != 0 {
-                    span = span.font_weight(FontWeight::BOLD);
-                }
-                if st.flags & Style::ITALIC != 0 {
-                    span = span.italic();
-                }
-                if st.flags & Style::WIDE != 0 {
-                    span = span.w(px(cw * 2.0)).flex_none();
-                }
-                line = line.child(span.child(run.text.clone()));
-            }
-            body = body.child(line);
-        }
-        if let Some((a, b)) = self.sel {
-            let (s, e) = if a <= b { (a, b) } else { (b, a) };
-            let mut c = rgb(theme::ACCENT);
-            c.a = 0.28;
-            for r in s.0..=e.0.min(screen.rows.saturating_sub(1)) {
-                let c0 = if r == s.0 { s.1 } else { 0 };
-                let c1 = if r == e.0 { e.1 } else { screen.cols.saturating_sub(1) };
-                body = body.child(
-                    div().absolute().left(px(c0 as f32 * cw)).top(px(r as f32 * lh)).w(px((c1 - c0 + 1) as f32 * cw)).h(px(lh)).bg(c),
-                );
+                _ => match k.key_char.as_deref() {
+                    Some(c) if !m.control && !c.chars().any(|c| c.is_control()) => self.draft.push_str(c),
+                    _ => return,
+                },
             }
         }
-        if screen.cursor.visible {
-            let mut c = rgb(theme::ACCENT);
-            c.a = 0.55;
-            body = body.child(
-                div()
-                    .absolute()
-                    .left(px(screen.cursor.col as f32 * cw))
-                    .top(px(screen.cursor.row as f32 * lh))
-                    .w(px(cw))
-                    .h(px(lh))
-                    .bg(c),
-            );
-        }
-        let title = if screen.title.is_empty() { "terminal".to_string() } else { screen.title.clone() };
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(
-                div()
-                    .h(px(TOPBAR))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(rgb(theme::LINE))
-                    .child(div().text_sm().text_color(rgb(theme::FG)).truncate().child(title))
-                    .child(div().text_xs().text_color(rgb(theme::MUTED)).child(format!("{}×{}", screen.cols, screen.rows))),
-            )
-            .child(div().flex_1().p(px(PAD)).overflow_hidden().child(body))
-            .into_any_element()
+        cx.stop_propagation();
+        cx.notify();
     }
 }
 
 impl Render for Brambler {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = self.sidebar(cx);
-        let terminal = self.terminal(window);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match self.view {
+            View::Board => self.board(cx),
+            View::Run(id) => self.run_view(id, cx),
+        };
         let mut root = div()
             .size_full()
             .relative()
-            .flex()
-            .flex_row()
-            .bg(rgb(theme::BG))
-            .text_color(rgb(theme::FG))
+            .bg(rgb(view::BG))
+            .text_color(rgb(view::FG))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus, cx);
-                    this.sel = None;
-                    if f32::from(ev.position.x) >= SIDEBAR {
-                        if let Some(c) = this.cell_at(ev.position) {
-                            this.sel = Some((c, c));
-                            this.dragging = true;
-                        }
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                if this.dragging {
-                    if let (Some(c), Some((a, _))) = (this.cell_at(ev.position), this.sel) {
-                        this.sel = Some((a, c));
-                        cx.notify();
-                    }
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.dragging = false;
-                    if this.sel.map_or(false, |(a, b)| a == b) {
-                        this.sel = None; // plain click, not a drag
-                    }
-                    cx.notify();
-                }),
-            )
-            .child(sidebar)
-            .child(terminal);
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
+            .child(body);
         if let Some(t) = self.toast.clone() {
-            root = root.child(
-                div()
-                    .id("toast")
-                    .absolute()
-                    .bottom(px(16.))
-                    .right(px(16.))
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(theme::PANEL_HI))
-                    .border_1()
-                    .border_color(rgb(theme::RED))
-                    .text_sm()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toast = None;
-                        cx.notify();
-                    }))
-                    .child(t),
-            );
+            root = root.child(self.toast_view(t, cx));
         }
         root
     }
 }
 
 fn main() {
+    let _ = VERSION; // the transport sends it in Hello
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         gpui_kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
-        let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+        let bounds = Bounds::centered(None, size(px(1180.), px(820.)), cx);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("bramble".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(18.), px(18.))),
+            }),
+            ..Default::default()
+        };
         gpui_kit::open_window(opts, cx, |window, cx| cx.new(|cx| Brambler::new(window, cx))).expect("open window");
     });
 }
