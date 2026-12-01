@@ -160,7 +160,7 @@ private fun TopBar(menu: (() -> Unit)?) {
         T(
             " " + when {
                 Link.bye.isNotEmpty() -> "restarting"
-                Link.up -> if (wide) m?.str("host")?.ifEmpty { null } ?: "online" else ""
+                Link.up -> (if (wide) m?.str("host")?.ifEmpty { null } ?: "online" else "") + if (Link.rtt >= 0) "  ${Link.rtt}ms" else ""
                 Link.connecting -> "connecting"
                 else -> "offline"
             },
@@ -229,13 +229,14 @@ fun SessionRow(s: org.json.JSONObject, indent: Boolean = false, after: () -> Uni
             icon = when (agent) { "Claude" -> "bot"; "Agy" -> "sparkles"; else -> "square-terminal" },
             pip = H.status(st),
             trailing = ago(s.optLong("created")),
-        , onLong = { WS.menu = s }) { Link.attach(s.str("name")); WS.saveLayout(s.str("name")); after() }
+            onLong = { WS.menu = s },
+        ) { Link.attach(s.str("name")); WS.saveLayout(s.str("name")); after() }
     }
 }
 
 @Composable
-fun Content(compact: Boolean) {
-    when (Nav.tab) {
+fun Content(compact: Boolean) = androidx.compose.animation.Crossfade(Nav.tab, animationSpec = androidx.compose.animation.core.tween(140), label = "tab") { tab ->
+    when (tab) {
         Tab.Home -> HomeScreen(compact)
         Tab.Live -> LiveScreen()
         Tab.Files -> FilesScreen()

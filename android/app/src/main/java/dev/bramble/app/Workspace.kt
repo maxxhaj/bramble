@@ -198,7 +198,7 @@ private fun WorktreeActions(m: JSONObject) {
         Key("start here", icon = "plus") { Nav.repo = wp; WS.menu = null; WS.launch = "" }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Key(if (sure) "really remove" else "remove worktree", danger = true, icon = "trash-2") {
+        Key(if (sure) "really remove" else "remove worktree", danger = true, icon = "trash") {
             if (!sure) sure = true
             else { Link.ask("WorktreeRemove", "WorktreeDone", JSONObject().put("repo", m.str("repo")).put("path", wp).put("force", false)); WS.menu = null }
         }
@@ -333,7 +333,7 @@ fun RestoreBanner() {
     LaunchedEffect(st) { st?.let { WS.onState(it) } }
     val (from, panes) = WS.restoreOffer ?: return
     Row(Modifier.fillMaxWidth().background(H.ACCENT.copy(alpha = .10f)).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Ico("history", 14.dp, H.ACCENT); Spacer(Modifier.width(8.dp))
+        Ico("rotate-cw", 14.dp, H.ACCENT); Spacer(Modifier.width(8.dp))
         T("$from had ${panes.first()} open", H.FG, 11.5.sp, modifier = Modifier.weight(1f))
         Key("continue", primary = true) { Link.attach(panes.first()); WS.restoreOffer = null }
         Spacer(Modifier.width(6.dp))
