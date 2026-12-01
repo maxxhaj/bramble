@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
-use bramble_proto::{AgentStatus, FileDiff, Hunk, LineNote, RunInfo, TaskAction, TaskInfo, TaskState};
+use bramble_proto::{
+    AgentStatus, FileDiff, Hunk, LineNote, RunInfo, TaskAction, TaskInfo, TaskState,
+};
 use parking_lot::Mutex;
 
 #[derive(Default)]
@@ -16,7 +18,11 @@ pub struct Tasks {
 }
 
 fn state_file() -> PathBuf {
-    let base = std::env::var("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+    let base = std::env::var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state")
+        });
     base.join("bramble/tasks.json")
 }
 
@@ -25,24 +31,46 @@ fn home() -> PathBuf {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().context("git")?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .context("git")?;
     if !out.status.success() {
-        bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn slug(title: &str) -> String {
-    let s: String = title.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let s: String = title
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
     let s: Vec<&str> = s.split('-').filter(|p| !p.is_empty()).take(5).collect();
     let s = s.join("-");
-    if s.is_empty() { "task".into() } else { s }
+    if s.is_empty() {
+        "task".into()
+    } else {
+        s
+    }
 }
 
 impl Tasks {
     pub fn load() -> Self {
-        let list = std::fs::read(state_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Tasks { list: Mutex::new(list) }
+        let list = std::fs::read(state_file())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Tasks {
+            list: Mutex::new(list),
+        }
     }
 
     fn save(&self) {
@@ -64,16 +92,33 @@ impl Tasks {
     /// Make the worktree; the caller starts the lead and calls `attach_run`.
     pub fn create(&self, repo: &str, title: &str) -> Result<TaskInfo> {
         let repo_path = PathBuf::from(repo);
-        let top = git(&repo_path, &["rev-parse", "--show-toplevel"])?.trim().to_string();
+        let top = git(&repo_path, &["rev-parse", "--show-toplevel"])?
+            .trim()
+            .to_string();
         let top = PathBuf::from(top);
-        let base = git(&top, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+        let base = git(&top, &["rev-parse", "--abbrev-ref", "HEAD"])?
+            .trim()
+            .to_string();
         let id = self.list.lock().iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        let name = top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into());
+        let name = top
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "repo".into());
         let s = format!("{}-{id}", slug(title));
         let wt = home().join("work/.wt").join(&name).join(&s);
         let branch = format!("bramble/{s}");
         std::fs::create_dir_all(wt.parent().unwrap())?;
-        git(&top, &["worktree", "add", "-b", &branch, &wt.to_string_lossy(), "HEAD"])?;
+        git(
+            &top,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &branch,
+                &wt.to_string_lossy(),
+                "HEAD",
+            ],
+        )?;
         let t = TaskInfo {
             id,
             title: title.to_string(),
@@ -86,7 +131,10 @@ impl Tasks {
             added: 0,
             removed: 0,
             files: 0,
-            created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            created_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
         };
         self.list.lock().push(t.clone());
         self.save();
@@ -111,12 +159,16 @@ impl Tasks {
             let mine: Vec<&RunInfo> = runs.iter().filter(|r| t.runs.contains(&r.id)).collect();
             let state = if mine.iter().any(|r| r.status == AgentStatus::NeedsYou) {
                 TaskState::NeedsYou
-            } else if mine.iter().any(|r| r.alive && r.status == AgentStatus::Working) {
+            } else if mine
+                .iter()
+                .any(|r| r.alive && r.status == AgentStatus::Working)
+            {
                 TaskState::Working
             } else {
                 TaskState::Review
             };
-            let (a, r, f) = diff_stat(Path::new(&t.worktree), &t.base).unwrap_or((t.added, t.removed, t.files));
+            let (a, r, f) =
+                diff_stat(Path::new(&t.worktree), &t.base).unwrap_or((t.added, t.removed, t.files));
             if state != t.state || (a, r, f) != (t.added, t.removed, t.files) {
                 t.state = state;
                 t.added = a;
@@ -155,9 +207,17 @@ impl Tasks {
             }
             TaskAction::PullRequest => {
                 git(wt, &["push", "-q", "-u", "origin", &t.branch])?;
-                let out = Command::new("gh").current_dir(wt).args(["pr", "create", "--fill", "--head", &t.branch, "--base", &t.base]).output()?;
+                let out = Command::new("gh")
+                    .current_dir(wt)
+                    .args([
+                        "pr", "create", "--fill", "--head", &t.branch, "--base", &t.base,
+                    ])
+                    .output()?;
                 if !out.status.success() {
-                    bail!("gh pr create: {}", String::from_utf8_lossy(&out.stderr).trim());
+                    bail!(
+                        "gh pr create: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
                 }
                 String::from_utf8_lossy(&out.stdout).trim().to_string()
             }
@@ -165,14 +225,29 @@ impl Tasks {
                 if !git(wt, &["status", "--porcelain"])?.trim().is_empty() {
                     bail!("commit the task first");
                 }
-                let cur = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+                let cur = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?
+                    .trim()
+                    .to_string();
                 if cur != t.base {
                     bail!("your checkout is on {cur}, not {}", t.base);
                 }
-                if !git(repo, &["status", "--porcelain", "--untracked-files=no"])?.trim().is_empty() {
+                if !git(repo, &["status", "--porcelain", "--untracked-files=no"])?
+                    .trim()
+                    .is_empty()
+                {
                     bail!("your checkout has uncommitted changes");
                 }
-                git(repo, &["merge", "--no-ff", "-q", "-m", &format!("Merge: {}", t.title), &t.branch])?;
+                git(
+                    repo,
+                    &[
+                        "merge",
+                        "--no-ff",
+                        "-q",
+                        "-m",
+                        &format!("Merge: {}", t.title),
+                        &t.branch,
+                    ],
+                )?;
                 git(repo, &["worktree", "remove", &t.worktree])?;
                 git(repo, &["branch", "-q", "-d", &t.branch])?;
                 self.set_state(id, TaskState::Merged);
@@ -225,16 +300,30 @@ pub fn parse_diff(text: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("diff --git a/") {
-            let path = rest.rsplit_once(" b/").map(|(_, b)| b).unwrap_or(rest).to_string();
-            files.push(FileDiff { path, added: 0, removed: 0, hunks: vec![] });
+            let path = rest
+                .rsplit_once(" b/")
+                .map(|(_, b)| b)
+                .unwrap_or(rest)
+                .to_string();
+            files.push(FileDiff {
+                path,
+                added: 0,
+                removed: 0,
+                hunks: vec![],
+            });
             continue;
         }
         let Some(f) = files.last_mut() else { continue };
         if line.starts_with("@@") {
-            f.hunks.push(Hunk { header: line.to_string(), lines: vec![] });
+            f.hunks.push(Hunk {
+                header: line.to_string(),
+                lines: vec![],
+            });
             continue;
         }
-        let Some(h) = f.hunks.last_mut() else { continue };
+        let Some(h) = f.hunks.last_mut() else {
+            continue;
+        };
         let (tag, body) = match line.chars().next() {
             Some('+') => {
                 f.added += 1;

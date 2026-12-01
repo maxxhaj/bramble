@@ -11,7 +11,10 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use bramble_proto::{AgentKind, AgentStatus, Block, FileDiff, Hunk, PlanItem, Role, RunId, RunInfo, ServerMsg, TaskId, ToolState};
+use bramble_proto::{
+    AgentKind, AgentStatus, Block, FileDiff, Hunk, PlanItem, Role, RunId, RunInfo, ServerMsg,
+    TaskId, ToolState,
+};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -22,8 +25,15 @@ const OUTPUT_MAX: usize = 4000;
 
 /// How to answer a pending Ask block.
 enum Pending {
-    Claude { request_id: String, input: Value, suggestions: Value },
-    Acp { rpc_id: Value, option_ids: Vec<String> },
+    Claude {
+        request_id: String,
+        input: Value,
+        suggestions: Value,
+    },
+    Acp {
+        rpc_id: Value,
+        option_ids: Vec<String>,
+    },
 }
 
 pub struct Run {
@@ -53,7 +63,12 @@ pub struct Runs {
 
 impl Runs {
     pub fn list(&self) -> Vec<RunInfo> {
-        let mut v: Vec<RunInfo> = self.map.lock().values().map(|r| r.info.lock().clone()).collect();
+        let mut v: Vec<RunInfo> = self
+            .map
+            .lock()
+            .values()
+            .map(|r| r.info.lock().clone())
+            .collect();
         v.sort_by_key(|r| r.id);
         v
     }
@@ -79,7 +94,14 @@ impl Runs {
         let mut cmd = match kind {
             AgentKind::Claude => {
                 let mut c = Command::new("claude");
-                c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
+                c.args([
+                    "-p",
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                ]);
                 c.args(["--permission-prompt-tool", "stdio"]);
                 if let Some(m) = &model {
                     c.args(["--model", m]);
@@ -106,13 +128,21 @@ impl Runs {
         let mut stdin = child.stdin.take().context("stdin")?;
         tokio::spawn(async move {
             while let Some(line) = stdin_rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.write_all(b"\n").await.is_err() {
+                if stdin.write_all(line.as_bytes()).await.is_err()
+                    || stdin.write_all(b"\n").await.is_err()
+                {
                     break;
                 }
                 let _ = stdin.flush().await;
             }
         });
-        let title: String = prompt.lines().next().unwrap_or("").chars().take(80).collect();
+        let title: String = prompt
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect();
         let run = Arc::new(Run {
             info: Mutex::new(RunInfo {
                 id,
@@ -150,7 +180,9 @@ impl Runs {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(l)) = lines.next_line().await {
-                    let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+                    let Ok(v) = serde_json::from_str::<Value>(&l) else {
+                        continue;
+                    };
                     match kind {
                         AgentKind::Claude => run.on_claude(v),
                         AgentKind::Agy => run.on_acp(v),
@@ -172,7 +204,10 @@ impl Runs {
                 let status = child.wait().await.ok();
                 let ok = status.map(|s| s.success()).unwrap_or(false);
                 if !ok && !tail.is_empty() {
-                    run.push(Block::Notice { text: tail.join("\n"), error: true });
+                    run.push(Block::Notice {
+                        text: tail.join("\n"),
+                        error: true,
+                    });
                 }
                 run.set(|i| {
                     i.alive = false;
@@ -194,7 +229,9 @@ impl Runs {
                     "clientInfo":{"name":"brambled","version":env!("CARGO_PKG_VERSION")}}}));
                 run.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":cwd,"mcpServers":[]}}));
                 run.queued.lock().push(prompt);
-                run.push(Block::User { text: run.queued.lock()[0].clone() });
+                run.push(Block::User {
+                    text: run.queued.lock()[0].clone(),
+                });
             }
         }
         let _ = events.send(ServerMsg::Runs(self.list()));
@@ -203,7 +240,10 @@ impl Runs {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn trim(s: &str, max: usize) -> String {
@@ -218,7 +258,10 @@ fn trim(s: &str, max: usize) -> String {
 }
 
 fn short_path(p: &str, cwd: &str) -> String {
-    p.strip_prefix(cwd).map(|r| r.trim_start_matches('/').to_string()).filter(|r| !r.is_empty()).unwrap_or_else(|| p.to_string())
+    p.strip_prefix(cwd)
+        .map(|r| r.trim_start_matches('/').to_string())
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| p.to_string())
 }
 
 impl Run {
@@ -248,7 +291,11 @@ impl Run {
             bl.push(b.clone());
             (bl.len() - 1) as u32
         };
-        let _ = self.events.send(ServerMsg::Block { run: self.id(), index: idx, block: b });
+        let _ = self.events.send(ServerMsg::Block {
+            run: self.id(),
+            index: idx,
+            block: b,
+        });
         self.set(|_| {});
         idx
     }
@@ -257,15 +304,26 @@ impl Run {
     fn update(&self, idx: u32, f: impl FnOnce(&mut Block)) {
         let b = {
             let mut bl = self.blocks.lock();
-            let Some(b) = bl.get_mut(idx as usize) else { return };
+            let Some(b) = bl.get_mut(idx as usize) else {
+                return;
+            };
             f(b);
             b.clone()
         };
-        let _ = self.events.send(ServerMsg::Block { run: self.id(), index: idx, block: b });
+        let _ = self.events.send(ServerMsg::Block {
+            run: self.id(),
+            index: idx,
+            block: b,
+        });
     }
 
     pub fn transcript(&self, start: u32) -> Vec<Block> {
-        self.blocks.lock().iter().skip(start as usize).cloned().collect()
+        self.blocks
+            .lock()
+            .iter()
+            .skip(start as usize)
+            .cloned()
+            .collect()
     }
 
     fn begin_turn(&self) {
@@ -306,8 +364,10 @@ impl Run {
             *n += 1;
             *n
         };
-        self.send(json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
-            "sessionId":sid,"prompt":[{"type":"text","text":text}]}}));
+        self.send(
+            json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
+            "sessionId":sid,"prompt":[{"type":"text","text":text}]}}),
+        );
         self.begin_turn();
     }
 
@@ -336,13 +396,21 @@ impl Run {
 
     /// Answer Ask block `idx` with option `opt`.
     pub fn answer(&self, idx: u32, opt: u8) {
-        let Some(p) = self.pending.lock().remove(&idx) else { return };
+        let Some(p) = self.pending.lock().remove(&idx) else {
+            return;
+        };
         match p {
-            Pending::Claude { request_id, input, suggestions } => {
+            Pending::Claude {
+                request_id,
+                input,
+                suggestions,
+            } => {
                 // options: 0 Allow, 1 Allow always, 2 Deny
                 let resp = match opt {
                     0 => json!({"behavior":"allow","updatedInput":input}),
-                    1 => json!({"behavior":"allow","updatedInput":input,"updatedPermissions":suggestions}),
+                    1 => {
+                        json!({"behavior":"allow","updatedInput":input,"updatedPermissions":suggestions})
+                    }
                     _ => json!({"behavior":"deny","message":"Denied from bramble."}),
                 };
                 self.send(json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":resp}}));
@@ -362,14 +430,26 @@ impl Run {
         });
         let still = !self.pending.lock().is_empty();
         self.set(|i| {
-            i.status = if still { AgentStatus::NeedsYou } else { AgentStatus::Working };
+            i.status = if still {
+                AgentStatus::NeedsYou
+            } else {
+                AgentStatus::Working
+            };
         });
     }
 
     fn end_turn(&self, cost: Option<f32>) {
-        let ms = self.turn_started.lock().take().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+        let ms = self
+            .turn_started
+            .lock()
+            .take()
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(0);
         let c = cost.unwrap_or(0.0);
-        self.push(Block::TurnEnd { cost_usd: c, duration_ms: ms });
+        self.push(Block::TurnEnd {
+            cost_usd: c,
+            duration_ms: ms,
+        });
         self.set(|i| {
             i.cost_usd += c;
             i.status = AgentStatus::Idle;
@@ -387,7 +467,9 @@ impl Run {
                 }
             }
             "assistant" => {
-                let Some(content) = v["message"]["content"].as_array() else { return };
+                let Some(content) = v["message"]["content"].as_array() else {
+                    return;
+                };
                 for c in content {
                     match c["type"].as_str().unwrap_or("") {
                         "text" => {
@@ -408,32 +490,55 @@ impl Run {
                                 continue; // plumbing, not work
                             }
                             let cwd = self.info.lock().cwd.clone();
-                            let (kind, title, detail, diff) = describe_claude_tool(name, &c["input"], &cwd);
+                            let (kind, title, detail, diff) =
+                                describe_claude_tool(name, &c["input"], &cwd);
                             self.set(|i| i.activity = title.clone());
-                            let idx = self.push(Block::Tool { id: c["id"].as_str().unwrap_or("").into(), kind, title, detail, state: ToolState::Running, output: String::new(), diff });
-                            self.tools.lock().insert(c["id"].as_str().unwrap_or("").to_string(), idx);
+                            let idx = self.push(Block::Tool {
+                                id: c["id"].as_str().unwrap_or("").into(),
+                                kind,
+                                title,
+                                detail,
+                                state: ToolState::Running,
+                                output: String::new(),
+                                diff,
+                            });
+                            self.tools
+                                .lock()
+                                .insert(c["id"].as_str().unwrap_or("").to_string(), idx);
                         }
                         _ => {}
                     }
                 }
             }
             "user" => {
-                let Some(content) = v["message"]["content"].as_array() else { return };
+                let Some(content) = v["message"]["content"].as_array() else {
+                    return;
+                };
                 for c in content {
                     if c["type"] != "tool_result" {
                         continue;
                     }
                     let id = c["tool_use_id"].as_str().unwrap_or("");
-                    let Some(idx) = self.tools.lock().get(id).copied() else { continue };
+                    let Some(idx) = self.tools.lock().get(id).copied() else {
+                        continue;
+                    };
                     let failed = c["is_error"].as_bool().unwrap_or(false);
                     let out = match &c["content"] {
                         Value::String(s) => s.clone(),
-                        Value::Array(a) => a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                        Value::Array(a) => a
+                            .iter()
+                            .filter_map(|x| x["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n"),
                         _ => String::new(),
                     };
                     self.update(idx, |b| {
                         if let Block::Tool { state, output, .. } = b {
-                            *state = if failed { ToolState::Failed } else { ToolState::Done };
+                            *state = if failed {
+                                ToolState::Failed
+                            } else {
+                                ToolState::Done
+                            };
                             *output = trim(&out, OUTPUT_MAX);
                         }
                     });
@@ -460,7 +565,10 @@ impl Run {
                     Pending::Claude {
                         request_id: v["request_id"].as_str().unwrap_or("").into(),
                         input: req["input"].clone(),
-                        suggestions: req.get("permission_suggestions").cloned().unwrap_or(json!([])),
+                        suggestions: req
+                            .get("permission_suggestions")
+                            .cloned()
+                            .unwrap_or(json!([])),
                     },
                 );
                 self.set(|i| i.status = AgentStatus::NeedsYou);
@@ -472,7 +580,10 @@ impl Run {
                 self.end_turn(cost.map(|c| (c - prev).max(0.0)));
                 if v["is_error"].as_bool().unwrap_or(false) {
                     if let Some(r) = v["result"].as_str() {
-                        self.push(Block::Notice { text: r.into(), error: true });
+                        self.push(Block::Notice {
+                            text: r.into(),
+                            error: true,
+                        });
                     }
                 }
             }
@@ -493,12 +604,21 @@ impl Run {
                     let idx = self.push(Block::Ask {
                         title: tc["title"].as_str().unwrap_or("Permission").to_string(),
                         detail: acp_detail(tc),
-                        options: opts.iter().map(|o| o["name"].as_str().unwrap_or("?").to_string()).collect(),
+                        options: opts
+                            .iter()
+                            .map(|o| o["name"].as_str().unwrap_or("?").to_string())
+                            .collect(),
                         answered: None,
                     });
                     self.pending.lock().insert(
                         idx,
-                        Pending::Acp { rpc_id: v["id"].clone(), option_ids: opts.iter().map(|o| o["optionId"].as_str().unwrap_or("").to_string()).collect() },
+                        Pending::Acp {
+                            rpc_id: v["id"].clone(),
+                            option_ids: opts
+                                .iter()
+                                .map(|o| o["optionId"].as_str().unwrap_or("").to_string())
+                                .collect(),
+                        },
                     );
                     self.set(|i| i.status = AgentStatus::NeedsYou);
                 } else {
@@ -514,7 +634,10 @@ impl Run {
         // A response to one of ours.
         if let Some(err) = v.get("error") {
             let msg = err["message"].as_str().unwrap_or("agent error").to_string();
-            self.push(Block::Notice { text: msg, error: true });
+            self.push(Block::Notice {
+                text: msg,
+                error: true,
+            });
             if self.info.lock().status == AgentStatus::Working {
                 self.end_turn(None);
             }
@@ -548,7 +671,12 @@ impl Run {
                 let last = self.blocks.lock().len().checked_sub(1);
                 let same = streaming
                     && last
-                        .map(|i| matches!((&self.blocks.lock()[i], thought), (Block::Text { .. }, false) | (Block::Thinking { .. }, true)))
+                        .map(|i| {
+                            matches!(
+                                (&self.blocks.lock()[i], thought),
+                                (Block::Text { .. }, false) | (Block::Thinking { .. }, true)
+                            )
+                        })
                         .unwrap_or(false);
                 if same {
                     self.update(last.unwrap() as u32, |b| match b {
@@ -556,7 +684,11 @@ impl Run {
                         _ => {}
                     });
                 } else {
-                    self.push(if thought { Block::Thinking { text: chunk } } else { Block::Text { text: chunk } });
+                    self.push(if thought {
+                        Block::Thinking { text: chunk }
+                    } else {
+                        Block::Text { text: chunk }
+                    });
                     *self.streaming.lock() = true;
                 }
                 if thought {
@@ -569,17 +701,34 @@ impl Run {
                 let kind = u["kind"].as_str().unwrap_or("other").to_string();
                 let (output, diff) = acp_content(u);
                 self.set(|i| i.activity = title.clone());
-                let idx = self.push(Block::Tool { id: id.clone(), kind, title, detail: acp_detail(u), state: acp_state(u), output, diff });
+                let idx = self.push(Block::Tool {
+                    id: id.clone(),
+                    kind,
+                    title,
+                    detail: acp_detail(u),
+                    state: acp_state(u),
+                    output,
+                    diff,
+                });
                 self.tools.lock().insert(id, idx);
             }
             "tool_call_update" => {
                 let id = u["toolCallId"].as_str().unwrap_or("");
-                let Some(idx) = self.tools.lock().get(id).copied() else { return };
+                let Some(idx) = self.tools.lock().get(id).copied() else {
+                    return;
+                };
                 let (out, d) = acp_content(u);
                 let st = u.get("status").map(|_| acp_state(u));
                 let t = u["title"].as_str().map(String::from);
                 self.update(idx, |b| {
-                    if let Block::Tool { state, output, diff, title, .. } = b {
+                    if let Block::Tool {
+                        state,
+                        output,
+                        diff,
+                        title,
+                        ..
+                    } = b
+                    {
                         if let Some(s) = st {
                             *state = s;
                         }
@@ -600,11 +749,18 @@ impl Run {
                     .as_array()
                     .map(|a| {
                         a.iter()
-                            .map(|e| PlanItem { text: e["content"].as_str().unwrap_or("").into(), state: e["status"].as_str().unwrap_or("pending").into() })
+                            .map(|e| PlanItem {
+                                text: e["content"].as_str().unwrap_or("").into(),
+                                state: e["status"].as_str().unwrap_or("pending").into(),
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
-                let last_plan = self.blocks.lock().iter().rposition(|b| matches!(b, Block::Plan { .. }));
+                let last_plan = self
+                    .blocks
+                    .lock()
+                    .iter()
+                    .rposition(|b| matches!(b, Block::Plan { .. }));
                 match last_plan {
                     Some(i) => self.update(i as u32, |b| *b = Block::Plan { items }),
                     None => {
@@ -634,11 +790,22 @@ fn acp_detail(tc: &Value) -> String {
     match &tc["rawInput"] {
         Value::Null => String::new(),
         Value::String(s) => trim(s, 300),
-        v => ["CommandLine", "command", "AbsolutePath", "file_path", "path", "Query", "query", "url", "Url", "toolSummary"]
-            .iter()
-            .find_map(|k| v.get(*k).and_then(|c| c.as_str()))
-            .map(|s| trim(s, 600))
-            .unwrap_or_else(|| trim(&v.to_string(), 300)),
+        v => [
+            "CommandLine",
+            "command",
+            "AbsolutePath",
+            "file_path",
+            "path",
+            "Query",
+            "query",
+            "url",
+            "Url",
+            "toolSummary",
+        ]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(|c| c.as_str()))
+        .map(|s| trim(s, 600))
+        .unwrap_or_else(|| trim(&v.to_string(), 300)),
     }
 }
 
@@ -648,7 +815,11 @@ fn acp_content(u: &Value) -> (String, Option<FileDiff>) {
     for c in u["content"].as_array().into_iter().flatten() {
         match c["type"].as_str().unwrap_or("") {
             "diff" => {
-                diff = Some(make_diff(c["path"].as_str().unwrap_or(""), c["oldText"].as_str().unwrap_or(""), c["newText"].as_str().unwrap_or("")));
+                diff = Some(make_diff(
+                    c["path"].as_str().unwrap_or(""),
+                    c["oldText"].as_str().unwrap_or(""),
+                    c["newText"].as_str().unwrap_or(""),
+                ));
             }
             "content" => {
                 if let Some(t) = c["content"]["text"].as_str() {
@@ -662,26 +833,69 @@ fn acp_content(u: &Value) -> (String, Option<FileDiff>) {
 }
 
 /// (kind, title, detail, diff) for one Claude tool call.
-fn describe_claude_tool(name: &str, input: &Value, cwd: &str) -> (String, String, String, Option<FileDiff>) {
+fn describe_claude_tool(
+    name: &str,
+    input: &Value,
+    cwd: &str,
+) -> (String, String, String, Option<FileDiff>) {
     let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
     let path = short_path(&s("file_path"), cwd);
     match name {
         "Read" => ("read".into(), format!("Read {path}"), String::new(), None),
-        "Write" => ("write".into(), format!("Write {path}"), String::new(), Some(make_diff(&path, "", &s("content")))),
-        "Edit" => ("edit".into(), format!("Edit {path}"), String::new(), Some(make_diff(&path, &s("old_string"), &s("new_string")))),
+        "Write" => (
+            "write".into(),
+            format!("Write {path}"),
+            String::new(),
+            Some(make_diff(&path, "", &s("content"))),
+        ),
+        "Edit" => (
+            "edit".into(),
+            format!("Edit {path}"),
+            String::new(),
+            Some(make_diff(&path, &s("old_string"), &s("new_string"))),
+        ),
         "MultiEdit" => ("edit".into(), format!("Edit {path}"), String::new(), None),
         "Bash" => {
             let d = s("description");
-            let title = if d.is_empty() { "Run command".to_string() } else { d };
+            let title = if d.is_empty() {
+                "Run command".to_string()
+            } else {
+                d
+            };
             ("bash".into(), title, trim(&s("command"), 600), None)
         }
-        "Grep" => ("search".into(), format!("Search {}", s("pattern")), s("path"), None),
-        "Glob" => ("search".into(), format!("Find {}", s("pattern")), s("path"), None),
+        "Grep" => (
+            "search".into(),
+            format!("Search {}", s("pattern")),
+            s("path"),
+            None,
+        ),
+        "Glob" => (
+            "search".into(),
+            format!("Find {}", s("pattern")),
+            s("path"),
+            None,
+        ),
         "WebFetch" => ("fetch".into(), "Fetch page".into(), s("url"), None),
-        "WebSearch" => ("fetch".into(), format!("Search web: {}", s("query")), String::new(), None),
-        "Task" | "Agent" => ("task".into(), format!("Subagent: {}", s("description")), String::new(), None),
+        "WebSearch" => (
+            "fetch".into(),
+            format!("Search web: {}", s("query")),
+            String::new(),
+            None,
+        ),
+        "Task" | "Agent" => (
+            "task".into(),
+            format!("Subagent: {}", s("description")),
+            String::new(),
+            None,
+        ),
         "TodoWrite" => ("plan".into(), "Update plan".into(), String::new(), None),
-        _ => ("other".into(), name.to_string(), trim(&input.to_string(), 300), None),
+        _ => (
+            "other".into(),
+            name.to_string(),
+            trim(&input.to_string(), 300),
+            None,
+        ),
     }
 }
 
@@ -709,7 +923,19 @@ pub fn make_diff(path: &str, old: &str, new: &str) -> FileDiff {
             }
         }
         let first = &g[0];
-        hunks.push(Hunk { header: format!("@@ -{} +{} @@", first.old_range().start + 1, first.new_range().start + 1), lines });
+        hunks.push(Hunk {
+            header: format!(
+                "@@ -{} +{} @@",
+                first.old_range().start + 1,
+                first.new_range().start + 1
+            ),
+            lines,
+        });
     }
-    FileDiff { path: path.to_string(), added, removed, hunks }
+    FileDiff {
+        path: path.to_string(),
+        added,
+        removed,
+        hunks,
+    }
 }

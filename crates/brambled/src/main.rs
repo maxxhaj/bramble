@@ -7,8 +7,8 @@ mod agents;
 mod objects;
 mod session;
 mod sys;
-mod tmux;
 mod tasks;
+mod tmux;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -16,10 +16,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use bramble_proto::{read_msg, write_msg, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId, MIN_VERSION, VERSION};
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use bramble_proto::{
+    read_msg, write_msg, ClientMsg, Cursor, Frame, Role, Row, ServerMsg, SessionId, MIN_VERSION,
+    VERSION,
+};
 use parking_lot::Mutex;
 use session::Session;
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -57,7 +60,10 @@ pub fn socket_path() -> PathBuf {
     }
     match std::env::var("XDG_RUNTIME_DIR") {
         Ok(d) => PathBuf::from(d).join("brambled.sock"),
-        Err(_) => PathBuf::from(format!("/tmp/brambled-{}.sock", std::env::var("USER").unwrap_or_default())),
+        Err(_) => PathBuf::from(format!(
+            "/tmp/brambled-{}.sock",
+            std::env::var("USER").unwrap_or_default()
+        )),
     }
 }
 
@@ -76,7 +82,9 @@ async fn main() -> Result<()> {
 
 async fn bridge() -> Result<()> {
     let path = socket_path();
-    let sock = UnixStream::connect(&path).await.with_context(|| format!("connect {}", path.display()))?;
+    let sock = UnixStream::connect(&path)
+        .await
+        .with_context(|| format!("connect {}", path.display()))?;
     let (mut sr, mut sw) = sock.into_split();
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
@@ -93,7 +101,11 @@ async fn serve() -> Result<()> {
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    eprintln!("brambled {} listening on {}", env!("CARGO_PKG_VERSION"), path.display());
+    eprintln!(
+        "brambled {} listening on {}",
+        env!("CARGO_PKG_VERSION"),
+        path.display()
+    );
     let hub = Arc::new(Hub {
         world: objects::World::load(),
         sessions: Default::default(),
@@ -112,7 +124,9 @@ async fn serve() -> Result<()> {
             loop {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 let h = hub.clone();
-                let changed = tokio::task::spawn_blocking(move || h.tasks.refresh(&h.runs.list())).await.unwrap_or(false);
+                let changed = tokio::task::spawn_blocking(move || h.tasks.refresh(&h.runs.list()))
+                    .await
+                    .unwrap_or(false);
                 if changed {
                     let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
                 }
@@ -136,7 +150,12 @@ async fn serve() -> Result<()> {
 }
 
 /// Serve one client over any byte stream (unix socket now, QUIC later).
-async fn client<R, W>(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>, mut r: R, mut w: W) -> Result<()>
+async fn client<R, W>(
+    hub: Arc<Hub>,
+    events: broadcast::Sender<ServerMsg>,
+    mut r: R,
+    mut w: W,
+) -> Result<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -180,12 +199,18 @@ where
             // Broadcast carries the new owner's id in `device` as "id\tname";
             // each client gets its own `you`.
             let m = match m {
-                ServerMsg::SizeOwner { session, device, .. } => {
+                ServerMsg::SizeOwner {
+                    session, device, ..
+                } => {
                     if ver_fwd.load(Ordering::Relaxed) < 5 {
                         continue;
                     }
                     let (id, name) = device.split_once('\t').unwrap_or(("0", &device));
-                    ServerMsg::SizeOwner { session, you: id.parse::<u64>().ok() == Some(me), device: name.to_string() }
+                    ServerMsg::SizeOwner {
+                        session,
+                        you: id.parse::<u64>().ok() == Some(me),
+                        device: name.to_string(),
+                    }
                 }
                 m => m,
             };
@@ -199,10 +224,19 @@ where
     let result = async {
         while let Some(msg) = read_msg::<_, ClientMsg>(&mut r).await? {
             match msg {
-                ClientMsg::Hello { version, device: d, .. } => {
-                    tx.send(ServerMsg::Welcome { version: VERSION, server: hostname() }).await?;
+                ClientMsg::Hello {
+                    version, device: d, ..
+                } => {
+                    tx.send(ServerMsg::Welcome {
+                        version: VERSION,
+                        server: hostname(),
+                    })
+                    .await?;
                     if !(MIN_VERSION..=VERSION).contains(&version) {
-                        tx.send(ServerMsg::Error(format!("protocol {version} not in {MIN_VERSION}..={VERSION}"))).await?;
+                        tx.send(ServerMsg::Error(format!(
+                            "protocol {version} not in {MIN_VERSION}..={VERSION}"
+                        )))
+                        .await?;
                     }
                     ver.store(version, Ordering::Relaxed);
                     device = d;
@@ -214,37 +248,55 @@ where
                     tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
                     if version >= 6 {
                         let t = hub.world.tmux.lock().clone();
-                        let t = if t.is_empty() { tokio::task::spawn_blocking(tmux::list).await? } else { t };
+                        let t = if t.is_empty() {
+                            tokio::task::spawn_blocking(tmux::list).await?
+                        } else {
+                            t
+                        };
                         tx.send(ServerMsg::Tmux(t)).await?;
                     }
+                }
+                ClientMsg::NewTmux { name, cwd, cmd } => {
+                    let name =
+                        match tokio::task::spawn_blocking(move || tmux::create(&name, &cwd, &cmd))
+                            .await?
+                        {
+                            Ok(n) => n,
+                            Err(e) => {
+                                tx.send(ServerMsg::Error(format!("{e:#}"))).await?;
+                                continue;
+                            }
+                        };
+                    let t = tokio::task::spawn_blocking(tmux::list).await?;
+                    *hub.world.tmux.lock() = t.clone();
+                    let _ = events.send(ServerMsg::Tmux(t));
+                    attach_tmux(&hub, &events, &tx, name).await?;
                 }
                 ClientMsg::AttachTmux { name } => {
                     let n = name.clone();
                     if !tokio::task::spawn_blocking(move || tmux::exists(&n)).await? {
-                        tx.send(ServerMsg::Error(format!("no tmux session {name}"))).await?;
+                        tx.send(ServerMsg::Error(format!("no tmux session {name}")))
+                            .await?;
                         continue;
                     }
-                    let id = {
-                        let mut n = hub.next_id.lock();
-                        *n += 1;
-                        *n
-                    };
-                    let cwd = hub.world.tmux.lock().iter().find(|t| t.name == name).map(|t| t.cwd.clone());
-                    // `=name` is an exact match; killing this PTY only detaches.
-                    let cmd = vec!["tmux".into(), "attach-session".into(), "-t".into(), format!("={name}")];
-                    match Session::spawn(id, format!("tmux:{name}"), cwd, cmd) {
-                        Ok(s) => {
-                            hub.sessions.lock().insert(id, s.clone());
-                            watch_exit(s, events.clone());
-                            tx.send(ServerMsg::Spawned { session: id }).await?;
-                            let _ = events.send(ServerMsg::Sessions(hub.list()));
-                        }
-                        Err(e) => tx.send(ServerMsg::Error(format!("attach {name}: {e:#}"))).await?,
-                    }
+                    attach_tmux(&hub, &events, &tx, name).await?;
                 }
-                ClientMsg::StartRun { kind, cwd, prompt, task, model } => {
-                    let role = if task.is_some() { Role::Worker } else { Role::Solo };
-                    match hub.runs.start(kind, role, cwd, prompt, task, model, events.clone()) {
+                ClientMsg::StartRun {
+                    kind,
+                    cwd,
+                    prompt,
+                    task,
+                    model,
+                } => {
+                    let role = if task.is_some() {
+                        Role::Worker
+                    } else {
+                        Role::Solo
+                    };
+                    match hub
+                        .runs
+                        .start(kind, role, cwd, prompt, task, model, events.clone())
+                    {
                         Ok(run) => {
                             let id = run.id();
                             if let Some(t) = task {
@@ -252,16 +304,29 @@ where
                                 let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
                             }
                             open.lock().insert(id);
-                            tx.send(ServerMsg::Transcript { run: id, start: 0, blocks: run.transcript(0) }).await?;
+                            tx.send(ServerMsg::Transcript {
+                                run: id,
+                                start: 0,
+                                blocks: run.transcript(0),
+                            })
+                            .await?;
                             tx.send(ServerMsg::RunStarted { run: id }).await?;
                         }
-                        Err(e) => tx.send(ServerMsg::Error(format!("start agent: {e:#}"))).await?,
+                        Err(e) => {
+                            tx.send(ServerMsg::Error(format!("start agent: {e:#}")))
+                                .await?
+                        }
                     }
                 }
                 ClientMsg::OpenRun { run } => match hub.runs.get(run) {
                     Some(r) => {
                         open.lock().insert(run);
-                        tx.send(ServerMsg::Transcript { run, start: 0, blocks: r.transcript(0) }).await?;
+                        tx.send(ServerMsg::Transcript {
+                            run,
+                            start: 0,
+                            blocks: r.transcript(0),
+                        })
+                        .await?;
                     }
                     None => tx.send(ServerMsg::Error(format!("no run {run}"))).await?,
                 },
@@ -288,22 +353,46 @@ where
                         r.stop();
                     }
                 }
-                ClientMsg::NewTask { repo, title, prompt, kind } => {
+                ClientMsg::NewTask {
+                    repo,
+                    title,
+                    prompt,
+                    kind,
+                } => {
                     let h = hub.clone();
                     let t2 = title.clone();
                     match tokio::task::spawn_blocking(move || h.tasks.create(&repo, &t2)).await? {
-                        Ok(t) => match hub.runs.start(kind, Role::Lead, t.worktree.clone(), prompt, Some(t.id), None, events.clone()) {
+                        Ok(t) => match hub.runs.start(
+                            kind,
+                            Role::Lead,
+                            t.worktree.clone(),
+                            prompt,
+                            Some(t.id),
+                            None,
+                            events.clone(),
+                        ) {
                             Ok(run) => {
                                 let id = run.id();
                                 hub.tasks.attach_run(t.id, id);
                                 let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
                                 open.lock().insert(id);
-                                tx.send(ServerMsg::Transcript { run: id, start: 0, blocks: run.transcript(0) }).await?;
+                                tx.send(ServerMsg::Transcript {
+                                    run: id,
+                                    start: 0,
+                                    blocks: run.transcript(0),
+                                })
+                                .await?;
                                 tx.send(ServerMsg::RunStarted { run: id }).await?;
                             }
-                            Err(e) => tx.send(ServerMsg::Error(format!("start lead: {e:#}"))).await?,
+                            Err(e) => {
+                                tx.send(ServerMsg::Error(format!("start lead: {e:#}")))
+                                    .await?
+                            }
                         },
-                        Err(e) => tx.send(ServerMsg::Error(format!("new task: {e:#}"))).await?,
+                        Err(e) => {
+                            tx.send(ServerMsg::Error(format!("new task: {e:#}")))
+                                .await?
+                        }
                     }
                 }
                 ClientMsg::GetDiff { task } => {
@@ -314,7 +403,11 @@ where
                     }
                 }
                 ClientMsg::Review { task, notes } => {
-                    let lead = hub.tasks.get(task).and_then(|t| t.runs.first().copied()).and_then(|r| hub.runs.get(r));
+                    let lead = hub
+                        .tasks
+                        .get(task)
+                        .and_then(|t| t.runs.first().copied())
+                        .and_then(|r| hub.runs.get(r));
                     match lead {
                         Some(r) => r.prompt(tasks::review_prompt(&notes)),
                         None => tx.send(ServerMsg::Error("task has no lead".into())).await?,
@@ -358,7 +451,10 @@ where
                             old.abort();
                         }
                     }
-                    None => tx.send(ServerMsg::Error(format!("no session {session}"))).await?,
+                    None => {
+                        tx.send(ServerMsg::Error(format!("no session {session}")))
+                            .await?
+                    }
                 },
                 ClientMsg::Unsubscribe { session } => {
                     if let Some((h, _)) = subs.remove(&session) {
@@ -370,7 +466,11 @@ where
                         s.write(data);
                     }
                 }
-                ClientMsg::Resize { session, cols, rows } => {
+                ClientMsg::Resize {
+                    session,
+                    cols,
+                    rows,
+                } => {
                     if let Some(s) = hub.get(session) {
                         // Size-owner rule: the first client to size a terminal
                         // owns it until it leaves or another one sends TakeSize.
@@ -389,7 +489,11 @@ where
                         if let Some(new) = claimed {
                             s.resize(cols, rows);
                             if new {
-                                let _ = events.send(ServerMsg::SizeOwner { session, you: false, device: format!("{me}\t{device}") });
+                                let _ = events.send(ServerMsg::SizeOwner {
+                                    session,
+                                    you: false,
+                                    device: format!("{me}\t{device}"),
+                                });
                             }
                         }
                     }
@@ -397,7 +501,11 @@ where
                 ClientMsg::TakeSize { session } => {
                     if hub.get(session).is_some() {
                         hub.size_owner.lock().insert(session, (me, device.clone()));
-                        let _ = events.send(ServerMsg::SizeOwner { session, you: false, device: format!("{me}\t{device}") });
+                        let _ = events.send(ServerMsg::SizeOwner {
+                            session,
+                            you: false,
+                            device: format!("{me}\t{device}"),
+                        });
                     }
                 }
                 ClientMsg::Watch { procs, units } => {
@@ -409,34 +517,67 @@ where
                     }
                 }
                 ClientMsg::Signal { pid, signal, force } => {
-                    let r = tokio::task::spawn_blocking(move || sys::signal(pid, signal, force)).await?;
+                    let r = tokio::task::spawn_blocking(move || sys::signal(pid, signal, force))
+                        .await?;
                     tx.send(done_or_err(r)).await?;
                 }
-                ClientMsg::UnitAction { unit, scope, action } => {
-                    let r = tokio::task::spawn_blocking(move || sys::unit_action(&unit, scope, action)).await?;
+                ClientMsg::UnitAction {
+                    unit,
+                    scope,
+                    action,
+                } => {
+                    let r =
+                        tokio::task::spawn_blocking(move || sys::unit_action(&unit, scope, action))
+                            .await?;
                     let ok = r.is_ok();
                     tx.send(done_or_err(r)).await?;
                     if ok {
-                        tx.send(ServerMsg::Units(tokio::task::spawn_blocking(sys::units).await?)).await?;
+                        tx.send(ServerMsg::Units(
+                            tokio::task::spawn_blocking(sys::units).await?,
+                        ))
+                        .await?;
                     }
                 }
                 ClientMsg::GetJournal { unit, scope, lines } => {
                     let u = unit.clone();
-                    match tokio::task::spawn_blocking(move || sys::journal(&u, scope, lines)).await? {
+                    match tokio::task::spawn_blocking(move || sys::journal(&u, scope, lines))
+                        .await?
+                    {
                         Ok(lines) => tx.send(ServerMsg::Journal { unit, scope, lines }).await?,
                         Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
                     }
                 }
-                ClientMsg::ListDir { path } => match tokio::task::spawn_blocking(move || sys::list_dir(&path)).await? {
-                    Ok((path, entries)) => tx.send(ServerMsg::Dir { path, entries }).await?,
-                    Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
-                },
-                ClientMsg::ReadFile { path, max } => match tokio::task::spawn_blocking(move || sys::read_file(&path, max)).await? {
-                    Ok((path, data, size, mtime, truncated)) => tx.send(ServerMsg::File { path, data, size, mtime, truncated }).await?,
-                    Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
-                },
-                ClientMsg::WriteFile { path, data, expect_mtime } => {
-                    match tokio::task::spawn_blocking(move || sys::write_file(&path, &data, expect_mtime)).await? {
+                ClientMsg::ListDir { path } => {
+                    match tokio::task::spawn_blocking(move || sys::list_dir(&path)).await? {
+                        Ok((path, entries)) => tx.send(ServerMsg::Dir { path, entries }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::ReadFile { path, max } => {
+                    match tokio::task::spawn_blocking(move || sys::read_file(&path, max)).await? {
+                        Ok((path, data, size, mtime, truncated)) => {
+                            tx.send(ServerMsg::File {
+                                path,
+                                data,
+                                size,
+                                mtime,
+                                truncated,
+                            })
+                            .await?
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::WriteFile {
+                    path,
+                    data,
+                    expect_mtime,
+                } => {
+                    match tokio::task::spawn_blocking(move || {
+                        sys::write_file(&path, &data, expect_mtime)
+                    })
+                    .await?
+                    {
                         Ok((path, mtime)) => tx.send(ServerMsg::Wrote { path, mtime }).await?,
                         Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
                     }
@@ -471,6 +612,46 @@ where
     result
 }
 
+async fn attach_tmux(
+    hub: &Arc<Hub>,
+    events: &broadcast::Sender<ServerMsg>,
+    tx: &mpsc::Sender<ServerMsg>,
+    name: String,
+) -> Result<()> {
+    let id = {
+        let mut n = hub.next_id.lock();
+        *n += 1;
+        *n
+    };
+    let cwd = hub
+        .world
+        .tmux
+        .lock()
+        .iter()
+        .find(|t| t.name == name)
+        .map(|t| t.cwd.clone());
+    // `=name` is an exact match; killing this PTY only detaches.
+    let cmd = vec![
+        "tmux".into(),
+        "attach-session".into(),
+        "-t".into(),
+        format!("={name}"),
+    ];
+    match Session::spawn(id, format!("tmux:{name}"), cwd, cmd) {
+        Ok(s) => {
+            hub.sessions.lock().insert(id, s.clone());
+            watch_exit(s, events.clone());
+            tx.send(ServerMsg::Spawned { session: id }).await?;
+            let _ = events.send(ServerMsg::Sessions(hub.list()));
+        }
+        Err(e) => {
+            tx.send(ServerMsg::Error(format!("attach {name}: {e:#}")))
+                .await?
+        }
+    }
+    Ok(())
+}
+
 fn done_or_err(r: Result<String>) -> ServerMsg {
     match r {
         Ok(what) => ServerMsg::Done { what },
@@ -485,14 +666,18 @@ async fn watch_sys(tx: mpsc::Sender<ServerMsg>, procs: bool, units: bool) {
     loop {
         if procs {
             let s = sampler.clone();
-            let Ok(v) = tokio::task::spawn_blocking(move || s.lock().sample()).await else { break };
+            let Ok(v) = tokio::task::spawn_blocking(move || s.lock().sample()).await else {
+                break;
+            };
             // The first sample has no cpu rates yet; send it anyway so the list fills at once.
             if tx.send(ServerMsg::Procs(v)).await.is_err() {
                 break;
             }
         }
         if units && tick % (if procs { 3 } else { 5 }) == 0 {
-            let Ok(v) = tokio::task::spawn_blocking(sys::units).await else { break };
+            let Ok(v) = tokio::task::spawn_blocking(sys::units).await else {
+                break;
+            };
             if tx.send(ServerMsg::Units(v)).await.is_err() {
                 break;
             }
@@ -507,7 +692,10 @@ fn watch_exit(s: Arc<Session>, events: broadcast::Sender<ServerMsg>) {
     tokio::spawn(async move {
         while rx.changed().await.is_ok() {
             if !s.alive() {
-                let _ = events.send(ServerMsg::Exited { session: s.id, code: *s.exit_code.lock() });
+                let _ = events.send(ServerMsg::Exited {
+                    session: s.id,
+                    code: *s.exit_code.lock(),
+                });
                 break;
             }
         }
@@ -518,7 +706,11 @@ fn watch_exit(s: Arc<Session>, events: broadcast::Sender<ServerMsg>) {
 /// `scroll` carries this client's requested view offset. While scrolled
 /// up, the view is anchored: new output grows the offset so the lines the
 /// reader is looking at stay put.
-async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>, mut scroll: watch::Receiver<u32>) {
+async fn stream_frames(
+    s: Arc<Session>,
+    tx: mpsc::Sender<ServerMsg>,
+    mut scroll: watch::Receiver<u32>,
+) {
     let mut rx = s.changed.subscribe();
     let mut seq = 0u64;
     let mut last: Vec<Row> = Vec::new();
@@ -547,7 +739,12 @@ async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>, mut scroll:
             .map(|(i, row)| (i as u16, row.clone()))
             .collect();
         let flags = (snap.offset, snap.history, snap.alt_screen, snap.mouse);
-        if full || !changed.is_empty() || snap.cursor != last_cursor || title != last_title || flags != last_flags {
+        if full
+            || !changed.is_empty()
+            || snap.cursor != last_cursor
+            || title != last_title
+            || flags != last_flags
+        {
             seq += 1;
             let frame = Frame {
                 session: s.id,
@@ -589,5 +786,7 @@ async fn stream_frames(s: Arc<Session>, tx: mpsc::Sender<ServerMsg>, mut scroll:
 }
 
 pub fn hostname() -> String {
-    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "bramble".into())
+    std::fs::read_to_string("/etc/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "bramble".into())
 }

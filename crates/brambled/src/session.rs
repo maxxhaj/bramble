@@ -59,10 +59,20 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn spawn(id: SessionId, name: String, cwd: Option<String>, cmd: Vec<String>) -> Result<Arc<Self>> {
+    pub fn spawn(
+        id: SessionId,
+        name: String,
+        cwd: Option<String>,
+        cmd: Vec<String>,
+    ) -> Result<Arc<Self>> {
         let (cols, rows) = (100u16, 30u16);
         let pair = native_pty_system()
-            .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
             .context("openpty")?;
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
         let cwd = cwd.unwrap_or(home);
@@ -89,9 +99,19 @@ impl Session {
         let mut writer = pair.master.take_writer()?;
         let (input_tx, mut input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let title = Arc::new(Mutex::new(String::new()));
-        let listener = Listener { pty_tx: input_tx.clone(), title: title.clone() };
-        let config = Config { scrolling_history: 10_000, ..Config::default() };
-        let term = Term::new(config, &TermSize::new(cols as usize, rows as usize), listener);
+        let listener = Listener {
+            pty_tx: input_tx.clone(),
+            title: title.clone(),
+        };
+        let config = Config {
+            scrolling_history: 10_000,
+            ..Config::default()
+        };
+        let term = Term::new(
+            config,
+            &TermSize::new(cols as usize, rows as usize),
+            listener,
+        );
         let (changed, _) = watch::channel(0u64);
 
         let s = Arc::new(Session {
@@ -160,8 +180,15 @@ impl Session {
             }
             *sz = (cols, rows);
         }
-        let _ = self.master.lock().resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
-        self.term.lock().resize(TermSize::new(cols as usize, rows as usize));
+        let _ = self.master.lock().resize(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        });
+        self.term
+            .lock()
+            .resize(TermSize::new(cols as usize, rows as usize));
         self.changed.send_modify(|v| *v += 1);
     }
 
@@ -170,7 +197,9 @@ impl Session {
         // pid here (0, 1, our own group) would hit the daemon's parents.
         let me = std::process::id();
         if let Some(pid) = self.child_pid.filter(|&p| p > 1 && p != me) {
-            let _ = std::process::Command::new("kill").args(["-HUP", "--", &format!("-{pid}")]).status();
+            let _ = std::process::Command::new("kill")
+                .args(["-HUP", "--", &format!("-{pid}")])
+                .status();
         }
         let _ = self.killer.lock().kill();
     }
@@ -200,10 +229,16 @@ impl Session {
             let term = self.term.lock();
             let grid = term.grid();
             let (rows, cols) = (grid.screen_lines(), grid.columns());
-            (0..rows).map(|l| render_row(&grid[Line(l as i32)], cols).text() + "\n").collect()
+            (0..rows)
+                .map(|l| render_row(&grid[Line(l as i32)], cols).text() + "\n")
+                .collect()
         };
         let hint = format!("{} {}", self.name, self.title.lock());
-        let st = if self.alive() { classify(&text, &hint) } else { AgentStatus::Idle };
+        let st = if self.alive() {
+            classify(&text, &hint)
+        } else {
+            AgentStatus::Idle
+        };
         let mut cur = self.status.lock();
         let changed = *cur != st;
         *cur = st;
@@ -269,7 +304,10 @@ fn color(c: ansi::Color) -> (Color, bool) {
             if v < 16 {
                 (Color::Indexed(v as u8), false)
             } else if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize).contains(&v) {
-                (Color::Indexed((v - NamedColor::DimBlack as usize) as u8), true)
+                (
+                    Color::Indexed((v - NamedColor::DimBlack as usize) as u8),
+                    true,
+                )
             } else {
                 (Color::Default, false)
             }
@@ -277,24 +315,46 @@ fn color(c: ansi::Color) -> (Color, bool) {
     }
 }
 
-fn render_row(row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>, cols: usize) -> Row {
+fn render_row(
+    row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>,
+    cols: usize,
+) -> Row {
     let mut runs: Vec<Run> = Vec::new();
     for c in 0..cols {
         let cell = &row[Column(c)];
-        if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
             continue;
         }
         let (fg, dim1) = color(cell.fg);
         let (bg, _) = color(cell.bg);
         let mut flags = 0u8;
         let f = cell.flags;
-        if f.contains(Flags::BOLD) { flags |= Style::BOLD; }
-        if f.contains(Flags::ITALIC) { flags |= Style::ITALIC; }
-        if f.intersects(Flags::ALL_UNDERLINES) { flags |= Style::UNDERLINE; }
-        if f.contains(Flags::INVERSE) { flags |= Style::INVERSE; }
-        if f.contains(Flags::DIM) || dim1 { flags |= Style::DIM; }
-        if f.contains(Flags::STRIKEOUT) { flags |= Style::STRIKE; }
-        let ch = if f.contains(Flags::HIDDEN) { ' ' } else { cell.c };
+        if f.contains(Flags::BOLD) {
+            flags |= Style::BOLD;
+        }
+        if f.contains(Flags::ITALIC) {
+            flags |= Style::ITALIC;
+        }
+        if f.intersects(Flags::ALL_UNDERLINES) {
+            flags |= Style::UNDERLINE;
+        }
+        if f.contains(Flags::INVERSE) {
+            flags |= Style::INVERSE;
+        }
+        if f.contains(Flags::DIM) || dim1 {
+            flags |= Style::DIM;
+        }
+        if f.contains(Flags::STRIKEOUT) {
+            flags |= Style::STRIKE;
+        }
+        let ch = if f.contains(Flags::HIDDEN) {
+            ' '
+        } else {
+            cell.c
+        };
         let zw = cell.zerowidth().filter(|z| !z.is_empty());
         let special = f.contains(Flags::WIDE_CHAR) || zw.is_some();
         if special {
@@ -302,15 +362,27 @@ fn render_row(row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell
             if let Some(z) = zw {
                 text.extend(z.iter());
             }
-            if f.contains(Flags::WIDE_CHAR) { flags |= Style::WIDE; }
-            if zw.is_some() { flags |= Style::CLUSTER; }
-            runs.push(Run { text, style: Style { fg, bg, flags } });
+            if f.contains(Flags::WIDE_CHAR) {
+                flags |= Style::WIDE;
+            }
+            if zw.is_some() {
+                flags |= Style::CLUSTER;
+            }
+            runs.push(Run {
+                text,
+                style: Style { fg, bg, flags },
+            });
             continue;
         }
         let style = Style { fg, bg, flags };
         match runs.last_mut() {
-            Some(r) if r.style == style && r.style.flags & (Style::WIDE | Style::CLUSTER) == 0 => r.text.push(ch),
-            _ => runs.push(Run { text: ch.to_string(), style }),
+            Some(r) if r.style == style && r.style.flags & (Style::WIDE | Style::CLUSTER) == 0 => {
+                r.text.push(ch)
+            }
+            _ => runs.push(Run {
+                text: ch.to_string(),
+                style,
+            }),
         }
     }
     // Trim trailing default blanks: most rows shrink to almost nothing.
@@ -331,13 +403,26 @@ fn render_row(row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell
 pub fn classify(screen: &str, hint: &str) -> AgentStatus {
     let low = screen.to_lowercase();
     let hint = hint.to_lowercase();
-    let agent = ["claude", "agy", "antigravity", "codex", "gemini"].iter().any(|a| hint.contains(a));
-    if ["do you want to", "❯ 1. yes", "(y/n)", "[y/n]", "allow once", "approve?", "press enter to continue"]
+    let agent = ["claude", "agy", "antigravity", "codex", "gemini"]
+        .iter()
+        .any(|a| hint.contains(a));
+    if [
+        "do you want to",
+        "❯ 1. yes",
+        "(y/n)",
+        "[y/n]",
+        "allow once",
+        "approve?",
+        "press enter to continue",
+    ]
+    .iter()
+    .any(|p| low.contains(p))
+    {
+        AgentStatus::NeedsYou
+    } else if ["esc to interrupt", "esc to cancel", "ctrl+c to interrupt"]
         .iter()
         .any(|p| low.contains(p))
     {
-        AgentStatus::NeedsYou
-    } else if ["esc to interrupt", "esc to cancel", "ctrl+c to interrupt"].iter().any(|p| low.contains(p)) {
         AgentStatus::Working
     } else if agent {
         AgentStatus::Idle

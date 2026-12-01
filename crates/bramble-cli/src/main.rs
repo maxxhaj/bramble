@@ -11,8 +11,13 @@
 use std::io::{Read, Write};
 
 use anyhow::{bail, Context, Result};
-use bramble_proto::{read_msg, write_msg, AgentKind, Block, ClientMsg, Color, TaskAction, DeviceKind, Row, ServerMsg, Style, VERSION};
-use crossterm::style::{self as cs, Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor};
+use bramble_proto::{
+    read_msg, write_msg, AgentKind, Block, ClientMsg, Color, DeviceKind, Row, ServerMsg, Style,
+    TaskAction, VERSION,
+};
+use crossterm::style::{
+    self as cs, Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor,
+};
 use crossterm::{cursor, execute, queue, terminal};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -24,7 +29,15 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
     match ssh {
         Some(host) => {
             let mut child = tokio::process::Command::new("ssh")
-                .args(["-T", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", host, "~/.local/bin/brambled bridge"])
+                .args([
+                    "-T",
+                    "-o",
+                    "ServerAliveInterval=5",
+                    "-o",
+                    "ServerAliveCountMax=2",
+                    host,
+                    "~/.local/bin/brambled bridge",
+                ])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .kill_on_drop(true)
@@ -35,10 +48,17 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
             Ok((Box::new(r), Box::new(w), Some(child)))
         }
         None => {
-            let path = std::env::var("BRAMBLE_SOCKET").map(std::path::PathBuf::from).unwrap_or_else(|_| {
-                std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into())).join("brambled.sock")
-            });
-            let s = tokio::net::UnixStream::connect(&path).await.with_context(|| format!("connect {}", path.display()))?;
+            let path = std::env::var("BRAMBLE_SOCKET")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| {
+                    std::path::PathBuf::from(
+                        std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()),
+                    )
+                    .join("brambled.sock")
+                });
+            let s = tokio::net::UnixStream::connect(&path)
+                .await
+                .with_context(|| format!("connect {}", path.display()))?;
             let (r, w) = s.into_split();
             Ok((Box::new(r), Box::new(w), None))
         }
@@ -54,7 +74,15 @@ async fn main() -> Result<()> {
         ssh = Some(args.remove(0));
     }
     let (mut r, mut w, _child) = connect(ssh.as_deref()).await?;
-    write_msg(&mut w, &ClientMsg::Hello { version: VERSION, device: "cli".into(), kind: DeviceKind::Cli }).await?;
+    write_msg(
+        &mut w,
+        &ClientMsg::Hello {
+            version: VERSION,
+            device: "cli".into(),
+            kind: DeviceKind::Cli,
+        },
+    )
+    .await?;
     let cmd = args.first().cloned().unwrap_or_else(|| "ls".into());
     let id_arg = || -> Result<u32> { Ok(args.get(1).context("need session ID")?.parse()?) };
     match cmd.as_str() {
@@ -219,6 +247,22 @@ async fn main() -> Result<()> {
             }
         }
         // tmux             list the VM's tmux sessions (v6)
+        // new-tmux NAME CWD [CMD...]   create a persistent tmux session and attach it
+        "new-tmux" => {
+            let cmd: Vec<String> = args.iter().skip(3).cloned().collect();
+            write_msg(&mut w, &ClientMsg::NewTmux { name: args.get(1).cloned().unwrap_or_default(), cwd: args.get(2).cloned().unwrap_or_default(), cmd }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Spawned { session }) => {
+                        println!("{session}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // tmux NAME        attach a tmux session as a bramble session, print its id
         "tmux" if args.len() > 1 => {
             write_msg(&mut w, &ClientMsg::AttachTmux { name: args[1].clone() }).await?;
@@ -348,7 +392,9 @@ async fn main() -> Result<()> {
 
 /// Print a run's blocks until its turn ends.
 async fn follow(mut run: Option<u32>, r: &mut Rd, w: &mut Wr) -> Result<()> {
-    let answer: Option<u8> = std::env::var("BRAMBLE_ANSWER").ok().and_then(|s| s.parse().ok());
+    let answer: Option<u8> = std::env::var("BRAMBLE_ANSWER")
+        .ok()
+        .and_then(|s| s.parse().ok());
     let mut printed: std::collections::HashMap<u32, String> = Default::default();
     loop {
         match read_msg(r).await? {
@@ -356,27 +402,72 @@ async fn follow(mut run: Option<u32>, r: &mut Rd, w: &mut Wr) -> Result<()> {
                 run = Some(id);
                 eprintln!("[run {id}]");
             }
-            Some(ServerMsg::Block { run: id, index, block }) if run.map_or(true, |r| r == id) => {
+            Some(ServerMsg::Block {
+                run: id,
+                index,
+                block,
+            }) if run.map_or(true, |r| r == id) => {
                 let line = match &block {
                     Block::User { text } => format!("» {text}"),
                     Block::Text { text } => format!("◆ {text}"),
-                    Block::Thinking { text } => format!("… {}", text.chars().take(120).collect::<String>()),
-                    Block::Tool { title, detail, state, output, diff, .. } => {
-                        let d = diff.as_ref().map(|d| format!(" (+{} -{})", d.added, d.removed)).unwrap_or_default();
-                        let o: String = output.lines().next().unwrap_or("").chars().take(100).collect();
+                    Block::Thinking { text } => {
+                        format!("… {}", text.chars().take(120).collect::<String>())
+                    }
+                    Block::Tool {
+                        title,
+                        detail,
+                        state,
+                        output,
+                        diff,
+                        ..
+                    } => {
+                        let d = diff
+                            .as_ref()
+                            .map(|d| format!(" (+{} -{})", d.added, d.removed))
+                            .unwrap_or_default();
+                        let o: String = output
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .take(100)
+                            .collect();
                         format!("⚙ {title}{d} [{state:?}] {detail} → {o}")
                     }
-                    Block::Ask { title, detail, options, answered } => format!("? {title} {detail} {options:?} answered={answered:?}"),
-                    Block::Plan { items } => format!("☐ plan: {}", items.iter().map(|i| format!("[{}] {}", i.state, i.text)).collect::<Vec<_>>().join("; ")),
+                    Block::Ask {
+                        title,
+                        detail,
+                        options,
+                        answered,
+                    } => format!("? {title} {detail} {options:?} answered={answered:?}"),
+                    Block::Plan { items } => format!(
+                        "☐ plan: {}",
+                        items
+                            .iter()
+                            .map(|i| format!("[{}] {}", i.state, i.text))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
                     Block::Notice { text, error } => format!("! {text} (error={error})"),
-                    Block::TurnEnd { cost_usd, duration_ms } => format!("— turn end ${cost_usd:.4} {duration_ms}ms"),
+                    Block::TurnEnd {
+                        cost_usd,
+                        duration_ms,
+                    } => format!("— turn end ${cost_usd:.4} {duration_ms}ms"),
                 };
                 if printed.get(&index) != Some(&line) {
                     println!("[{index}] {line}");
                     printed.insert(index, line);
                 }
                 if let (Block::Ask { answered: None, .. }, Some(opt)) = (&block, answer) {
-                    write_msg(w, &ClientMsg::Answer { run: id, block: index, option: opt }).await?;
+                    write_msg(
+                        w,
+                        &ClientMsg::Answer {
+                            run: id,
+                            block: index,
+                            option: opt,
+                        },
+                    )
+                    .await?;
                 }
                 if matches!(block, Block::TurnEnd { .. }) {
                     return Ok(());
@@ -391,7 +482,15 @@ async fn follow(mut run: Option<u32>, r: &mut Rd, w: &mut Wr) -> Result<()> {
 
 async fn attach(id: u32, mut r: Rd, mut w: Wr) -> Result<()> {
     let (cols, rows) = terminal::size()?;
-    write_msg(&mut w, &ClientMsg::Resize { session: id, cols, rows }).await?;
+    write_msg(
+        &mut w,
+        &ClientMsg::Resize {
+            session: id,
+            cols,
+            rows,
+        },
+    )
+    .await?;
     write_msg(&mut w, &ClientMsg::Subscribe { session: id }).await?;
 
     terminal::enable_raw_mode()?;
@@ -438,7 +537,12 @@ async fn attach(id: u32, mut r: Rd, mut w: Wr) -> Result<()> {
         }
     }
     .await;
-    let _ = execute!(out, SetAttribute(Attribute::Reset), cursor::Show, terminal::LeaveAlternateScreen);
+    let _ = execute!(
+        out,
+        SetAttribute(Attribute::Reset),
+        cursor::Show,
+        terminal::LeaveAlternateScreen
+    );
     let _ = terminal::disable_raw_mode();
     res
 }
@@ -452,10 +556,20 @@ fn ccolor(c: Color) -> cs::Color {
 }
 
 fn draw_row(out: &mut impl Write, y: u16, row: &Row) -> Result<()> {
-    queue!(out, cursor::MoveTo(0, y), SetAttribute(Attribute::Reset), terminal::Clear(terminal::ClearType::CurrentLine))?;
+    queue!(
+        out,
+        cursor::MoveTo(0, y),
+        SetAttribute(Attribute::Reset),
+        terminal::Clear(terminal::ClearType::CurrentLine)
+    )?;
     for run in &row.runs {
         let s = run.style;
-        queue!(out, SetAttribute(Attribute::Reset), SetForegroundColor(ccolor(s.fg)), SetBackgroundColor(ccolor(s.bg)))?;
+        queue!(
+            out,
+            SetAttribute(Attribute::Reset),
+            SetForegroundColor(ccolor(s.fg)),
+            SetBackgroundColor(ccolor(s.bg))
+        )?;
         for (bit, a) in [
             (Style::BOLD, Attribute::Bold),
             (Style::ITALIC, Attribute::Italic),

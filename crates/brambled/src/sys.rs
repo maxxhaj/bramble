@@ -21,7 +21,16 @@ use bramble_proto::{DirEntry, EntryKind, Proc, Sig, Unit, UnitOp, UnitScope};
 /// A signal to any of these needs `force`: killing them cuts remote access or
 /// every agent at once.
 const PROTECTED: &[&str] = &[
-    "sshd", "tailscaled", "tailscale", "mosh-server", "systemd", "dbus-daemon", "herdr", "brambled", "agent-deck", "tmux",
+    "sshd",
+    "tailscaled",
+    "tailscale",
+    "mosh-server",
+    "systemd",
+    "dbus-daemon",
+    "herdr",
+    "brambled",
+    "agent-deck",
+    "tmux",
 ];
 const READ_CAP: u32 = 8 << 20;
 
@@ -44,7 +53,10 @@ fn page() -> u64 {
 fn boot_time() -> i64 {
     fs::read_to_string("/proc/stat")
         .ok()
-        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("btime ").and_then(|v| v.trim().parse().ok())))
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("btime ").and_then(|v| v.trim().parse().ok()))
+        })
         .unwrap_or(0)
 }
 fn users() -> HashMap<u32, String> {
@@ -63,8 +75,13 @@ fn me() -> u32 {
 
 fn is_protected(comm: &str, cmd: &str) -> bool {
     let first = cmd.split_whitespace().next().unwrap_or("");
-    let base = Path::new(first).file_name().and_then(|s| s.to_str()).unwrap_or("");
-    PROTECTED.iter().any(|p| comm == *p || base == *p || base.starts_with(&format!("{p}:")))
+    let base = Path::new(first)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    PROTECTED
+        .iter()
+        .any(|p| comm == *p || base == *p || base.starts_with(&format!("{p}:")))
 }
 
 struct Stat {
@@ -96,19 +113,27 @@ impl ProcSampler {
             self.users = users();
         }
         let now = std::time::Instant::now();
-        let dt = self.prev_at.map(|t| now.duration_since(t).as_secs_f64()).unwrap_or(0.0);
-        let (tck, pg, bt, uid_me, self_pid) = (clk_tck(), page(), boot_time(), me(), std::process::id());
+        let dt = self
+            .prev_at
+            .map(|t| now.duration_since(t).as_secs_f64())
+            .unwrap_or(0.0);
+        let (tck, pg, bt, uid_me, self_pid) =
+            (clk_tck(), page(), boot_time(), me(), std::process::id());
         let mut out = Vec::new();
         let mut next = HashMap::new();
         for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
-            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
             let Some(st) = stat(pid) else { continue };
             let uid = fs::metadata(e.path()).map(|m| m.uid()).unwrap_or(0);
             let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
             let command = if cmdline.is_empty() {
                 format!("[{}]", st.comm)
             } else {
-                String::from_utf8_lossy(&cmdline).trim_end_matches('\0').replace('\0', " ")
+                String::from_utf8_lossy(&cmdline)
+                    .trim_end_matches('\0')
+                    .replace('\0', " ")
             };
             let mem = fs::read_to_string(format!("/proc/{pid}/statm"))
                 .ok()
@@ -120,11 +145,17 @@ impl ProcSampler {
                 _ => 0.0,
             };
             next.insert(pid, st.ticks);
-            let cwd = fs::read_link(format!("/proc/{pid}/cwd")).map(|p| p.display().to_string()).unwrap_or_default();
+            let cwd = fs::read_link(format!("/proc/{pid}/cwd"))
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
             out.push(Proc {
                 pid,
                 ppid: st.ppid,
-                user: self.users.get(&uid).cloned().unwrap_or_else(|| uid.to_string()),
+                user: self
+                    .users
+                    .get(&uid)
+                    .cloned()
+                    .unwrap_or_else(|| uid.to_string()),
                 cpu,
                 mem,
                 state: st.state,
@@ -144,16 +175,23 @@ impl ProcSampler {
 
 pub fn signal(pid: u32, sig: Sig, force: bool) -> Result<String> {
     let st = stat(pid).with_context(|| format!("no process {pid}"))?;
-    let uid = fs::metadata(format!("/proc/{pid}")).map(|m| m.uid()).unwrap_or(0);
+    let uid = fs::metadata(format!("/proc/{pid}"))
+        .map(|m| m.uid())
+        .unwrap_or(0);
     if pid == 1 || pid == std::process::id() {
         bail!("refused: {pid} is {} (the server won't signal it)", st.comm);
     }
     if uid != me() {
         bail!("refused: {pid} ({}) belongs to another user", st.comm);
     }
-    let cmd = String::from_utf8_lossy(&fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()).replace('\0', " ");
+    let cmd =
+        String::from_utf8_lossy(&fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default())
+            .replace('\0', " ");
     if is_protected(&st.comm, &cmd) && !force {
-        bail!("refused: {pid} ({}) is protected; send again with force to do it anyway", st.comm);
+        bail!(
+            "refused: {pid} ({}) is protected; send again with force to do it anyway",
+            st.comm
+        );
     }
     let (n, name) = match sig {
         Sig::Term => (libc::SIGTERM, "TERM"),
@@ -181,11 +219,21 @@ fn systemctl(scope: UnitScope) -> Command {
 }
 
 fn list_units(scope: UnitScope) -> Vec<Unit> {
-    let Ok(out) = systemctl(scope).args(["list-units", "--all", "--type=service,timer,socket", "--output=json"]).output() else {
+    let Ok(out) = systemctl(scope)
+        .args([
+            "list-units",
+            "--all",
+            "--type=service,timer,socket",
+            "--output=json",
+        ])
+        .output()
+    else {
         return vec![];
     };
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    let s = |u: &serde_json::Value, k: &str| u.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let s = |u: &serde_json::Value, k: &str| {
+        u.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
     v.as_array()
         .into_iter()
         .flatten()
@@ -208,7 +256,10 @@ pub fn units() -> Vec<Unit> {
 }
 
 fn unit_name_ok(u: &str) -> bool {
-    !u.is_empty() && !u.starts_with('-') && u.chars().all(|c| c.is_ascii_alphanumeric() || "@._-:\\".contains(c))
+    !u.is_empty()
+        && !u.starts_with('-')
+        && u.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._-:\\".contains(c))
 }
 
 pub fn unit_action(unit: &str, scope: UnitScope, op: UnitOp) -> Result<String> {
@@ -228,7 +279,10 @@ pub fn unit_action(unit: &str, scope: UnitScope, op: UnitOp) -> Result<String> {
     }
     let out = systemctl(scope).args([verb, unit]).output()?;
     if !out.status.success() {
-        bail!("systemctl --user {verb} {unit}: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "systemctl --user {verb} {unit}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(format!("{verb} {unit}"))
 }
@@ -242,17 +296,27 @@ pub fn journal(unit: &str, scope: UnitScope, lines: u16) -> Result<Vec<String>> 
         c.arg("--user");
     }
     let n = lines.clamp(1, 2000).to_string();
-    let out = c.args(["--no-pager", "-q", "-o", "short-iso", "-n", &n, "-u", unit]).output()?;
+    let out = c
+        .args(["--no-pager", "-q", "-o", "short-iso", "-n", &n, "-u", unit])
+        .output()?;
     if !out.status.success() {
-        bail!("journalctl: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "journalctl: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect())
 }
 
 // ---------------------------------------------------------------- files
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/".into())
 }
 /// `~` and relative paths are taken from $HOME.
 fn expand(p: &str) -> PathBuf {
@@ -273,8 +337,13 @@ fn mtime(m: &fs::Metadata) -> i64 {
 pub fn list_dir(path: &str) -> Result<(String, Vec<DirEntry>)> {
     let p = expand(path);
     let mut v = Vec::new();
-    for e in fs::read_dir(&p).with_context(|| format!("list {}", p.display()))?.flatten() {
-        let Ok(m) = e.path().symlink_metadata() else { continue };
+    for e in fs::read_dir(&p)
+        .with_context(|| format!("list {}", p.display()))?
+        .flatten()
+    {
+        let Ok(m) = e.path().symlink_metadata() else {
+            continue;
+        };
         let ft = m.file_type();
         let kind = if ft.is_symlink() {
             EntryKind::Link
@@ -293,7 +362,11 @@ pub fn list_dir(path: &str) -> Result<(String, Vec<DirEntry>)> {
             mode: m.permissions().mode() & 0o7777,
         });
     }
-    v.sort_by(|a, b| (b.kind == EntryKind::Dir).cmp(&(a.kind == EntryKind::Dir)).then(a.name.cmp(&b.name)));
+    v.sort_by(|a, b| {
+        (b.kind == EntryKind::Dir)
+            .cmp(&(a.kind == EntryKind::Dir))
+            .then(a.name.cmp(&b.name))
+    });
     Ok((p.display().to_string(), v))
 }
 
@@ -316,7 +389,8 @@ pub fn write_file(path: &str, data: &[u8], expect_mtime: Option<i64>) -> Result<
     let h = home();
     // Judge the real location: resolve the parent (the file may not exist yet).
     let parent = p.parent().context("no parent dir")?;
-    let real_parent = fs::canonicalize(parent).with_context(|| format!("{} doesn't exist", parent.display()))?;
+    let real_parent =
+        fs::canonicalize(parent).with_context(|| format!("{} doesn't exist", parent.display()))?;
     let real = real_parent.join(p.file_name().context("no file name")?);
     let real_home = fs::canonicalize(&h).unwrap_or(h);
     if !real.starts_with(&real_home) {
@@ -328,10 +402,16 @@ pub fn write_file(path: &str, data: &[u8], expect_mtime: Option<i64>) -> Result<
     let old = fs::metadata(&real).ok();
     if let (Some(want), Some(m)) = (expect_mtime, &old) {
         if mtime(m) != want {
-            bail!("refused: {} changed since you opened it; reload it first", real.display());
+            bail!(
+                "refused: {} changed since you opened it; reload it first",
+                real.display()
+            );
         }
     }
-    let tmp = real_parent.join(format!(".{}.bramble-tmp", real.file_name().unwrap().to_string_lossy()));
+    let tmp = real_parent.join(format!(
+        ".{}.bramble-tmp",
+        real.file_name().unwrap().to_string_lossy()
+    ));
     {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
@@ -341,7 +421,10 @@ pub fn write_file(path: &str, data: &[u8], expect_mtime: Option<i64>) -> Result<
         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(m.permissions().mode()));
     }
     fs::rename(&tmp, &real)?;
-    Ok((real.display().to_string(), fs::metadata(&real).map(|m| mtime(&m)).unwrap_or(0)))
+    Ok((
+        real.display().to_string(),
+        fs::metadata(&real).map(|m| mtime(&m)).unwrap_or(0),
+    ))
 }
 
 #[cfg(test)]
@@ -352,7 +435,10 @@ mod tests {
     fn procs_sample_has_self() {
         let mut s = ProcSampler::default();
         let v = s.sample();
-        let me = v.iter().find(|p| p.pid == std::process::id()).expect("self in list");
+        let me = v
+            .iter()
+            .find(|p| p.pid == std::process::id())
+            .expect("self in list");
         assert!(me.locked);
         assert!(v.iter().any(|p| p.pid == 1 && p.locked));
     }

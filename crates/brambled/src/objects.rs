@@ -58,7 +58,9 @@ impl World {
 fn layout_path() -> PathBuf {
     let base = std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state")
+        });
     base.join("bramble/layout.json")
 }
 
@@ -91,7 +93,9 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
             }
         }
         if tick % 2 == 1 {
-            let t = tokio::task::spawn_blocking(crate::tmux::list).await.unwrap_or_default();
+            let t = tokio::task::spawn_blocking(crate::tmux::list)
+                .await
+                .unwrap_or_default();
             if *world.tmux.lock() != t {
                 *world.tmux.lock() = t.clone();
                 let _ = events.send(ServerMsg::Tmux(t));
@@ -133,9 +137,17 @@ struct CpuSampler {
 
 impl CpuSampler {
     fn sample(&mut self) -> f32 {
-        let Ok(s) = std::fs::read_to_string("/proc/stat") else { return 0.0 };
-        let Some(line) = s.lines().next() else { return 0.0 };
-        let v: Vec<u64> = line.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+        let Ok(s) = std::fs::read_to_string("/proc/stat") else {
+            return 0.0;
+        };
+        let Some(line) = s.lines().next() else {
+            return 0.0;
+        };
+        let v: Vec<u64> = line
+            .split_whitespace()
+            .skip(1)
+            .filter_map(|x| x.parse().ok())
+            .collect();
         if v.len() < 5 {
             return 0.0;
         }
@@ -151,10 +163,20 @@ impl CpuSampler {
 }
 
 fn machine(cpu: &mut CpuSampler) -> Machine {
-    let mut m = Machine { host: crate::hostname(), cpu: cpu.sample(), ..Default::default() };
-    m.cores = std::thread::available_parallelism().map(|n| n.get() as u16).unwrap_or(1);
+    let mut m = Machine {
+        host: crate::hostname(),
+        cpu: cpu.sample(),
+        ..Default::default()
+    };
+    m.cores = std::thread::available_parallelism()
+        .map(|n| n.get() as u16)
+        .unwrap_or(1);
     if let Ok(s) = std::fs::read_to_string("/proc/loadavg") {
-        m.load1 = s.split_whitespace().next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+        m.load1 = s
+            .split_whitespace()
+            .next()
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(0.0);
     }
     if let Ok(s) = std::fs::read_to_string("/proc/meminfo") {
         let kb = |key: &str| -> u64 {
@@ -169,7 +191,11 @@ fn machine(cpu: &mut CpuSampler) -> Machine {
         m.mem_used = m.mem_total.saturating_sub(kb("MemAvailable:"));
     }
     if let Ok(s) = std::fs::read_to_string("/proc/uptime") {
-        m.uptime_s = s.split('.').next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        m.uptime_s = s
+            .split('.')
+            .next()
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(0);
     }
     let home = std::env::var("HOME").unwrap_or("/".into());
     if let Ok(c) = std::ffi::CString::new(home) {
@@ -192,14 +218,20 @@ fn ports() -> Vec<Port> {
     // inode -> (port, local_only)
     let mut socks: HashMap<u64, (u16, bool)> = HashMap::new();
     for (file, v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
-        let Ok(s) = std::fs::read_to_string(file) else { continue };
+        let Ok(s) = std::fs::read_to_string(file) else {
+            continue;
+        };
         for l in s.lines().skip(1) {
             let f: Vec<&str> = l.split_whitespace().collect();
             if f.len() < 10 || f[3] != "0A" || f[7].parse::<u32>().ok() != Some(uid) {
                 continue;
             }
-            let Some((addr, port)) = f[1].split_once(':') else { continue };
-            let Ok(port) = u16::from_str_radix(port, 16) else { continue };
+            let Some((addr, port)) = f[1].split_once(':') else {
+                continue;
+            };
+            let Ok(port) = u16::from_str_radix(port, 16) else {
+                continue;
+            };
             let local = if v6 {
                 addr == "00000000000000000000000001000000"
             } else {
@@ -214,8 +246,12 @@ fn ports() -> Vec<Port> {
     let mut owner: HashMap<u64, u32> = HashMap::new();
     if let Ok(rd) = std::fs::read_dir("/proc") {
         for e in rd.flatten() {
-            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
-            let Ok(fds) = std::fs::read_dir(e.path().join("fd")) else { continue };
+            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Ok(fds) = std::fs::read_dir(e.path().join("fd")) else {
+                continue;
+            };
             for fd in fds.flatten() {
                 if let Ok(t) = std::fs::read_link(fd.path()) {
                     let t = t.to_string_lossy();
@@ -235,12 +271,23 @@ fn ports() -> Vec<Port> {
         let pid = owner.get(&inode).copied();
         let (process, cwd) = pid
             .map(|p| {
-                let comm = std::fs::read_to_string(format!("/proc/{p}/comm")).unwrap_or_default().trim().to_string();
-                let cwd = std::fs::read_link(format!("/proc/{p}/cwd")).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+                let comm = std::fs::read_to_string(format!("/proc/{p}/comm"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let cwd = std::fs::read_link(format!("/proc/{p}/cwd"))
+                    .map(|c| c.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 (comm, cwd)
             })
             .unwrap_or_default();
-        let e = by_port.entry(port).or_insert(Port { port, local_only: local, pid, process, cwd });
+        let e = by_port.entry(port).or_insert(Port {
+            port,
+            local_only: local,
+            pid,
+            process,
+            cwd,
+        });
         e.local_only &= local;
     }
     by_port.into_values().collect()
@@ -250,7 +297,9 @@ fn ports() -> Vec<Port> {
 
 fn repos() -> Vec<Repo> {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    let root = std::env::var("BRAMBLE_REPOS").map(PathBuf::from).unwrap_or(home.join("work"));
+    let root = std::env::var("BRAMBLE_REPOS")
+        .map(PathBuf::from)
+        .unwrap_or(home.join("work"));
     let mut found = Vec::new();
     find_repos(&root, 0, &mut found);
     let mut out: Vec<Repo> = found.iter().filter_map(|p| repo(p)).collect();
@@ -266,7 +315,9 @@ fn find_repos(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
         out.push(dir.to_path_buf());
         return;
     }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
@@ -280,8 +331,15 @@ fn find_repos(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let o = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
 fn repo(dir: &Path) -> Option<Repo> {
@@ -301,8 +359,14 @@ fn repo(dir: &Path) -> Option<Repo> {
             r.branch = b.to_string();
         } else if let Some(ab) = l.strip_prefix("# branch.ab ") {
             let mut it = ab.split_whitespace();
-            r.ahead = it.next().and_then(|x| x.trim_start_matches('+').parse().ok()).unwrap_or(0);
-            r.behind = it.next().and_then(|x| x.trim_start_matches('-').parse().ok()).unwrap_or(0);
+            r.ahead = it
+                .next()
+                .and_then(|x| x.trim_start_matches('+').parse().ok())
+                .unwrap_or(0);
+            r.behind = it
+                .next()
+                .and_then(|x| x.trim_start_matches('-').parse().ok())
+                .unwrap_or(0);
         } else if !l.starts_with('#') {
             r.dirty += 1;
         }

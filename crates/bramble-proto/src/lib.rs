@@ -27,19 +27,43 @@ pub enum DeviceKind {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum ClientMsg {
-    Hello { version: u16, device: String, kind: DeviceKind },
+    Hello {
+        version: u16,
+        device: String,
+        kind: DeviceKind,
+    },
     /// Start receiving frames for a session. The first frame is a full snapshot.
-    Subscribe { session: SessionId },
-    Unsubscribe { session: SessionId },
-    Input { session: SessionId, data: Vec<u8> },
+    Subscribe {
+        session: SessionId,
+    },
+    Unsubscribe {
+        session: SessionId,
+    },
+    Input {
+        session: SessionId,
+        data: Vec<u8>,
+    },
     /// The sending device becomes the size owner of this session.
-    Resize { session: SessionId, cols: u16, rows: u16 },
+    Resize {
+        session: SessionId,
+        cols: u16,
+        rows: u16,
+    },
     /// View history: `offset` lines above the live bottom (0 = live).
     /// Per subscription; the server clamps it and keeps the view anchored
     /// while new output arrives, so reading never jumps.
-    Scroll { session: SessionId, offset: u32 },
-    Spawn { name: String, cwd: Option<String>, cmd: Vec<String> },
-    Kill { session: SessionId },
+    Scroll {
+        session: SessionId,
+        offset: u32,
+    },
+    Spawn {
+        name: String,
+        cwd: Option<String>,
+        cmd: Vec<String>,
+    },
+    Kill {
+        session: SessionId,
+    },
     ListSessions,
     Ping(u64),
     /// Save the Field layout (whole set of cards); broadcast to every device.
@@ -47,64 +71,143 @@ pub enum ClientMsg {
 
     // ---- agents (structured, drawn natively; no terminal) ----
     /// Start an agent run in `cwd` with a first prompt.
-    StartRun { kind: AgentKind, cwd: String, prompt: String, task: Option<TaskId>, model: Option<String> },
+    StartRun {
+        kind: AgentKind,
+        cwd: String,
+        prompt: String,
+        task: Option<TaskId>,
+        model: Option<String>,
+    },
     /// Receive this run's transcript: a full `Transcript`, then `Block`s.
-    OpenRun { run: RunId },
-    CloseRun { run: RunId },
+    OpenRun {
+        run: RunId,
+    },
+    CloseRun {
+        run: RunId,
+    },
     /// Send the next user message (queued if the agent is mid-turn).
-    Prompt { run: RunId, text: String },
+    Prompt {
+        run: RunId,
+        text: String,
+    },
     /// Answer a `Block::Ask` by option index.
-    Answer { run: RunId, block: u32, option: u8 },
+    Answer {
+        run: RunId,
+        block: u32,
+        option: u8,
+    },
     /// Stop the current turn (the run stays open).
-    Interrupt { run: RunId },
+    Interrupt {
+        run: RunId,
+    },
     /// End the run and its process.
-    StopRun { run: RunId },
+    StopRun {
+        run: RunId,
+    },
 
     // ---- tasks: one goal = one git worktree + a lead agent (+ workers) ----
-    NewTask { repo: String, title: String, prompt: String, kind: AgentKind },
+    NewTask {
+        repo: String,
+        title: String,
+        prompt: String,
+        kind: AgentKind,
+    },
     /// Ask for the task's diff against its base; answered with `TaskDiff`.
-    GetDiff { task: TaskId },
+    GetDiff {
+        task: TaskId,
+    },
     /// Feedback on exact lines, sent to the task's lead as one message.
-    Review { task: TaskId, notes: Vec<LineNote> },
-    TaskAction { task: TaskId, action: TaskAction },
+    Review {
+        task: TaskId,
+        notes: Vec<LineNote>,
+    },
+    TaskAction {
+        task: TaskId,
+        action: TaskAction,
+    },
 
     // ---- v5: low-level control of the machine ----
     /// Opt in/out of the live lists. `Procs` comes every ~2 s and `Units`
     /// every ~5 s, only while on, and only to this client.
-    Watch { procs: bool, units: bool },
+    Watch {
+        procs: bool,
+        units: bool,
+    },
     /// Signal a process. Refused for other users' processes, pid 1 and the
     /// server itself; protected names (sshd, tailscaled, herdr, brambled…)
     /// need `force`. Answered with `Done` or `Error`.
-    Signal { pid: u32, signal: Sig, force: bool },
+    Signal {
+        pid: u32,
+        signal: Sig,
+        force: bool,
+    },
     /// Start/stop/restart a unit. User units only; system units are read-only
     /// (answered with `Error`). Answered with `Done`.
-    UnitAction { unit: String, scope: UnitScope, action: UnitOp },
+    UnitAction {
+        unit: String,
+        scope: UnitScope,
+        action: UnitOp,
+    },
     /// Last `lines` journal lines of a unit; answered with `Journal`.
-    GetJournal { unit: String, scope: UnitScope, lines: u16 },
+    GetJournal {
+        unit: String,
+        scope: UnitScope,
+        lines: u16,
+    },
     /// Answered with `Dir`.
-    ListDir { path: String },
+    ListDir {
+        path: String,
+    },
     /// Answered with `File`. Reads at most `max` bytes (server caps at 8 MiB).
-    ReadFile { path: String, max: u32 },
+    ReadFile {
+        path: String,
+        max: u32,
+    },
     /// Write a whole file (atomic: temp file + rename). Only under $HOME, never
     /// ~/.ssh. If `expect_mtime` is set and the file changed since, it's
     /// refused so you don't clobber someone else's edit. Answered with `Wrote`.
-    WriteFile { path: String, data: Vec<u8>, expect_mtime: Option<i64> },
+    WriteFile {
+        path: String,
+        data: Vec<u8>,
+        expect_mtime: Option<i64>,
+    },
     /// Make this client the size owner of a session (see `SizeOwner`).
-    TakeSize { session: SessionId },
+    TakeSize {
+        session: SessionId,
+    },
     // ---- v6
     /// Open a tmux session that already runs on the VM as a normal PTY
     /// session (`tmux attach -t name`), answered with `Spawned`. Killing that
     /// session only detaches; the tmux session keeps running.
-    AttachTmux { name: String },
+    AttachTmux {
+        name: String,
+    },
+    /// Start a new tmux session on the VM and attach it (answered with
+    /// `Spawned`). It survives brambled restarts and shows in `Tmux`, so use it
+    /// for anything you'd hate to lose: `cmd` empty = login shell, or e.g.
+    /// ["claude"] / ["agy"]. A taken `name` gets a numeric suffix.
+    NewTmux {
+        name: String,
+        cwd: String,
+        cmd: Vec<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum ServerMsg {
-    Welcome { version: u16, server: String },
+    Welcome {
+        version: u16,
+        server: String,
+    },
     Sessions(Vec<SessionInfo>),
-    Spawned { session: SessionId },
+    Spawned {
+        session: SessionId,
+    },
     Frame(Frame),
-    Exited { session: SessionId, code: Option<u32> },
+    Exited {
+        session: SessionId,
+        code: Option<u32>,
+    },
     Pong(u64),
     Error(String),
     /// Machine vitals, about every 2 s while they change.
@@ -123,29 +226,64 @@ pub enum ServerMsg {
     /// Every task (whole list, sent on change).
     Tasks(Vec<TaskInfo>),
     /// A run's transcript from block `start` on (full on OpenRun).
-    Transcript { run: RunId, start: u32, blocks: Vec<Block> },
+    Transcript {
+        run: RunId,
+        start: u32,
+        blocks: Vec<Block>,
+    },
     /// Block `index` of a run was appended or changed (streaming text,
     /// tool finished, question answered...). Replace or push.
-    Block { run: RunId, index: u32, block: Block },
-    TaskDiff { task: TaskId, files: Vec<FileDiff> },
+    Block {
+        run: RunId,
+        index: u32,
+        block: Block,
+    },
+    TaskDiff {
+        task: TaskId,
+        files: Vec<FileDiff>,
+    },
     /// A run started because this device asked (so it can open it).
-    RunStarted { run: RunId },
+    RunStarted {
+        run: RunId,
+    },
 
     // ---- v5 (only sent to clients that sent the matching v5 request) ----
     Procs(Vec<Proc>),
     Units(Vec<Unit>),
-    Journal { unit: String, scope: UnitScope, lines: Vec<String> },
-    Dir { path: String, entries: Vec<DirEntry> },
+    Journal {
+        unit: String,
+        scope: UnitScope,
+        lines: Vec<String>,
+    },
+    Dir {
+        path: String,
+        entries: Vec<DirEntry>,
+    },
     /// `size` is the whole file; `truncated` when `data` is shorter.
-    File { path: String, data: Vec<u8>, size: u64, mtime: i64, truncated: bool },
-    Wrote { path: String, mtime: i64 },
+    File {
+        path: String,
+        data: Vec<u8>,
+        size: u64,
+        mtime: i64,
+        truncated: bool,
+    },
+    Wrote {
+        path: String,
+        mtime: i64,
+    },
     /// A v5 action finished (`what` says which, e.g. "TERM 1234").
-    Done { what: String },
+    Done {
+        what: String,
+    },
     /// Who sets a session's size. Only the owner's `Resize` applies; others
     /// see the owner's size in `Frame` and scale or scroll it. The owner is
     /// the first client to `Resize` it, until that client leaves or another
     /// sends `TakeSize`. Broadcast to v5+ clients whenever it changes.
-    SizeOwner { session: SessionId, you: bool, device: String },
+    SizeOwner {
+        session: SessionId,
+        you: bool,
+        device: String,
+    },
     // ---- v6
     /// Every tmux session on the VM (agent-deck, herd, plain shells). Sent on
     /// Hello and whenever the list or an agent status changes. v6+ only.
@@ -214,10 +352,16 @@ pub enum ToolState {
 /// One drawable piece of an agent conversation.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum Block {
-    User { text: String },
+    User {
+        text: String,
+    },
     /// Markdown from the agent; grows while streaming.
-    Text { text: String },
-    Thinking { text: String },
+    Text {
+        text: String,
+    },
+    Thinking {
+        text: String,
+    },
     Tool {
         id: String,
         /// read, edit, write, bash, search, fetch, task, other
@@ -233,10 +377,23 @@ pub enum Block {
         diff: Option<FileDiff>,
     },
     /// The agent needs a decision (permission or question).
-    Ask { title: String, detail: String, options: Vec<String>, answered: Option<u8> },
-    Plan { items: Vec<PlanItem> },
-    Notice { text: String, error: bool },
-    TurnEnd { cost_usd: f32, duration_ms: u64 },
+    Ask {
+        title: String,
+        detail: String,
+        options: Vec<String>,
+        answered: Option<u8>,
+    },
+    Plan {
+        items: Vec<PlanItem>,
+    },
+    Notice {
+        text: String,
+        error: bool,
+    },
+    TurnEnd {
+        cost_usd: f32,
+        duration_ms: u64,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -560,7 +717,9 @@ pub async fn write_msg<W: AsyncWrite + Unpin, T: Serialize>(w: &mut W, msg: &T) 
 }
 
 /// Returns Ok(None) on clean EOF.
-pub async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(r: &mut R) -> Result<Option<T>> {
+pub async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(
+    r: &mut R,
+) -> Result<Option<T>> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len).await {
         Ok(_) => {}
@@ -582,16 +741,33 @@ mod tests {
 
     #[test]
     fn roundtrip_small_and_compressed() {
-        let row = Row { runs: vec![Run { text: "x".repeat(2000), style: Style::default() }] };
+        let row = Row {
+            runs: vec![Run {
+                text: "x".repeat(2000),
+                style: Style::default(),
+            }],
+        };
         let f = ServerMsg::Frame(Frame {
-            session: 1, seq: 9, cols: 80, rows: 24, full: true,
-            cursor: Cursor::default(), title: None, changed: vec![(0, row)],
-            offset: 0, history: 0, alt_screen: false, mouse: false,
+            session: 1,
+            seq: 9,
+            cols: 80,
+            rows: 24,
+            full: true,
+            cursor: Cursor::default(),
+            title: None,
+            changed: vec![(0, row)],
+            offset: 0,
+            history: 0,
+            alt_screen: false,
+            mouse: false,
         });
         let bytes = encode(&f).unwrap();
         assert!(bytes.len() < 200, "compressed to {}", bytes.len());
         let back: ServerMsg = decode(bytes[4], &bytes[5..]).unwrap();
-        match back { ServerMsg::Frame(fr) => assert_eq!(fr.changed[0].1.text().len(), 2000), _ => panic!() }
+        match back {
+            ServerMsg::Frame(fr) => assert_eq!(fr.changed[0].1.text().len(), 2000),
+            _ => panic!(),
+        }
         let p = encode(&ClientMsg::Ping(5)).unwrap();
         assert_eq!(p[4], 0);
     }

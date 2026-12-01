@@ -8,8 +8,14 @@ use bramble_proto::{AgentKind, TmuxSession};
 use crate::session::classify;
 
 fn tmux(args: &[&str]) -> Option<String> {
-    let out = Command::new("tmux").args(args).env_remove("TMUX").output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let out = Command::new("tmux")
+        .args(args)
+        .env_remove("TMUX")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// What the pane really runs: tmux reports `node`/`bash` for wrappers, so
@@ -22,11 +28,21 @@ fn agent_of(command: &str, pane_pid: u32) -> Option<AgentKind> {
     }
     for p in pids {
         if let Ok(b) = std::fs::read(format!("/proc/{p}/cmdline")) {
-            let first = b.split(|&c| c == 0).take(2).map(|a| String::from_utf8_lossy(a).to_lowercase()).collect::<Vec<_>>().join(" ");
+            let first = b
+                .split(|&c| c == 0)
+                .take(2)
+                .map(|a| String::from_utf8_lossy(a).to_lowercase())
+                .collect::<Vec<_>>()
+                .join(" ");
             texts.push(first);
         }
     }
-    let has = |n: &str| texts.iter().any(|t| t.split(|c: char| c == '/' || c == ' ').any(|w| w == n || w.starts_with(&format!("{n}-"))));
+    let has = |n: &str| {
+        texts.iter().any(|t| {
+            t.split(|c: char| c == '/' || c == ' ')
+                .any(|w| w == n || w.starts_with(&format!("{n}-")))
+        })
+    };
     if has("claude") {
         Some(AgentKind::Claude)
     } else if has("agy") || has("antigravity") {
@@ -39,7 +55,9 @@ fn agent_of(command: &str, pane_pid: u32) -> Option<AgentKind> {
 pub fn list() -> Vec<TmuxSession> {
     // One line per session, describing its active pane.
     let fmt = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{window_active}#{pane_active}";
-    let Some(out) = tmux(&["list-panes", "-a", "-F", fmt]) else { return vec![] };
+    let Some(out) = tmux(&["list-panes", "-a", "-F", fmt]) else {
+        return vec![];
+    };
     let mut v = Vec::new();
     for l in out.lines() {
         let f: Vec<&str> = l.split('\t').collect();
@@ -48,7 +66,10 @@ pub fn list() -> Vec<TmuxSession> {
         }
         let (name, command) = (f[0].to_string(), f[5].to_string());
         let agent = agent_of(&command, f[6].parse().unwrap_or(0));
-        let hint = format!("{name} {command} {}", if agent.is_some() { "claude" } else { "" });
+        let hint = format!(
+            "{name} {command} {}",
+            if agent.is_some() { "claude" } else { "" }
+        );
         let screen = tmux(&["capture-pane", "-p", "-t", &format!("={name}:")]).unwrap_or_default();
         v.push(TmuxSession {
             status: classify(&screen, &hint),
@@ -61,12 +82,77 @@ pub fn list() -> Vec<TmuxSession> {
             name,
         });
     }
-    v.sort_by(|a, b| (b.agent.is_some()).cmp(&a.agent.is_some()).then(a.name.cmp(&b.name)));
+    v.sort_by(|a, b| {
+        (b.agent.is_some())
+            .cmp(&a.agent.is_some())
+            .then(a.name.cmp(&b.name))
+    });
     v
 }
 
+/// Create a detached tmux session; returns the name it really got.
+pub fn create(name: &str, cwd: &str, cmd: &[String]) -> anyhow::Result<String> {
+    let base: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let base = if base.is_empty() {
+        "bramble".to_string()
+    } else {
+        base
+    };
+    let mut n = base.clone();
+    let mut i = 2;
+    while exists(&n) {
+        n = format!("{base}-{i}");
+        i += 1;
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let cwd = if cwd.is_empty() {
+        home.clone()
+    } else {
+        cwd.replacen('~', &home, 1)
+    };
+    let mut c = Command::new("tmux");
+    c.env_remove("TMUX").args([
+        "new-session",
+        "-d",
+        "-s",
+        &n,
+        "-c",
+        &cwd,
+        "-x",
+        "200",
+        "-y",
+        "50",
+    ]);
+    if !cmd.is_empty() {
+        // Keep the pane after the program exits so its last screen stays readable.
+        c.args(cmd);
+    }
+    let out = c.output()?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "tmux new-session: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(n)
+}
+
 pub fn exists(name: &str) -> bool {
-    Command::new("tmux").args(["has-session", "-t", &format!("={name}")]).env_remove("TMUX").status().map(|s| s.success()).unwrap_or(false)
+    Command::new("tmux")
+        .args(["has-session", "-t", &format!("={name}")])
+        .env_remove("TMUX")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
