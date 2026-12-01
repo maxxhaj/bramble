@@ -288,7 +288,7 @@ mod tests {
     fn fuzzy_ranking() {
         assert!(fuzzy("nc", "New Claude Code").is_some());
         assert!(fuzzy("xyz", "New Claude Code").is_none());
-        assert!(fuzzy("home", "Home").unwrap() < fuzzy("home", "herd-vm mode").unwrap());
+        assert!(fuzzy("home", "Home").unwrap() < fuzzy("home", "herd-vm home").unwrap());
         assert_eq!(fuzzy("", "anything"), Some(0));
     }
 }
