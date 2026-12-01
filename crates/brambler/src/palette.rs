@@ -80,6 +80,7 @@ impl Brambler {
             ("users", "New team".into(), "lead, worker and shell".into(), Act::Team),
             ("folder-open", "Files".into(), "browse and edit".into(), Act::Mode(Mode::Files)),
             ("git-branch", "Git".into(), "changes, commit, tasks".into(), Act::Mode(Mode::Git)),
+            ("globe", "Preview".into(), "browse a dev server on the VM".into(), Act::Mode(Mode::Web)),
             ("cpu", "Processes".into(), "signal and inspect".into(), Act::Mode(Mode::Procs)),
             ("server-cog", "Services".into(), "systemd units and journal".into(), Act::Mode(Mode::Units)),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
@@ -94,7 +95,7 @@ impl Brambler {
             }
         }
         if q.is_empty() {
-            all.truncate(14);
+            all.truncate(15);
             return all;
         }
         let mut scored: Vec<_> = all.into_iter().filter_map(|it| fuzzy(q, &format!("{} {}", it.1, it.2)).map(|s| (fuzzy(q, &it.1).map_or(s + 100, |t| t), it))).collect();

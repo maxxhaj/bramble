@@ -11,6 +11,7 @@ const ART: &[(&str, &[u8])] = &[
     ("brand/art-live.svg", include_bytes!("../assets/brand/art-live.svg")),
     ("brand/art-procs.svg", include_bytes!("../assets/brand/art-procs.svg")),
     ("brand/art-units.svg", include_bytes!("../assets/brand/art-units.svg")),
+    ("brand/art-web.svg", include_bytes!("../assets/brand/art-web.svg")),
     ("brand/ico/agy.svg", include_bytes!("../assets/brand/ico/agy.svg")),
     ("brand/ico/claude.svg", include_bytes!("../assets/brand/ico/claude.svg")),
     ("brand/ico/direwolf.svg", include_bytes!("../assets/brand/ico/direwolf.svg")),
@@ -24,6 +25,7 @@ const ART: &[(&str, &[u8])] = &[
     ("brand/ico/sessions.svg", include_bytes!("../assets/brand/ico/sessions.svg")),
     ("brand/ico/shell.svg", include_bytes!("../assets/brand/ico/shell.svg")),
     ("brand/ico/team.svg", include_bytes!("../assets/brand/ico/team.svg")),
+    ("brand/ico/web.svg", include_bytes!("../assets/brand/ico/web.svg")),
     ("brand/ico/wolf-howl.svg", include_bytes!("../assets/brand/ico/wolf-howl.svg")),
 ];
 
@@ -52,6 +54,7 @@ pub fn wolf_for(name: &str) -> Option<&'static str> {
         "square-terminal" => "live",
         "folder-open" | "folder" => "files",
         "git-branch" => "git",
+        "globe" => "web",
         "cpu" => "procs",
         "server-cog" => "services",
         "users" => "team",

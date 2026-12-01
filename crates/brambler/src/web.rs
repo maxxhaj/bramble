@@ -1,0 +1,252 @@
+//! Preview: a small browser (WebKit, with the Web Inspector) for dev servers and
+//! HTML artifacts on the VM, reached through a forwarded port.
+//!
+//! The page is a native view laid over the window, so it is hidden whenever
+//! something of ours has to appear on top of it, and it stops above the dock.
+//! Pages get no bridge back into the app.
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::*;
+use gpui_webview::WebView;
+
+use crate::sys::Mode;
+use crate::view::{alpha, icon, keycap, ACCENT, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, PANEL_HI, UI};
+use crate::Brambler;
+
+pub struct Web {
+    pub view: Option<Entity<WebView>>,
+    pub address: Entity<InputState>,
+    /// The page to show; loaded as soon as the view exists.
+    pub url: String,
+    /// A port whose tunnel is opening for this screen.
+    pub waiting: Option<u16>,
+    building: bool,
+}
+
+impl Web {
+    pub fn new(address: Entity<InputState>) -> Self {
+        Self { view: None, address, url: String::new(), waiting: None, building: false }
+    }
+}
+
+/// What the address bar means: a bare port, or an http(s) address.
+pub fn parse_address(text: &str) -> Result<Result<u16, String>, &'static str> {
+    let t = text.trim();
+    if let Ok(port) = t.trim_start_matches(':').parse::<u16>() {
+        return if port > 0 { Ok(Ok(port)) } else { Err("that is not a port") };
+    }
+    if t.is_empty() || t.contains(char::is_whitespace) {
+        return Err("type a port or a web address");
+    }
+    match t.split_once("://") {
+        Some(("http" | "https", _)) => Ok(Err(t.to_string())),
+        Some(_) => Err("only http and https pages open here"),
+        None if t.starts_with("localhost") || t.starts_with("127.0.0.1") => Ok(Err(format!("http://{t}"))),
+        None => Ok(Err(format!("https://{t}"))),
+    }
+}
+
+impl Brambler {
+    /// Show a VM port in the preview, forwarding it first if needed.
+    pub(crate) fn preview_port(&mut self, port: u16, cx: &mut Context<Self>) {
+        self.set_mode(Mode::Web);
+        if self.web.waiting == Some(port) {
+            return;
+        }
+        match self.tunnels.get(&port).map(|t| t.1) {
+            Some(local) => self.preview_url(format!("http://127.0.0.1:{local}"), cx),
+            None => {
+                self.web.waiting = Some(port);
+                self.toggle_tunnel(port, cx);
+            }
+        }
+    }
+
+    pub(crate) fn preview_url(&mut self, url: String, cx: &mut Context<Self>) {
+        self.web.url = url.clone();
+        if let Some(v) = &self.web.view {
+            v.update(cx, |v, cx| {
+                v.load_url(&url);
+                cx.notify();
+            });
+        }
+    }
+
+    pub(crate) fn preview_enter(&mut self, text: String, cx: &mut Context<Self>) {
+        match parse_address(&text) {
+            Ok(Ok(port)) => self.preview_port(port, cx),
+            Ok(Err(url)) => self.preview_url(url, cx),
+            Err(e) => self.say(true, e.into()),
+        }
+    }
+
+    fn preview_script(&mut self, script: &str, cx: &mut Context<Self>) {
+        if let Some(v) = &self.web.view {
+            let _ = v.read(cx).raw().evaluate_script(script);
+        }
+    }
+
+    /// A preview asked for before the link was up starts once it is.
+    pub(crate) fn start_waiting_preview(&mut self, cx: &mut Context<Self>) {
+        if self.conn == crate::Conn::Online {
+            if let Some(p) = self.web.waiting.filter(|p| !self.tunnels.contains_key(p)) {
+                self.toggle_tunnel(p, cx);
+            }
+        }
+    }
+
+    /// Called every render: create the view on first use and keep it hidden
+    /// unless the preview is on screen with nothing over it.
+    pub(crate) fn sync_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let want = self.mode == Mode::Web
+            && !self.web.url.is_empty()
+            && !self.drawer_open
+            && !self.new_menu
+            && self.palette.is_none()
+            && self.boot.is_none()
+            && self.confirm.is_none();
+        match &self.web.view {
+            Some(v) => {
+                if v.read(cx).visible() != want {
+                    v.update(cx, |v, cx| {
+                        if want {
+                            v.show();
+                        } else {
+                            // give the keyboard back before the page disappears
+                            let _ = v.raw().focus_parent();
+                            v.hide();
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+            None if want && !self.web.building => {
+                self.web.building = true;
+                // building a native view is not something to do in the middle of a frame
+                cx.defer_in(window, |this, window, cx| {
+                    let builder = wry::WebViewBuilder::new().with_url(this.web.url.clone()).with_devtools(true);
+                    match WebView::build(builder, window, cx) {
+                        Ok(view) => this.web.view = Some(cx.new(|_| view)),
+                        Err(e) => this.say(true, format!("the preview could not start: {e}")),
+                    }
+                    this.web.building = false;
+                    cx.notify();
+                });
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn web_view(&self, cx: &mut Context<Self>) -> Div {
+        let button = |id: &'static str, name: &'static str| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(PANEL_HI)))
+                .child(icon(name, 14., MUTED))
+        };
+        let address = div()
+            .flex_1()
+            .min_w_0()
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .bg(rgb(BG))
+            .border_1()
+            .border_color(rgb(LINE))
+            .text_size(px(11.5))
+            .child(Input::new(&self.web.address).appearance(false));
+        let bar = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(10.))
+            .py(px(6.))
+            .bg(alpha(PANEL, 0.9))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(button("w-back", "arrow-left").on_click(cx.listener(|this, _, _, cx| this.preview_script("history.back()", cx))))
+            .child(button("w-forward", "arrow-right").on_click(cx.listener(|this, _, _, cx| this.preview_script("history.forward()", cx))))
+            .child(button("w-reload", "rotate-cw").on_click(cx.listener(|this, _, _, cx| this.preview_script("location.reload()", cx))))
+            .child(address)
+            .child(keycap("w-inspect", "inspect".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(v) = &this.web.view {
+                    v.read(cx).raw().open_devtools();
+                }
+            })))
+            .child(button("w-out", "external-link").on_click(cx.listener(|this, _, _, cx| {
+                if !this.web.url.is_empty() {
+                    cx.open_url(&this.web.url);
+                }
+            })));
+
+        let mut ports = div().flex_none().flex().flex_wrap().gap(px(5.)).px(px(10.)).py(px(6.));
+        let mut open: Vec<_> = self.ports.iter().filter(|p| p.port != 22 && p.port != 53).collect();
+        open.sort_by_key(|p| p.port);
+        for p in &open {
+            let port = p.port;
+            let on = self.tunnels.get(&port).map_or(false, |t| self.web.url.ends_with(&format!(":{}", t.1)));
+            ports = ports.child(
+                div()
+                    .id(ElementId::Name(format!("w-p{port}").into()))
+                    .h(px(22.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .bg(if on { alpha(ACCENT, 0.2) } else { alpha(PANEL_HI, 0.9) })
+                    .hover(|d| d.bg(rgb(LINE)))
+                    .text_size(px(10.5))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.preview_port(port, cx);
+                        cx.notify();
+                    }))
+                    .child(div().text_color(rgb(if self.tunnels.contains_key(&port) { GREEN } else { FG })).child(format!(":{port}")))
+                    .child(div().text_color(rgb(FAINT)).child(p.process.clone())),
+            );
+        }
+
+        let page = match &self.web.view {
+            Some(v) if !self.web.url.is_empty() => div().flex_1().min_h_0().child(v.clone()),
+            _ => {
+                let hint = if self.web.waiting.is_some() {
+                    "opening the port..."
+                } else if open.is_empty() {
+                    "nothing is listening on the VM. start a dev server and it shows up here."
+                } else {
+                    "pick a port above, or type a port or address"
+                };
+                div().flex_1().flex().items_center().justify_center().text_size(px(11.5)).text_color(rgb(FAINT)).child(hint)
+            }
+        };
+        // the native view cannot be drawn over, so it ends above the dock
+        div().size_full().flex().flex_col().pb(px(76.)).font_family(UI).child(bar).child(ports).child(page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_address;
+
+    #[test]
+    fn addresses() {
+        assert_eq!(parse_address("8421"), Ok(Ok(8421)));
+        assert_eq!(parse_address(":3000"), Ok(Ok(3000)));
+        assert_eq!(parse_address("localhost:3000/x"), Ok(Err("http://localhost:3000/x".into())));
+        assert_eq!(parse_address("example.com"), Ok(Err("https://example.com".into())));
+        assert!(parse_address("file:///etc/passwd").is_err());
+        assert!(parse_address("javascript:alert(1) x").is_err());
+        assert!(parse_address("0").is_err());
+    }
+}

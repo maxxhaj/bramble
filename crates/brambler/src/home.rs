@@ -578,6 +578,10 @@ impl Brambler {
                             .child(div().truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(p.process.clone()))
                             .child(div().truncate().text_size(px(9.5)).text_color(rgb(if local.is_some() { GREEN } else { FAINT })).child(local.map_or_else(|| p.cwd.replace("/home/herd", "~"), |l| format!("on this Mac at localhost:{l}")))),
                     )
+                    .child(small(format!("view{port}"), "globe", false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.preview_port(port, cx);
+                        cx.notify();
+                    })))
                     .child(small(format!("port{port}"), if local.is_some() { "x" } else { "external-link" }, local.is_some()).on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_tunnel(port, cx);
                         cx.notify();
@@ -587,7 +591,7 @@ impl Brambler {
         if open.is_empty() {
             ports = ports.child(div().p(px(6.)).text_size(px(11.)).text_color(rgb(FAINT)).child("nothing is listening on the VM"));
         }
-        let ports = card("PORTS", "open in your browser".into()).child(ports);
+        let ports = card("PORTS", "preview here / open in your browser".into()).child(ports);
 
         let mut out = div().id("h-out").flex_1().min_h_0().overflow_hidden().rounded(px(6.)).bg(alpha(0x000000, 0.35)).p(px(8.)).flex().flex_col().justify_end().font_family(MONO).text_size(px(10.5));
         if self.run_out.is_empty() {

@@ -105,6 +105,9 @@ ICONS = {
     "procs": cpu(),
     "services": gear(),
     "team": team(),
+    # the globe, ears up
+    "web": line("M50 22a35 35 0 1 0 0.1 0ZM16 57H84M50 22C28 40 28 76 50 92C72 76 72 40 50 22", 7)
+    + fill("M15 40L14 3L40 24ZM85 40L86 3L60 24Z"),
     # a lens holding a wolf's eye
     "search": line("M43 17a29 29 0 1 0 0.1 0ZM65 67L90 92", 10)
     + fill("M20 46Q43 24 66 46Q43 68 20 46ZM43 35Q50 46 43 57Q36 46 43 35Z")

@@ -19,6 +19,7 @@ mod termview;
 mod tools;
 mod transport;
 mod view;
+mod web;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -107,6 +108,7 @@ struct Brambler {
     palette: Option<palette::Palette>,
     git: git::Git,
     commit_input: Entity<gpui_kit::component::input::InputState>,
+    web: web::Web,
     /// Lead/worker messages by team, and the strip that shows them.
     team_msgs: HashMap<String, Vec<bramble_proto::TeamMessage>>,
     team_input: Entity<gpui_kit::component::input::InputState>,
@@ -119,7 +121,7 @@ struct Brambler {
     running: Option<u32>,
     run_title: String,
     /// VM port -> (local forwarder process, local port).
-    tunnels: HashMap<u16, (std::process::Child, u16)>,
+    tunnels: HashMap<u16, (transport::Forward, u16)>,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -165,6 +167,7 @@ impl Brambler {
                 if this
                     .update(cx, |app, cx| {
                         app.on_event(ev);
+                        app.start_waiting_preview(cx);
                         cx.notify();
                     })
                     .is_err()
@@ -229,6 +232,15 @@ impl Brambler {
             }
         })
         .detach();
+        let address = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("port or address, then enter"));
+        cx.subscribe_in(&address, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let text = st.read(cx).value().to_string();
+                this.preview_enter(text, cx);
+                cx.notify();
+            }
+        })
+        .detach();
         dark_theme(cx);
         let mut s = Self {
             host,
@@ -280,6 +292,7 @@ impl Brambler {
             palette: None,
             git: git::Git::default(),
             commit_input,
+            web: web::Web::new(address),
             team_msgs: HashMap::new(),
             team_input,
             team_to: None,
@@ -329,7 +342,14 @@ impl Brambler {
             Some("procs") => s.set_mode(sys::Mode::Procs),
             Some("units") => s.set_mode(sys::Mode::Units),
             Some("files") => s.set_mode(sys::Mode::Files),
+            Some("git") => s.set_mode(sys::Mode::Git),
+            Some("web") => s.set_mode(sys::Mode::Web),
             _ => {}
+        }
+        // --preview=PORT opens the preview on a VM port
+        if let Some(port) = std::env::args().find_map(|a| a.strip_prefix("--preview=").and_then(|p| p.parse().ok())) {
+            s.set_mode(sys::Mode::Web);
+            s.web.waiting = Some(port);
         }
         // BRAMBLER_VIEW=run:N|term:N opens that directly (used to check screens)
         if let Some(v) = std::env::args().find_map(|a| a.strip_prefix("--view=").map(String::from)).or_else(|| std::env::var("BRAMBLER_VIEW").ok()) {
@@ -772,6 +792,7 @@ impl Brambler {
                 "u" => Some(sys::Mode::Units),
                 "o" => Some(sys::Mode::Files),
                 "g" => Some(sys::Mode::Git),
+                "b" => Some(sys::Mode::Web),
                 _ => None,
             };
             if let Some(to) = to {
@@ -792,7 +813,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.team_input, &self.commit_input].iter().any(|i| i.focus_handle(cx).is_focused(window)) || self.composer.focus_handle(cx).is_focused(window);
+        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address].iter().any(|i| i.focus_handle(cx).is_focused(window)) || self.composer.focus_handle(cx).is_focused(window);
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -975,6 +996,7 @@ impl Render for Brambler {
             self.fit_panes(window);
         }
         self.sync_team();
+        self.sync_web(window, cx);
         let body = self.workbench(cx);
         let root = div()
             .size_full()

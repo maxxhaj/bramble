@@ -34,6 +34,7 @@ SCREENS = {
     "files": ("#3a8f86", "#55b89f", "#8adcc0"),
     "procs": ("#c4703f", "#e09a52", "#f2c47c"),
     "units": ("#b8524e", "#dc7264", "#f09c84"),
+    "web": ("#4a86a8", "#62a8c4", "#98d4e4"),
     "boot": ("#5f93b4", "#86bcd8", "#c4e4f4"),
 }
 STRENGTH = {"live": 0.07, "boot": 0.40}  # terminals sit on Live; boot is the hero

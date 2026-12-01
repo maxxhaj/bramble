@@ -8,10 +8,13 @@
 //! the server id and pairs this Mac over the ssh that already works. ssh stays
 //! the fallback whenever QUIC can't connect.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use bramble_proto::{read_msg, write_msg, ClientMsg, DeviceKind, ServerMsg, VERSION};
+use anyhow::Context as _;
+use bramble_proto::{read_msg, write_msg, ClientMsg, DeviceKind, ServerMsg, ALPN_FWD, VERSION};
 use futures::channel::mpsc::UnboundedSender as UiTx;
+use futures::channel::oneshot;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -50,6 +53,69 @@ pub fn start(host: String, ui: UiTx<Event>) -> mpsc::UnboundedSender<ClientMsg> 
         })
         .unwrap();
     tx
+}
+
+/// What port forwards need, published once QUIC is set up.
+static LINK: OnceLock<(tokio::runtime::Handle, iroh::Endpoint, iroh::EndpointId)> = OnceLock::new();
+
+/// A forwarded port; dropping it closes the listener and every connection.
+pub struct Forward(tokio::task::AbortHandle);
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Listen on a loopback port of this Mac and carry each connection to the VM's
+/// `port` over QUIC. The receiver resolves once the link is up, or says why not.
+pub fn forward(port: u16) -> anyhow::Result<(u16, Forward, oneshot::Receiver<Result<(), String>>)> {
+    let (rt, ep, server) = LINK.get().context("port forwarding needs the QUIC link, which is not up")?.clone();
+    // the same port here when it is free, else any free one
+    let l = std::net::TcpListener::bind(("127.0.0.1", port)).or_else(|_| std::net::TcpListener::bind(("127.0.0.1", 0)))?;
+    l.set_nonblocking(true)?;
+    let local = l.local_addr()?.port();
+    let (ready, rx) = oneshot::channel();
+    let task = rt.spawn(serve(l, ep, server, port, ready));
+    Ok((local, Forward(task.abort_handle()), rx))
+}
+
+async fn serve(l: std::net::TcpListener, ep: iroh::Endpoint, server: iroh::EndpointId, port: u16, ready: oneshot::Sender<Result<(), String>>) {
+    let dial = || async { anyhow::Ok(tokio::time::timeout(Duration::from_secs(8), ep.connect(server, ALPN_FWD)).await??) };
+    let (mut conn, l) = match (dial().await, tokio::net::TcpListener::from_std(l)) {
+        (Ok(c), Ok(l)) => (c, l),
+        (Err(e), _) => return drop(ready.send(Err(format!("{e:#}")))),
+        (_, Err(e)) => return drop(ready.send(Err(e.to_string()))),
+    };
+    let _ = ready.send(Ok(()));
+    let mut open = tokio::task::JoinSet::new();
+    while let Ok((tcp, _)) = l.accept().await {
+        if conn.close_reason().is_some() {
+            match dial().await {
+                Ok(c) => conn = c,
+                Err(_) => continue, // this request gets an empty reply; the next retries
+            }
+        }
+        let conn = conn.clone();
+        open.spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let Ok((mut send, mut recv)) = conn.open_bi().await else { return };
+            if send.write_all(&port.to_be_bytes()).await.is_err() {
+                return;
+            }
+            let (mut from, mut to) = tcp.into_split();
+            let up = async {
+                let _ = tokio::io::copy(&mut from, &mut send).await;
+                let _ = send.finish();
+            };
+            let down = async {
+                let _ = tokio::io::copy(&mut recv, &mut to).await;
+                let _ = to.shutdown().await;
+            };
+            tokio::join!(up, down);
+        });
+        while open.try_join_next().is_some() {}
+    }
 }
 
 /// QUIC state that lives as long as the app: one endpoint, one cached server id.
@@ -111,6 +177,9 @@ impl Quic {
         }
         if self.ep.is_none() {
             self.ep = Some(iroh::Endpoint::builder(iroh::endpoint::presets::N0).secret_key(key).bind().await?);
+        }
+        if let (Some(ep), Some(server)) = (&self.ep, self.server) {
+            let _ = LINK.set((tokio::runtime::Handle::current(), ep.clone(), server));
         }
         Ok(())
     }

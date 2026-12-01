@@ -13,6 +13,7 @@ use crate::Brambler;
 pub enum Mode {
     Work,
     Git,
+    Web,
     Procs,
     Units,
     Files,
@@ -200,7 +201,7 @@ impl Brambler {
                     self.sys.list_scroll.scroll_to_item(i);
                 }
             }
-            Mode::Work | Mode::Git => {}
+            Mode::Work | Mode::Git | Mode::Web => {}
         }
     }
 
@@ -316,8 +317,8 @@ impl Brambler {
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = k.key.as_str();
-        // Git is typed into (commit message): only escape belongs to the screen
-        if self.mode == Mode::Git {
+        // Git and Preview are typed into: only escape belongs to the screen
+        if matches!(self.mode, Mode::Git | Mode::Web) {
             if key == "escape" {
                 self.set_mode(Mode::Work);
                 return true;
