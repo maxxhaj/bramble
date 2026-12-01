@@ -40,7 +40,7 @@ class ShotsTest {
         Link.test = true
         Link.server = "test"
         Link.openRun = null; Link.blocks.clear(); Link.openSession = null
-        Nav.web = null; Nav.file = null; Nav.back.clear()
+        Nav.web = null; Nav.file = null; Nav.back.clear(); WS.launch = null; WS.menu = null; Link.viewOnly = false; Link.term.reset()
         res("live.jsonl").lines().filter { it.isNotBlank() }.forEach { Link.feed(it) }
         Nav.repo = "/home/herd/work/bramble"
         val replies = JSONObject(res("replies.json"))
@@ -129,6 +129,47 @@ class ShotsTest {
     }
 
     @Config(qualifiers = FOLD) @Test fun foldHome() = tab(Tab.Home, "fold-home")
+    // ---- terminal: a Claude-Code-like screen at the Mac's size (fit) and at the phone's size (reflow)
+    private fun claudeFrame(cols: Int, rows: Int): String {
+        val text = mutableListOf<String>()
+        fun box(lines: List<String>) {
+            text += "╭" + "─".repeat(cols - 2) + "╮"
+            lines.forEach { text += "│ " + it.take(cols - 4).padEnd(cols - 4) + " │" }
+            text += "╰" + "─".repeat(cols - 2) + "╯"
+        }
+        box(listOf("✻ Welcome to Claude Code!", "", "  cwd: /home/herd/work/bramble"))
+        text += ""
+        text += "> fix the portrait terminal on android"
+        text += ""
+        text += "⏺ Read(android/app/src/main/java/dev/bramble/app/TermView.kt)"
+        text += "  ⎿  Read 180 lines"
+        text += "⏺ The session keeps the Mac's 190 columns when view-only is on, so the phone cuts it off. Switching the default to reflow and shrinking to fit otherwise."
+        while (text.size < rows - 4) text += ""
+        box(listOf("> "))
+        text += "  ? for shortcuts".padEnd(cols - 20) + "● high · /model"
+        val changed = org.json.JSONArray()
+        text.take(rows).forEachIndexed { i, l ->
+            val st = org.json.JSONObject().put("fg", if (l.startsWith("⏺")) org.json.JSONObject().put("Indexed", 2) else if (l.startsWith("╭") || l.startsWith("│") || l.startsWith("╰")) org.json.JSONObject().put("Indexed", 3) else "Default").put("bg", "Default").put("flags", 0)
+            changed.put(org.json.JSONArray().put(i).put(org.json.JSONObject().put("runs", org.json.JSONArray().put(org.json.JSONObject().put("text", l.take(cols)).put("style", st)))))
+        }
+        return org.json.JSONObject().put("Frame", org.json.JSONObject().put("session", 1).put("cols", cols).put("rows", rows).put("full", true).put("seq", 1)
+            .put("cursor", org.json.JSONObject().put("row", rows - 3).put("col", 4).put("visible", true)).put("title", "✳ Claude Code").put("offset", 0).put("history", 0)
+            .put("alt_screen", false).put("mouse", false).put("changed", changed)).toString()
+    }
+
+    private fun term(name: String, cols: Int, rows: Int, fit: Boolean) {
+        Link.viewOnly = fit; Link.openTitle = "bramble-claude"; Link.openSession = 1
+        Link.term.reset(); Link.feed(claudeFrame(cols, rows))
+        shot(name) { TermScreen() }
+    }
+
+    @Config(qualifiers = SMALL) @Test fun termSmallFit() = term("term-360-fit-190x50", 190, 50, true)
+    @Config(qualifiers = SMALL) @Test fun termSmallReflow() = term("term-360-reflow-45x30", 45, 30, false)
+    @Config(qualifiers = PIXEL) @Test fun termPixelFit() = term("term-412-fit-190x50", 190, 50, true)
+    @Config(qualifiers = PIXEL) @Test fun termPixelReflow() = term("term-412-reflow-45x30", 45, 30, false)
+    @Config(qualifiers = SMALL) @Test fun smallHome() = tab(Tab.Home, "small-home")
+    @Config(qualifiers = SMALL) @Test fun smallLaunch() { WS.launch = "fix the portrait terminal"; shot("small-launch") { Shell() } }
+
     @Config(qualifiers = TABLET) @Test fun tabletHome() = tab(Tab.Home, "tablet-home")
     @Config(qualifiers = TABLET) @Test fun tabletGit() = tab(Tab.Git, "tablet-git")
     @Config(qualifiers = TABLET) @Test fun tabletLive() = tab(Tab.Live, "tablet-live")
@@ -136,4 +177,6 @@ class ShotsTest {
 
 const val PHONE = "w411dp-h891dp-port-xxhdpi"
 const val FOLD = "w673dp-h841dp-port-xhdpi"
+const val SMALL = "w360dp-h800dp-port-xhdpi"
+const val PIXEL = "w412dp-h915dp-port-xxhdpi"
 const val TABLET = "w1280dp-h800dp-land-mdpi"

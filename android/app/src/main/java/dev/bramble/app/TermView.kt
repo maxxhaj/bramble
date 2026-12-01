@@ -58,7 +58,20 @@ class TermView(ctx: Context) : View(ctx) {
         ch = fm.descent - fm.ascent
     }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = sendSize()
+    private val sp = resources.displayMetrics.scaledDensity
+
+    /** Biggest font that still leaves 40 columns across, so Claude Code's layout never collapses. */
+    private fun maxFont(w: Int = width): Float {
+        val perPx = cw / fontPx
+        val by40 = if (w > 0) w / (40f * perPx) else Float.MAX_VALUE
+        return maxOf(6f * sp, minOf(28f * sp, by40))
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        // rotation, fold, keyboard: keep 40+ columns, then tell the session our new size
+        if (fontPx > maxFont(w)) { fontPx = maxFont(w); measureFont() }
+        sendSize()
+    }
 
     private fun sendSize() {
         if (width == 0 || height == 0 || Link.openSession == null) return
@@ -119,7 +132,7 @@ class TermView(ctx: Context) : View(ctx) {
     private var scrollAcc = 0f
     private val scale = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
-            fontPx = (fontPx * d.scaleFactor).coerceIn(7f * resources.displayMetrics.scaledDensity, 28f * resources.displayMetrics.scaledDensity)
+            fontPx = (fontPx * d.scaleFactor).coerceIn(6f * sp, maxFont())
             measureFont(); invalidate()
             return true
         }

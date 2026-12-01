@@ -86,10 +86,13 @@ fun TermScreen() {
             Box(Modifier.size(44.dp).clickable { Link.closeTerm() }, contentAlignment = Alignment.Center) { Ico("chevron-left", 18.dp) }
             Pip(if (Link.up) H.GREEN else H.AMBER)
             Spacer(Modifier.width(8.dp))
-            T(Link.term.title.ifEmpty { Link.openTitle }, H.FG, 13.sp, modifier = Modifier.weight(1f))
+            T(Link.term.title.ifEmpty { Link.openTitle }, H.FG, 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
             if (Link.term.offset > 0) T("↑${Link.term.offset}  live ↓", H.ACCENT, 11.sp, modifier = Modifier.clickable { Link.scroll(0) }.padding(horizontal = 8.dp))
-            Box(Modifier.size(44.dp).clickable { Link.toggleSize(ctx) }, contentAlignment = Alignment.Center) {
-                Ico(if (Link.viewOnly) "eye" else "maximize", 16.dp, if (Link.viewOnly) H.MUTED else H.ACCENT)
+            // reflow = the session takes this screen's size; fit = keep the Mac's size and shrink it to fit
+            Row(Modifier.height(44.dp).clickable { Link.toggleSize(ctx) }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ico(if (Link.viewOnly) "eye" else "maximize", 14.dp, if (Link.viewOnly) H.MUTED else H.ACCENT)
+                Spacer(Modifier.width(4.dp))
+                T(if (Link.viewOnly) "fit" else "reflow", if (Link.viewOnly) H.MUTED else H.ACCENT, 11.sp, maxLines = 1)
             }
             Box(Modifier.size(44.dp).clickable { view?.showKeyboard() }, contentAlignment = Alignment.Center) { Ico("keyboard", 16.dp) }
         }

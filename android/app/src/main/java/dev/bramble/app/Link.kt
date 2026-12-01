@@ -96,7 +96,7 @@ object Link {
     }
 
     fun resume(ctx: Context): Boolean {
-        viewOnly = ctx.getSharedPreferences("bramble", 0).getBoolean("viewOnly", false)
+        viewOnly = ctx.getSharedPreferences("bramble", 0).getBoolean("fitMode", false) // new key: old installs saved viewOnly=true and got cut-off 190-col sessions
         val s = ctx.getSharedPreferences("bramble", 0).getString("server", null) ?: return false
         if (started) return true
         connect(ctx, s, "")
@@ -268,7 +268,7 @@ object Link {
     /** Re-attach the open session in the other size mode. */
     fun toggleSize(ctx: Context) {
         viewOnly = !viewOnly
-        ctx.getSharedPreferences("bramble", 0).edit().putBoolean("viewOnly", viewOnly).apply()
+        ctx.getSharedPreferences("bramble", 0).edit().putBoolean("fitMode", viewOnly).apply()
         val name = openTitle
         if (openSession != null && name.isNotEmpty()) { closeTerm(); attach(name) }
     }
