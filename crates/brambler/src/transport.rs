@@ -200,12 +200,12 @@ async fn connect(
     if host != "local" && !quic.off && std::env::var("BRAMBLE_NO_QUIC").is_err() {
         match quic.ready(host).await {
             Err(e) => {
-                eprintln!("[brambler] quic setup failed, using ssh: {e:#}");
-                quic.off = true;
+                eprintln!("[brambler] quic setup failed, using ssh (will retry): {e:#}");
+                // ponytail: retried on every reconnect; a permanent `off` left the app on ssh until restart
             }
             Ok(()) => {
                 let (ep, server) = (quic.ep.clone().unwrap(), quic.server.unwrap());
-                match tokio::time::timeout(Duration::from_secs(6), ep.connect(server, bramble_proto::ALPN)).await {
+                match tokio::time::timeout(Duration::from_secs(12), ep.connect(server, bramble_proto::ALPN)).await {
                     Ok(Ok(conn)) => {
                         let (send, recv) = conn.open_bi().await?;
                         let _ = ui.unbounded_send(Event::Via("quic"));
