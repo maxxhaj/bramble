@@ -217,6 +217,18 @@ async fn main() -> Result<()> {
             }
         }
         "attach" => attach(id_arg()?, r, w).await,
+        // pairlink  one-time pairing link for a new device (v24)
+        "pairlink" => {
+            write_msg(&mut w, &ClientMsg::PairLink).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::PairLink { link, expires }) => { println!("{link} (expires {expires})"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // view NAME  attach a tmux session as a size-ignored viewer (v23)
         "view" => {
             let name = args.get(1).context("view NAME")?.clone();

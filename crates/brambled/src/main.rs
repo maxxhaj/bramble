@@ -952,6 +952,14 @@ where
                         Err(e) => tx.send(ServerMsg::Error(format!("tasks: {e:#}"))).await?,
                     }
                 }
+                ClientMsg::PairLink => {
+                    let r = quic::new_token().and_then(|t| Ok(format!("bramble://pair?server={}&token={t}", quic::server_id()?)));
+                    tx.send(match r {
+                        Ok(link) => ServerMsg::PairLink { link, expires: now_s() + 600 },
+                        Err(e) => ServerMsg::Error(format!("pair link: {e:#}")),
+                    })
+                    .await?;
+                }
                 ClientMsg::Blame { repo, path } => {
                     let (r, p) = (repo.clone(), path.clone());
                     match tokio::task::spawn_blocking(move || projtasks::blame(&r, &p)).await? {
@@ -1550,4 +1558,8 @@ async fn new_team(
         Err(e) => tx.send(ServerMsg::Error(format!("team: {e:#}"))).await?,
     }
     Ok(())
+}
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }

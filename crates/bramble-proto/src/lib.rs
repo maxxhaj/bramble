@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 23;
+pub const VERSION: u16 = 24;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -497,6 +497,9 @@ pub enum ClientMsg {
         name: String,
         ignore_size: bool,
     },
+    /// v24. Ask for a one-time pairing link for a new device (what
+    /// `brambled pair-qr` prints). Reply: PairLink. Show it as a QR.
+    PairLink,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -813,6 +816,12 @@ pub enum ServerMsg {
         path: String,
         /// One per line of the file, in order.
         lines: Vec<BlameLine>,
+    },
+    // ---- v24
+    /// `bramble://pair?server=..&token=..`, one use, valid until `expires` (unix s).
+    PairLink {
+        link: String,
+        expires: u64,
     },
 }
 
@@ -1527,6 +1536,7 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::WatchFiles { paths: vec![] }), 74);
         assert_eq!(idx(&ClientMsg::Blame { repo: String::new(), path: String::new() }), 76);
         assert_eq!(idx(&ClientMsg::AttachTmuxView { name: String::new(), ignore_size: true }), 77);
+        assert_eq!(idx(&ClientMsg::PairLink), 78);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }
