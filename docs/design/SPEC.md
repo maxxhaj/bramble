@@ -36,6 +36,8 @@ Spacing: page padding 14, gap 10, header row 26 (pane header), top bar 40.
 
 ## 3. Screens: what is on them and what feeds them
 
+(The ServerMsg column is from memory of the Mac code and is approximate: `crates/bramble-proto/src/lib.rs` is the authority on exact names. Tell me where it is wrong and I'll fix this table.)
+
 | screen (rail item) | content | ServerMsgs |
 |---|---|---|
 | **home** (`home.png`) | 3 columns: needs-you/working/idle agent cards; big ring gauges for cpu, memory, then disk/net/uptime/ports; task box at the bottom (“describe a task, enter starts it”, model + project chips) | `Stats`, `Tmux`, `Processes`, `Ports` |
