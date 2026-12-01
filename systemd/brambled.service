@@ -4,7 +4,7 @@ Description=brambled - bramble terminal/agent server
 
 [Service]
 # systemd's user PATH has no ~/.local/bin: without this StartRun can't find claude/agy.
-Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:%h/.cargo/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin
 Environment=LANG=C.UTF-8
 WorkingDirectory=%h
 ExecStart=%h/.local/bin/brambled serve
