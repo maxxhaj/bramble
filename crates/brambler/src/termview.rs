@@ -44,6 +44,10 @@ pub enum Ask {
     Launch,
     /// `git worktree list` for the launcher, for this repo.
     Worktrees(String),
+    /// Every project's worktrees, for the workspace list.
+    Spaces,
+    /// A create/rename/remove from the workspace list, and what to say when done.
+    Acted(String),
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -76,7 +80,7 @@ impl Brambler {
 
     /// Pane rectangles in window coordinates, in pane order (zoom shows one).
     pub(crate) fn pane_rects(&self) -> Vec<(SessionId, f32, f32, f32, f32)> {
-        let (x, y, w, h) = (0.0, TOPBAR, self.win_w - self.team_w(), self.win_h - TOPBAR);
+        let (x, y, w, h) = (self.side_w(), TOPBAR, self.win_w - self.side_w() - self.team_w(), self.win_h - TOPBAR);
         if self.zoom {
             if let View::Term(f) = self.view {
                 if self.panes.contains(&f) {
@@ -178,7 +182,7 @@ impl Brambler {
                 }
                 self.run_out = termrender::parse_ansi(&String::from_utf8_lossy(buf));
             }
-            Some((Ask::Launch, buf)) => buf.extend(data),
+            Some((Ask::Launch | Ask::Acted(_), buf)) => buf.extend(data),
             Some((_, buf)) if !stderr => buf.extend(data),
             _ => {}
         }
@@ -192,6 +196,8 @@ impl Brambler {
             Ask::Run => self.running = None,
             Ask::Launch => self.on_prepared(&text),
             Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
+            Ask::Spaces => self.on_spaces(&text),
+            Ask::Acted(what) => self.on_acted(what, &text),
             Ask::Info(pane) => {
                 let Some(body) = body else { return };
                 let mut f = body.split_whitespace();

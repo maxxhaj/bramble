@@ -58,7 +58,7 @@ pub struct Launch {
 impl Launch {
     pub fn new(window: &mut Window, cx: &mut Context<Brambler>) -> Self {
         Self {
-            filter: cx.new(|cx| InputState::new(window, cx).placeholder("find a project, or name a new one")),
+            filter: cx.new(|cx| InputState::new(window, cx).placeholder("find, name a new one, or paste a git URL")),
             wt_name: cx.new(|cx| InputState::new(window, cx).placeholder("worktree name, e.g. fix-login")),
             prompt: cx.new(|cx| TextareaState::new(window, cx).placeholder("first message (optional)")),
             focus: false,
@@ -77,6 +77,13 @@ impl Launch {
 /// Letters, digits, `.`, `_` and `-`, starting with a letter or digit.
 pub fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 40 && s.chars().next().map_or(false, |c| c.is_ascii_alphanumeric()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// "https://github.com/a/b.git" or "git@host:a/b" -> "b"
+pub fn clone_name(url: &str) -> Option<String> {
+    let git = url.starts_with("https://") || url.starts_with("git@") || url.starts_with("ssh://");
+    let last = url.trim_end_matches('/').rsplit(['/', ':']).next()?.trim_end_matches(".git");
+    (git && !url.contains(char::is_whitespace) && valid_name(last)).then(|| last.to_string())
 }
 
 /// A folder name turned into something `valid_name` accepts.
@@ -146,6 +153,12 @@ impl Brambler {
         }
     }
 
+    pub(crate) fn launch_set(&mut self, repo: Option<usize>, place: Place) {
+        self.launch.repo = repo;
+        self.launch.place = place;
+        self.ask_worktrees();
+    }
+
     pub(crate) fn close_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.new_menu = false;
         self.launch.split = None;
@@ -179,7 +192,8 @@ impl Brambler {
         let filter = l.filter.read(cx).value().trim().to_string();
         let repo = l.repo.and_then(|i| self.repos.get(i));
         let new_project = repo.is_none() && !matches!(l.place, Place::At(_));
-        if new_project && !valid_name(&filter) {
+        let cloned = clone_name(&filter);
+        if new_project && !valid_name(&filter) && cloned.is_none() {
             return Err("pick a project, or type a name (letters, digits, . _ -) to make one".into());
         }
         let wt = l.wt_name.read(cx).value().trim().to_string();
@@ -191,14 +205,16 @@ impl Brambler {
                 return Err("a team needs at least one worker".into());
             }
         }
-        let name = repo.map(|r| r.name.clone()).unwrap_or_else(|| filter.clone());
+        let name = repo.map(|r| r.name.clone()).or_else(|| cloned.clone()).unwrap_or_else(|| filter.clone());
         let base = match &l.place {
             Place::NewWorktree => wt.clone(),
             Place::At(p) => slug(p.rsplit('/').next().unwrap_or(p)),
             Place::Main => slug(&name),
         };
         let mut steps = Vec::new();
-        if new_project {
+        if let (true, Some(c)) = (new_project, &cloned) {
+            steps.push(format!("mkdir -p \"$HOME\"/work && git clone -q {} \"$HOME\"/work/{c} && cd \"$HOME\"/work/{c}", quote(&filter)));
+        } else if new_project {
             steps.push(format!("mkdir -p \"$HOME\"/work/{f} && cd \"$HOME\"/work/{f} && (git rev-parse --git-dir >/dev/null 2>&1 || git init -q)", f = quote(&filter)));
         } else if let Some(r) = repo.filter(|_| !matches!(l.place, Place::At(_))) {
             steps.push(format!("cd {}", quote(&r.path)));
@@ -250,7 +266,10 @@ impl Brambler {
     pub(crate) fn on_prepared(&mut self, out: &str) {
         let Some(plan) = self.launch.plan.take() else { return };
         match out.rsplit_once(MARK) {
-            Some((_, cwd)) if !cwd.trim().is_empty() => self.start(plan, cwd.trim().to_string()),
+            Some((_, cwd)) if !cwd.trim().is_empty() => {
+                self.start(plan, cwd.trim().to_string());
+                self.scan_spaces();
+            }
             _ => {
                 let why: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
                 let why = why.iter().rev().take(2).rev().cloned().collect::<Vec<_>>().join("  ");
@@ -351,7 +370,8 @@ impl Brambler {
         if !filter.is_empty() {
             shown.sort_by_key(|(_, r)| crate::palette::fuzzy(&filter, &r.name));
         }
-        if valid_name(&filter) && !self.repos.iter().any(|r| r.name == filter) {
+        let clone = clone_name(&filter);
+        if (valid_name(&filter) || clone.is_some()) && !self.repos.iter().any(|r| r.name == filter) {
             let on = l.repo.is_none() && !matches!(l.place, Place::At(_));
             list = list.child(
                 div()
@@ -373,7 +393,10 @@ impl Brambler {
                         cx.notify();
                     }))
                     .child(icon("plus", 13., ACCENT))
-                    .child(div().text_size(px(11.5)).text_color(rgb(FG)).child(format!("new project ~/work/{filter}"))),
+                    .child(div().min_w_0().truncate().text_size(px(11.5)).text_color(rgb(FG)).child(match &clone {
+                        Some(c) => format!("clone into ~/work/{c}"),
+                        None => format!("new project ~/work/{filter}"),
+                    })),
             );
         }
         for (i, r) in shown.into_iter().take(200) {
@@ -632,6 +655,9 @@ mod tests {
         assert!(!valid_name("-x") && !valid_name("a b") && !valid_name("") && !valid_name("a;rm"));
         assert_eq!(slug("/home/herd/work/.wt/swan/black swan"), "home-herd-work-.wt-swan-black-swan");
         assert_eq!(slug("..."), "work");
+        assert_eq!(super::clone_name("https://github.com/a/orca.git"), Some("orca".into()));
+        assert_eq!(super::clone_name("git@github.com:a/b"), Some("b".into()));
+        assert_eq!(super::clone_name("orca"), None);
         let t = "worktree /w/r\nHEAD 1\nbranch refs/heads/main\n\nworktree /w/.wt/r/x\nHEAD 2\nbranch refs/heads/bramble/x\n\nworktree /w/d\nHEAD 3\ndetached\n";
         assert_eq!(parse_worktrees(t), vec![("/w/r".into(), "main".into()), ("/w/.wt/r/x".into(), "bramble/x".into()), ("/w/d".into(), "detached".into())]);
     }

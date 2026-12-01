@@ -14,6 +14,7 @@ mod palette;
 mod doc;
 mod git;
 mod side;
+mod spaces;
 mod sys;
 mod team;
 mod term;
@@ -75,7 +76,6 @@ struct Brambler {
     tmux_att: HashMap<String, SessionId>,
     /// names waiting for their Spawned reply, in send order
     attach_q: VecDeque<String>,
-    repo_open: bool,
     /// Highlighted option of the open permission prompt.
     ask_sel: usize,
     win_w: f32,
@@ -120,6 +120,7 @@ struct Brambler {
     logs: apps::Logs,
     client: client::Client,
     launch: launch::Launch,
+    spaces: spaces::Spaces,
     /// New panes go after this one (how many more to place there).
     split_after: Option<(SessionId, u8)>,
     /// First messages waiting for their agent to start: (session, text).
@@ -272,6 +273,26 @@ impl Brambler {
         let launch = launch::Launch::new(window, cx);
         cx.subscribe_in(&launch.filter, window, |_: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| cx.notify()).detach();
         cx.subscribe_in(&launch.wt_name, window, |_: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| cx.notify()).detach();
+        let spaces = spaces::Spaces::new(window, cx);
+        cx.subscribe_in(&spaces.filter, window, |_: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&spaces.rename, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, window, cx| {
+            use gpui_kit::component::input::InputEvent;
+            match ev {
+                InputEvent::PressEnter { .. } => {
+                    if let Some(old) = this.spaces.renaming.take() {
+                        let new = st.read(cx).value().trim().to_string();
+                        if new != old {
+                            this.rename_session(old, new);
+                        }
+                    }
+                    window.focus(&this.focus, cx);
+                }
+                InputEvent::Blur => this.spaces.renaming = None,
+                _ => {}
+            }
+            cx.notify();
+        })
+        .detach();
         let client = client::Client::new(window, cx);
         cx.subscribe_in(&client.url, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
             if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
@@ -318,7 +339,6 @@ impl Brambler {
             tmux: Vec::new(),
             tmux_att: HashMap::new(),
             attach_q: VecDeque::new(),
-            repo_open: false,
             ask_sel: 0,
             win_w: 1360.0,
             via: "",
@@ -354,6 +374,7 @@ impl Brambler {
             logs: apps::Logs::new(log_filter, log_source),
             client,
             launch,
+            spaces,
             split_after: None,
             pending_prompts: Vec::new(),
             team_msgs: HashMap::new(),
@@ -429,6 +450,10 @@ impl Brambler {
         if let Some(a) = std::env::args().find(|a| a.starts_with("--launch")) {
             let who = if a.ends_with("team") { launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude), None]) } else { launch::Who::Solo(Some(AgentKind::Claude)) };
             s.open_launcher(who, None);
+        }
+        // --spaces pins the workspace list (used to check screens)
+        if std::env::args().any(|a| a == "--spaces") {
+            s.spaces.pinned = true;
         }
         // --preview=PORT opens the preview on a VM port
         if let Some(port) = std::env::args().find_map(|a| a.strip_prefix("--preview=").and_then(|p| p.parse().ok())) {
@@ -600,7 +625,13 @@ impl Brambler {
                 ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
                 ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
                 ServerMsg::Tasks(t) => self.tasks = t,
-                ServerMsg::Repos(r) => self.set_repos(r),
+                ServerMsg::Repos(r) => {
+                    self.set_repos(r);
+                    let now: Vec<String> = self.repos.iter().map(|r| r.path.clone()).collect();
+                    if now != self.spaces.listed {
+                        self.scan_spaces();
+                    }
+                }
                 ServerMsg::Ports(p) => self.ports = p,
                 ServerMsg::Machine(m) => {
                     let push = |q: &mut VecDeque<f32>, v: f32| {
@@ -955,7 +986,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql].iter().any(|i| i.focus_handle(cx).is_focused(window));
+        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -1018,7 +1049,7 @@ impl Brambler {
         }
         if m.platform {
             match k.key.as_str() {
-                "\\" => self.drawer_open = !self.drawer_open,
+                "\\" => self.toggle_spaces(),
                 "[" | "]" if !self.panes.is_empty() => {
                     let i = match self.view {
                         View::Term(id) => self.panes.iter().position(|p| *p == id).unwrap_or(0),

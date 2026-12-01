@@ -171,7 +171,7 @@ impl Brambler {
                     })
                     .absolute()
                     .top(px(TOPBAR))
-                    .left_0()
+                    .left(px(self.side_w()))
                     .right_0()
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
@@ -194,7 +194,9 @@ impl Brambler {
                     .child(div().absolute().top_0().left_0().size_full().child(body)),
             )
             .child(self.topbar(cx));
-        if self.drawer_open {
+        if self.side_w() > 0.0 {
+            root = root.child(div().absolute().top(px(TOPBAR)).bottom(px(STATUS)).left_0().child(self.sidebar(cx)));
+        } else if self.drawer_open {
             root = root
                 .child(
                     div()
@@ -202,7 +204,7 @@ impl Brambler {
                         .absolute()
                         .top(px(TOPBAR))
                         .bottom(px(STATUS))
-                        .left(px(crate::side::SIDE))
+                        .left(px(crate::spaces::SIDE))
                         .right_0()
                         .bg(alpha(BG, 0.35))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -467,8 +469,8 @@ impl Brambler {
                 window.focus(&this.focus, cx);
                 cx.notify();
             })))
-            .child(item("d-drawer", "panel-left", "sessions", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
-                this.drawer_open = !this.drawer_open;
+            .child(item("d-drawer", "panel-left", "spaces", self.drawer_open || self.side_w() > 0.0).on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_spaces();
                 cx.notify();
             })));
         Some(div().absolute().bottom(px(10.)).left_0().right_0().flex().justify_center().child(bar))
