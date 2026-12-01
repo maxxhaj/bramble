@@ -661,6 +661,7 @@ async fn main() -> Result<()> {
                             break;
                         }
                         Some(ServerMsg::Error(e)) => bail!("{e}"),
+                        Some(ServerMsg::ChunkErr { error, .. }) => bail!("{error}"),
                         None => bail!("disconnected"),
                         _ => {}
                     }
@@ -684,6 +685,7 @@ async fn main() -> Result<()> {
                         return Ok(());
                     }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    Some(ServerMsg::ChunkErr { error, .. }) => bail!("{error}"),
                     None => bail!("disconnected"),
                     _ => {}
                 }

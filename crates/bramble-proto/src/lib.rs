@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -637,6 +637,12 @@ pub enum ServerMsg {
     Jupyter {
         port: u16,
         url: String,
+    },
+    // ---- v16
+    /// A ReadChunk / WriteChunk failed (v16+ clients; older ones get Error).
+    ChunkErr {
+        path: String,
+        error: String,
     },
 }
 

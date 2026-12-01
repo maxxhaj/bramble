@@ -907,8 +907,10 @@ where
                     tx.send(ServerMsg::Artifacts { base: artifacts::base(), items }).await?;
                 }
                 ClientMsg::ReadChunk { path, offset, len } => {
-                    let m = tokio::task::spawn_blocking(move || apps::read_chunk(&path, offset, len)).await?;
-                    tx.send(m.unwrap_or_else(|e| ServerMsg::Error(format!("download: {e:#}")))).await?;
+                    let p = path.clone();
+                    let m = tokio::task::spawn_blocking(move || apps::read_chunk(&p, offset, len)).await?;
+                    let v = ver.load(Ordering::Relaxed);
+                    tx.send(m.unwrap_or_else(|e| chunk_err(v, path, format!("download: {e:#}")))).await?;
                 }
                 ClientMsg::WriteChunk { path, offset, data, last } => {
                     let p = path.clone();
@@ -919,7 +921,7 @@ where
                                 tx.send(ServerMsg::Wrote { path: full, mtime }).await?;
                             }
                         }
-                        Err(e) => tx.send(ServerMsg::Error(format!("upload: {e:#}"))).await?,
+                        Err(e) => tx.send(chunk_err(ver.load(Ordering::Relaxed), path, format!("upload: {e:#}"))).await?,
                     }
                 }
                 ClientMsg::ClipSet { text } => {
@@ -1344,5 +1346,14 @@ fn follow_move(hub: &Hub, from: u32, to: u32) {
     if let Some(t) = hub.runs.get(to).and_then(|r| r.info.lock().task) {
         let _ = from;
         hub.tasks.attach_run(t, to);
+    }
+}
+
+/// Transfer errors name their path for v16+ clients (they can run several at once).
+fn chunk_err(ver: u16, path: String, error: String) -> ServerMsg {
+    if ver >= 16 {
+        ServerMsg::ChunkErr { path, error }
+    } else {
+        ServerMsg::Error(error)
     }
 }

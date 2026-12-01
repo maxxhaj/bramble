@@ -161,9 +161,10 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
     while let Some(incoming) = ep.accept().await {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
+            let from = format!("{:?}", incoming.remote_addr());
             let conn = match async { incoming.accept()?.await }.await {
                 Ok(c) => c,
-                Err(e) => return eprintln!("quic: handshake failed: {e:#}"),
+                Err(e) => return eprintln!("quic: handshake failed from {from}: {e:#}"),
             };
             let id = conn.remote_id().to_string();
             if conn.alpn() == bramble_proto::ALPN_FWD {
