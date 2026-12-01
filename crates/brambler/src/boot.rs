@@ -52,7 +52,9 @@ impl Boot {
 
     /// Ready to hand over: the machine answered and the screen was seen.
     pub fn ready(&self) -> bool {
-        self.steps >= TOTAL_STEPS && self.start.elapsed().as_secs_f32() >= MIN_SHOW
+        let t = self.start.elapsed().as_secs_f32();
+        // all stages seen, or the VM shook hands and 5 s passed (a slow list never blocks the boot)
+        (self.steps >= TOTAL_STEPS && t >= MIN_SHOW) || (self.seen & 0b100 != 0 && t >= 5.0)
     }
 }
 
@@ -66,6 +68,9 @@ impl Brambler {
                     if let Some(b) = &mut app.boot {
                         if b.ready() && b.done_at.is_none() {
                             b.log("handing over to the grid".into(), 1);
+                            if std::env::var("BRAMBLER_LOG").is_ok() {
+                                eprintln!("[brambler] boot handed over after {:.2}s, {}/{} stages", b.start.elapsed().as_secs_f32(), b.steps, TOTAL_STEPS);
+                            }
                             b.done_at = Some(Instant::now());
                         }
                         if b.done_at.map_or(false, |d| d.elapsed() > Duration::from_millis(450)) {
