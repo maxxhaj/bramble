@@ -30,3 +30,7 @@ Check screens without a server: `BRAMBLER_DEMO=1` (clearly labelled sample data)
 ## Server
 
 `systemctl --user status brambled` (unit file: `systemd/brambled.service`).
+
+## License
+
+GPL-3.0-or-later (see LICENSE). bramble adapts code from GPL projects such as Zed, so the whole repo is GPL. Third-party code keeps its own notices.
