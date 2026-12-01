@@ -49,6 +49,7 @@ struct Brambler {
     screens: HashMap<SessionId, term::Screen>,
     sent_size: Option<(SessionId, u16, u16)>,
     auto_opened: bool,
+    repos_all: bool,
     font: String,
     font_size: f32,
     cell: (f32, f32),
@@ -109,6 +110,7 @@ impl Brambler {
             screens: HashMap::new(),
             sent_size: None,
             auto_opened: false,
+            repos_all: false,
             font: std::env::var("BRAMBLER_FONT").unwrap_or("Menlo".into()),
             font_size: std::env::var("BRAMBLER_FONT_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(13.5),
             cell: (8.0, 18.0),
@@ -371,6 +373,7 @@ impl Brambler {
         if m.platform {
             match k.key.as_str() {
                 "t" => self.spawn_shell(),
+                "n" => self.go(View::Board), // the new-task composer
                 "up" => self.step(false),
                 "down" => self.step(true),
                 "c" => match self.selected_text() {

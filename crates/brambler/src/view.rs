@@ -341,7 +341,7 @@ impl Brambler {
                     .font_family(MONO)
                     .text_size(px(10.5))
                     .text_color(rgb(FAINT))
-                    .child(if matches!(self.view, View::Term(_)) { "every key goes to the shell   ⌘↑↓ switch   ⌘T new shell   ⌘C copy   ⌘V paste   wheel scrolls history" } else { "↑↓ select   ↵ send   ⇧↵ newline   1–9 answer   ⌘. interrupt   ⌘T new shell   esc clear" })
+                    .child(if matches!(self.view, View::Term(_)) { "every key goes to the shell   ⌘↑↓ switch   ⌘N new task   ⌘T new shell   ⌘C copy   ⌘V paste   wheel scrolls history" } else { "↑↓ select   ↵ send   ⇧↵ newline   1–9 answer   ⌘. interrupt   ⌘N new task   ⌘T new shell   esc clear" })
                     .child(format!("proto v{}", VERSION)),
             )
             .into_any_element()
@@ -401,13 +401,28 @@ impl Brambler {
         let mut pane = div().id("left").w(px(LEFT)).flex_none().h_full().overflow_y_scroll().border_r_1().border_color(rgb(LINE)).pb(px(20.)).font_family(MONO).text_size(px(12.));
 
         // ── work
-        pane = pane.child(section("Work", format!("{} tasks & runs", items.len())));
+        pane = pane.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(26.))
+                .px(px(14.))
+                .mt(px(10.))
+                .border_b_1()
+                .border_color(rgb(LINE))
+                .child(div().flex().gap(px(10.)).child(small_caps("Work", MUTED)).child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{} tasks & runs", items.len()))))
+                .child(keycap("new-task", "new task".into(), Some("⌘N".into()), self.view == View::Board, false).on_click(cx.listener(|this, _, _, cx| {
+                    this.go(View::Board);
+                    cx.notify();
+                }))),
+        );
         pane = pane.child(
             div().flex().items_center().h(px(20.)).pl(px(16.)).pr(px(14.)).gap(px(8.)).child(th(Some(14.), "")).child(th(Some(34.), "id")).child(th(None, "title")).child(th(Some(160.), "doing")).child(th(Some(86.), "diff")).child(th(Some(40.), "$")),
         );
         if items.is_empty() {
             pane = pane.child(div().px(px(16.)).py(px(8.)).text_color(rgb(FAINT)).child(match &self.conn {
-                Conn::Online => "no tasks or runs. Describe one on the right.".to_string(),
+                Conn::Online => "no tasks or runs yet. ⌘N describes one; it gets its own worktree.".to_string(),
                 Conn::Connecting => format!("reaching {}…", self.host),
                 Conn::Lost(_) => format!("lost {}; reconnecting. Work there continues.", self.host),
             }));
@@ -519,7 +534,7 @@ impl Brambler {
         }
 
         // ── repos
-        let shown = self.repos.len().min(9);
+        let shown = if self.repos_all { self.repos.len() } else { self.repos.len().min(9) };
         pane = pane.child(section("Repos", format!("{} on {}  ·  ↵ starts a task in the marked one", self.repos.len(), self.host)));
         for (n, r) in self.repos.iter().take(shown).enumerate() {
             let picked = n == self.repo_pick;
@@ -546,13 +561,28 @@ impl Brambler {
                     .child(div().flex_1().truncate().text_color(rgb(FAINT)).child(r.last_commit.clone())),
             );
         }
-        if self.repos.len() > shown {
-            pane = pane.child(div().pl(px(36.)).h(px(20.)).text_color(rgb(FAINT)).child(format!("+{} more", self.repos.len() - shown)));
+        if self.repos.len() > 9 {
+            pane = pane.child(
+                div()
+                    .id("repos-more")
+                    .pl(px(36.))
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_color(rgb(MUTED))
+                    .hover(|d| d.text_color(rgb(ACCENT)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.repos_all = !this.repos_all;
+                        cx.notify();
+                    }))
+                    .child(if self.repos_all { "show fewer".to_string() } else { format!("+{} more", self.repos.len() - shown) }),
+            );
         }
 
         // ── ports
         pane = pane.child(section("Listening", format!("{}", self.ports.len())));
-        for p in self.ports.iter().take(10) {
+        for p in self.ports.iter() {
             pane = pane.child(
                 div()
                     .flex()
