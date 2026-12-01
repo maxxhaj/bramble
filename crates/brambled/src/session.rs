@@ -193,6 +193,40 @@ impl Session {
         self.title.lock().clone()
     }
 
+    /// Guess the agent state from what is on screen. Works for claude and agy
+    /// without any hooks installed. Returns true when it changed.
+    pub fn detect_status(&self) -> bool {
+        let text: String = {
+            let term = self.term.lock();
+            let grid = term.grid();
+            let (rows, cols) = (grid.screen_lines(), grid.columns());
+            (0..rows).map(|l| render_row(&grid[Line(l as i32)], cols).text() + "\n").collect()
+        };
+        let low = text.to_lowercase();
+        let title = self.title.lock().to_lowercase();
+        let agent = ["claude", "agy", "antigravity", "codex", "gemini"]
+            .iter()
+            .any(|a| self.name.to_lowercase().contains(a) || title.contains(a));
+        let st = if !self.alive() {
+            AgentStatus::Idle
+        } else if ["do you want to", "❯ 1. yes", "(y/n)", "[y/n]", "allow once", "approve?", "press enter to continue"]
+            .iter()
+            .any(|p| low.contains(p))
+        {
+            AgentStatus::NeedsYou
+        } else if ["esc to interrupt", "esc to cancel", "ctrl+c to interrupt"].iter().any(|p| low.contains(p)) {
+            AgentStatus::Working
+        } else if agent {
+            AgentStatus::Idle
+        } else {
+            AgentStatus::Unknown
+        };
+        let mut cur = self.status.lock();
+        let changed = *cur != st;
+        *cur = st;
+        changed
+    }
+
     /// Lines of history above the screen right now.
     pub fn history(&self) -> u32 {
         self.term.lock().grid().history_size() as u32

@@ -26,12 +26,12 @@ const FRAME_GAP: Duration = Duration::from_millis(16);
 #[derive(Default)]
 pub struct Hub {
     pub world: objects::World,
-    sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
+    pub sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
     next_id: Mutex<SessionId>,
 }
 
 impl Hub {
-    fn list(&self) -> Vec<bramble_proto::SessionInfo> {
+    pub fn list(&self) -> Vec<bramble_proto::SessionInfo> {
         let mut v: Vec<_> = self.sessions.lock().values().map(|s| s.info()).collect();
         v.sort_by_key(|i| i.id);
         v

@@ -65,8 +65,8 @@ async fn main() -> Result<()> {
                         println!("no sessions");
                     }
                     for s in v {
-                        let state = if s.alive { "alive" } else { "exited" };
-                        println!("{:>3}  {:<16} {:<7} {}x{}  {}  {}", s.id, s.name, state, s.cols, s.rows, s.cwd, s.title);
+                        let state = if !s.alive { "exited".to_string() } else { format!("{:?}", s.status).to_lowercase() };
+                        println!("{:>3}  {:<16} {:<9} {}x{}  {}  {}", s.id, s.name, state, s.cols, s.rows, s.cwd, s.title);
                     }
                     return Ok(());
                 }

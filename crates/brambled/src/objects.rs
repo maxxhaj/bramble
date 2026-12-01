@@ -67,6 +67,14 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
     let mut cpu = CpuSampler::default();
     let mut tick: u64 = 0;
     loop {
+        let sessions: Vec<_> = hub.sessions.lock().values().cloned().collect();
+        let mut any = false;
+        for s in sessions {
+            any |= s.detect_status();
+        }
+        if any {
+            let _ = events.send(ServerMsg::Sessions(hub.list()));
+        }
         if tick % 2 == 0 {
             let m = machine(&mut cpu);
             let changed = {
