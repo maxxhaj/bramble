@@ -72,7 +72,7 @@ impl Brambler {
 
     /// Pane rectangles in window coordinates, in pane order (zoom shows one).
     pub(crate) fn pane_rects(&self) -> Vec<(SessionId, f32, f32, f32, f32)> {
-        let (x, y, w, h) = (0.0, TOPBAR, self.win_w, self.win_h - TOPBAR);
+        let (x, y, w, h) = (0.0, TOPBAR, self.win_w - self.team_w(), self.win_h - TOPBAR);
         if self.zoom {
             if let View::Term(f) = self.view {
                 if self.panes.contains(&f) {
@@ -535,6 +535,8 @@ impl Brambler {
                 _ => (FAINT, ""),
             };
             let history = self.pstate.get(&id).map_or(false, |p| p.hist.is_some());
+            let queued = self.tmux_name(id).map_or(0, |n| self.queued_for(&n));
+            let in_team = self.tmux_name(id).map_or(false, |n| crate::team::team_of(&n).is_some());
             let offset = self.screens.get(&id).map_or(0, |s| s.offset);
             let button = |key: &str, ic: &str| {
                 div()
@@ -575,13 +577,19 @@ impl Brambler {
                         .min_w_0()
                         .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
                         .child(div().truncate().text_size(px(12.)).text_color(rgb(if focused { FG } else { MUTED })).child(name))
-                        .children((!st.is_empty()).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st))),
+                        .children((!st.is_empty()).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st)))
+                        .children((queued > 0).then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(AMBER, 0.2)).text_size(px(10.)).text_color(rgb(AMBER)).child(format!("{queued} queued")))),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(2.))
+                        .children((in_team && self.team_hidden && focused).then(|| button("team", "users").on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.team_hidden = false;
+                            cx.notify();
+                        }))))
                         .child(button("zoom", if self.zoom { "minimize-2" } else { "maximize-2" }).on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.view = View::Term(id);
@@ -655,6 +663,9 @@ impl Brambler {
         }
         if self.panes.is_empty() {
             root = root.child(self.live_picker(cx));
+        }
+        if self.team_w() > 0.0 {
+            root = root.child(self.team_view(cx));
         }
         root
     }

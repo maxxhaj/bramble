@@ -7,9 +7,12 @@ mod brand;
 mod cc;
 mod demo;
 mod home;
+mod palette;
 mod doc;
+mod git;
 mod side;
 mod sys;
+mod team;
 mod term;
 mod termrender;
 mod termview;
@@ -101,6 +104,15 @@ struct Brambler {
     next_exec: u32,
     new_menu: bool,
     dock_peek: bool,
+    palette: Option<palette::Palette>,
+    git: git::Git,
+    commit_input: Entity<gpui_kit::component::input::InputState>,
+    /// Lead/worker messages by team, and the strip that shows them.
+    team_msgs: HashMap<String, Vec<bramble_proto::TeamMessage>>,
+    team_input: Entity<gpui_kit::component::input::InputState>,
+    team_to: Option<String>,
+    team_hidden: bool,
+    team_scroll: ScrollHandle,
     /// The command box on Home and what the last command printed.
     runner: Entity<gpui_kit::component::input::InputState>,
     run_out: Vec<bramble_proto::Row>,
@@ -194,6 +206,29 @@ impl Brambler {
             }
         })
         .detach();
+        let commit_input = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("commit message..."));
+        cx.subscribe_in(&commit_input, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, window, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let msg = st.read(cx).value().trim().to_string();
+                if !msg.is_empty() && this.git_commit(msg) {
+                    st.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        let team_input = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("message the team..."));
+        cx.subscribe_in(&team_input, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, window, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let msg = st.read(cx).value().trim().to_string();
+                if !msg.is_empty() {
+                    this.send_team_message(msg);
+                    st.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         dark_theme(cx);
         let mut s = Self {
             host,
@@ -242,6 +277,14 @@ impl Brambler {
             next_exec: 0,
             new_menu: false,
             dock_peek: false,
+            palette: None,
+            git: git::Git::default(),
+            commit_input,
+            team_msgs: HashMap::new(),
+            team_input,
+            team_to: None,
+            team_hidden: false,
+            team_scroll: ScrollHandle::new(),
             runner,
             run_out: Vec::new(),
             running: None,
@@ -346,6 +389,7 @@ impl Brambler {
                 self.attach_q.clear();
                 self.sent_sizes.clear();
                 self.execs.clear();
+                self.team_msgs.clear();
                 self.pstate.clear();
                 for id in self.panes.clone() {
                     self.query_info(id);
@@ -452,6 +496,29 @@ impl Brambler {
                 }
                 ServerMsg::ExecOut { id, data, stderr } => self.exec_out(id, data, stderr),
                 ServerMsg::ExecDone { id, .. } => self.exec_done(id),
+                ServerMsg::Git(info) => self.git.info = Some(info),
+                ServerMsg::GitDiff { path, staged, diff, .. } => {
+                    if self.git.file.as_ref().map_or(false, |f| f.0 == path && f.1 == staged) {
+                        self.git.file = Some((path, staged, diff));
+                    }
+                }
+                ServerMsg::TaskDiff { task, files } => {
+                    if self.git.task.as_ref().map_or(false, |t| t.0 == task) {
+                        self.git.task = Some((task, files));
+                    }
+                }
+                ServerMsg::SearchResults { query, hits, .. } => self.palette_results(query, hits),
+                ServerMsg::TeamMsg(m) => {
+                    if m.from != "you" && !m.delivered {
+                        self.event(view::AMBER, format!("{} queued a message for {}", m.from, m.to));
+                    }
+                    team::upsert(self.team_msgs.entry(m.team.clone()).or_default(), m);
+                    self.team_scroll.scroll_to_bottom();
+                }
+                ServerMsg::TeamLog { team, msgs } => {
+                    self.team_msgs.insert(team, msgs);
+                    self.team_scroll.scroll_to_bottom();
+                }
                 ServerMsg::Net(n) => {
                     // log scale so a quiet link still shows and a burst doesn't flatten history
                     let f = ((1.0 + (n.rx_bps + n.tx_bps) as f32).ln() / (1.0 + 50e6f32).ln()).clamp(0.0, 1.0);
@@ -489,7 +556,17 @@ impl Brambler {
                     self.event(view::RED, e.clone());
                     self.say(true, e)
                 }
-                ServerMsg::Done { what } => self.say(false, what),
+                ServerMsg::Done { what } => {
+                    self.say(false, what);
+                    if self.mode == sys::Mode::Git {
+                        self.git_refresh();
+                        if let Some((path, staged, _)) = self.git.file.clone() {
+                            if let Some(repo) = self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
+                                self.send(ClientMsg::GitDiff { repo, path, staged });
+                            }
+                        }
+                    }
+                }
                 ServerMsg::Procs(v) => self.sys.procs = v,
                 ServerMsg::Units(v) => self.sys.units = v,
                 ServerMsg::Journal { unit, lines, .. } => self.sys.journal = Some((unit, lines)),
@@ -675,12 +752,26 @@ impl Brambler {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        if self.palette.is_some() {
+            self.palette_key(ev, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if m.platform && k.key == "k" {
+            self.open_palette();
+            window.focus(&self.focus, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if m.platform && !m.shift {
             let to = match k.key.as_str() {
                 "j" => Some(sys::Mode::Work),
                 "p" => Some(sys::Mode::Procs),
                 "u" => Some(sys::Mode::Units),
                 "o" => Some(sys::Mode::Files),
+                "g" => Some(sys::Mode::Git),
                 _ => None,
             };
             if let Some(to) = to {
@@ -701,7 +792,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = self.composer.focus_handle(cx).is_focused(window) || self.runner.focus_handle(cx).is_focused(window);
+        let typing = [&self.runner, &self.team_input, &self.commit_input].iter().any(|i| i.focus_handle(cx).is_focused(window)) || self.composer.focus_handle(cx).is_focused(window);
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -883,6 +974,7 @@ impl Render for Brambler {
         if matches!(self.view, View::Term(_)) {
             self.fit_panes(window);
         }
+        self.sync_team();
         let body = self.workbench(cx);
         let root = div()
             .size_full()

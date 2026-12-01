@@ -12,6 +12,7 @@ use crate::Brambler;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
     Work,
+    Git,
     Procs,
     Units,
     Files,
@@ -128,6 +129,9 @@ impl Brambler {
         self.sys.filtering = false;
         self.sys.list_scroll = ScrollHandle::new();
         self.watch();
+        if m == Mode::Git {
+            self.git_refresh();
+        }
         if m == Mode::Files && self.sys.dir.is_none() {
             self.send(ClientMsg::ListDir { path: "~".into() });
         }
@@ -196,7 +200,7 @@ impl Brambler {
                     self.sys.list_scroll.scroll_to_item(i);
                 }
             }
-            Mode::Work => {}
+            Mode::Work | Mode::Git => {}
         }
     }
 
@@ -273,6 +277,14 @@ impl Brambler {
         }
     }
 
+    /// Open a file (from search) in the Files screen.
+    pub(crate) fn show_file(&mut self, path: String) {
+        self.set_mode(Mode::Files);
+        self.sys.editor = None;
+        self.go_dir(parent(&path));
+        self.send(ClientMsg::ReadFile { path, max: 2 << 20 });
+    }
+
     fn go_dir(&mut self, p: String) {
         self.sys.file_sel = 0;
         self.send(ClientMsg::ListDir { path: p });
@@ -304,6 +316,14 @@ impl Brambler {
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = k.key.as_str();
+        // Git is typed into (commit message): only escape belongs to the screen
+        if self.mode == Mode::Git {
+            if key == "escape" {
+                self.set_mode(Mode::Work);
+                return true;
+            }
+            return false;
+        }
         if let Some(c) = &self.confirm {
             let forced = c.danger && matches!(c.action, Pending::Signal { force: true, .. });
             match (key, m.shift) {

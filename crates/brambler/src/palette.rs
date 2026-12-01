@@ -1,0 +1,294 @@
+//! cmd+K: one box to reach everything — screens, actions, sessions, projects,
+//! files in the chosen project (`?text` searches inside them) and `> command`.
+
+use bramble_proto::{ClientMsg, SearchHit};
+use gpui_kit::*;
+
+use crate::sys::Mode;
+use crate::view::{alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, TOPBAR, UI};
+use crate::{Brambler, View};
+
+#[derive(Default)]
+pub struct Palette {
+    pub query: String,
+    pub sel: usize,
+    pub hits: Vec<SearchHit>,
+    pub root: String,
+    asked: String,
+}
+
+#[derive(Clone)]
+pub enum Act {
+    Home,
+    Live,
+    Mode(Mode),
+    New(Option<bramble_proto::AgentKind>),
+    Team,
+    Sessions,
+    Session(String),
+    Project(usize),
+    Git(usize),
+    Run(String),
+    File(String),
+}
+
+/// How well `q` matches `text` as a subsequence: lower is better, None is no match.
+pub fn fuzzy(q: &str, text: &str) -> Option<usize> {
+    let text = text.to_lowercase();
+    let mut chars = text.char_indices();
+    let (mut first, mut last, mut gaps) = (None, 0, 0);
+    for c in q.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
+        let (i, _) = chars.find(|(_, t)| *t == c)?;
+        if first.is_some() {
+            gaps += i.saturating_sub(last + 1);
+        }
+        first.get_or_insert(i);
+        last = i;
+    }
+    Some(first.unwrap_or(0) + gaps * 3)
+}
+
+impl Brambler {
+    pub(crate) fn open_palette(&mut self) {
+        let root = self.repos.get(self.repo_pick).map(|r| r.path.clone()).unwrap_or_else(|| "~".into());
+        self.palette = Some(Palette { root, ..Default::default() });
+        self.drawer_open = false;
+        self.new_menu = false;
+    }
+
+    fn palette_items(&self) -> Vec<(&'static str, String, String, Act)> {
+        let Some(p) = &self.palette else { return Vec::new() };
+        let q = p.query.trim();
+        if let Some(cmd) = q.strip_prefix('>') {
+            let cmd = cmd.trim().to_string();
+            return if cmd.is_empty() { Vec::new() } else { vec![("terminal", format!("run: {cmd}"), "on the VM, output on Home".into(), Act::Run(cmd))] };
+        }
+        let file = |h: &SearchHit| {
+            let full = format!("{}/{}", p.root.trim_end_matches('/'), h.path);
+            let sub = h.line.map_or_else(|| "file".to_string(), |l| format!("line {l}:  {}", h.text.trim()));
+            ("file", h.path.clone(), sub, Act::File(full))
+        };
+        if q.starts_with('?') {
+            return p.hits.iter().map(file).collect();
+        }
+        let mut all: Vec<(&'static str, String, String, Act)> = vec![
+            ("layout-grid", "Home".into(), "dashboard".into(), Act::Home),
+            ("square-terminal", "Live".into(), "your sessions side by side".into(), Act::Live),
+            ("bot", "New Claude Code".into(), "in the chosen project".into(), Act::New(Some(bramble_proto::AgentKind::Claude))),
+            ("sparkles", "New agy".into(), "in the chosen project".into(), Act::New(Some(bramble_proto::AgentKind::Agy))),
+            ("terminal", "New shell".into(), "in the chosen project".into(), Act::New(None)),
+            ("users", "New team".into(), "lead, worker and shell".into(), Act::Team),
+            ("folder-open", "Files".into(), "browse and edit".into(), Act::Mode(Mode::Files)),
+            ("git-branch", "Git".into(), "changes, commit, tasks".into(), Act::Mode(Mode::Git)),
+            ("cpu", "Processes".into(), "signal and inspect".into(), Act::Mode(Mode::Procs)),
+            ("server-cog", "Services".into(), "systemd units and journal".into(), Act::Mode(Mode::Units)),
+            ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
+        ];
+        for t in &self.tmux {
+            all.push((if t.agent.is_some() { "bot" } else { "terminal" }, crate::side::pretty(t), format!("session · {}", t.cwd.replace("/home/herd", "~")), Act::Session(t.name.clone())));
+        }
+        for (i, r) in self.repos.iter().enumerate() {
+            all.push(("folder", r.name.clone(), format!("project · {} · choose", r.branch), Act::Project(i)));
+            if r.dirty > 0 {
+                all.push(("git-branch", format!("git {}", r.name), format!("{} changed", r.dirty), Act::Git(i)));
+            }
+        }
+        if q.is_empty() {
+            all.truncate(14);
+            return all;
+        }
+        let mut scored: Vec<_> = all.into_iter().filter_map(|it| fuzzy(q, &format!("{} {}", it.1, it.2)).map(|s| (fuzzy(q, &it.1).map_or(s + 100, |t| t), it))).collect();
+        scored.sort_by_key(|x| x.0);
+        let mut out: Vec<_> = scored.into_iter().map(|x| x.1).take(10).collect();
+        out.extend(p.hits.iter().take(20).map(file));
+        out
+    }
+
+    /// Ask the VM for matching files when the query changes.
+    fn palette_search(&mut self) {
+        let Some(p) = &mut self.palette else { return };
+        let q = p.query.trim().to_string();
+        if q == p.asked {
+            return;
+        }
+        p.asked = q.clone();
+        p.hits.clear();
+        let (query, content) = match q.strip_prefix('?') {
+            Some(rest) => (rest.trim().to_string(), true),
+            None => (q, false),
+        };
+        if query.len() < 2 || query.starts_with('>') {
+            return;
+        }
+        let root = p.root.clone();
+        self.send(ClientMsg::Search { root, query, content, max: 40 });
+    }
+
+    pub(crate) fn palette_results(&mut self, query: String, hits: Vec<SearchHit>) {
+        if let Some(p) = &mut self.palette {
+            let asked = p.asked.strip_prefix('?').map_or(p.asked.as_str(), str::trim);
+            if asked == query {
+                p.hits = hits;
+            }
+        }
+    }
+
+    fn palette_run(&mut self, act: Act) {
+        self.palette = None;
+        match act {
+            Act::Home => {
+                self.set_mode(Mode::Work);
+                self.view = View::Board;
+                self.want_focus = Some(false);
+            }
+            Act::Live => self.show_live(),
+            Act::Mode(m) => self.set_mode(m),
+            Act::New(k) => self.new_session(k),
+            Act::Team => self.new_team(),
+            Act::Sessions => self.drawer_open = true,
+            Act::Session(n) => self.open_tmux(&n),
+            Act::Project(i) => {
+                self.repo_pick = i;
+                if let Some(r) = self.repos.get(i) {
+                    self.say(false, format!("project: {}", r.name));
+                }
+            }
+            Act::Git(i) => {
+                self.repo_pick = i;
+                self.set_mode(Mode::Git);
+                self.git_refresh();
+            }
+            Act::Run(cmd) => {
+                self.set_mode(Mode::Work);
+                self.view = View::Board;
+                self.run_command(cmd);
+            }
+            Act::File(path) => self.show_file(path),
+        }
+    }
+
+    /// Keys while the palette is open. Always consumed.
+    pub(crate) fn palette_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let n = self.palette_items().len();
+        let Some(p) = &mut self.palette else { return };
+        match k.key.as_str() {
+            "escape" => self.palette = None,
+            "up" => p.sel = p.sel.saturating_sub(1),
+            "down" => p.sel = (p.sel + 1).min(n.saturating_sub(1)),
+            "enter" => {
+                let sel = p.sel;
+                if let Some(item) = self.palette_items().into_iter().nth(sel) {
+                    self.palette_run(item.3);
+                }
+            }
+            "backspace" => {
+                p.query.pop();
+                p.sel = 0;
+            }
+            "k" if k.modifiers.platform => self.palette = None,
+            "v" if k.modifiers.platform => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    p.query.push_str(t.lines().next().unwrap_or(""));
+                    p.sel = 0;
+                }
+            }
+            _ => {
+                if let Some(c) = k.key_char.as_deref() {
+                    if !k.modifiers.platform && !k.modifiers.control && !c.chars().any(|c| c.is_control()) {
+                        p.query.push_str(c);
+                        p.sel = 0;
+                    }
+                }
+            }
+        }
+        self.palette_search();
+    }
+
+    pub(crate) fn palette_view(&self, cx: &mut Context<Self>) -> Div {
+        let Some(p) = &self.palette else { return div() };
+        let items = self.palette_items();
+        let first = p.sel.saturating_sub(9);
+        let mut list = div().flex().flex_col().p(px(6.));
+        for (i, (ic, title, sub, act)) in items.into_iter().enumerate().skip(first).take(11) {
+            let on = i == p.sel;
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("pal{i}").into()))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .bg(if on { alpha(ACCENT, 0.18) } else { alpha(BG, 0.0) })
+                    .hover(|d| d.bg(rgb(PANEL_HI)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.palette_run(act.clone());
+                        cx.notify();
+                    }))
+                    .child(icon(ic, 14., if on { ACCENT } else { MUTED }))
+                    .child(div().flex_none().max_w(px(330.)).truncate().text_size(px(12.)).text_color(rgb(FG)).child(title))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(10.5)).text_color(rgb(FAINT)).child(sub)),
+            );
+        }
+        let empty = p.query.is_empty();
+        let w = (self.win_w - 40.0).min(620.0);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .justify_center()
+            .bg(alpha(0x000000, 0.45))
+            .font_family(UI)
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.palette = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .mt(px(TOPBAR + 50.0))
+                    .w(px(w))
+                    .h_auto()
+                    .self_start()
+                    .rounded(px(14.))
+                    .overflow_hidden()
+                    .bg(rgb(PANEL))
+                    .border_1()
+                    .border_color(alpha(ACCENT, 0.4))
+                    .shadow_lg()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .h(px(46.))
+                            .px(px(14.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .border_b_1()
+                            .border_color(rgb(LINE))
+                            .child(icon("search", 17., ACCENT))
+                            .child(div().text_size(px(13.)).text_color(rgb(if empty { FAINT } else { FG })).child(if empty { "go anywhere · ?text searches files · > runs a command".to_string() } else { p.query.clone() }))
+                            .children((!empty).then(|| div().w(px(2.)).h(px(16.)).bg(rgb(ACCENT)))),
+                    )
+                    .child(list),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fuzzy;
+
+    #[test]
+    fn fuzzy_ranking() {
+        assert!(fuzzy("nc", "New Claude Code").is_some());
+        assert!(fuzzy("xyz", "New Claude Code").is_none());
+        assert!(fuzzy("home", "Home").unwrap() < fuzzy("home", "herd-vm mode").unwrap());
+        assert_eq!(fuzzy("", "anything"), Some(0));
+    }
+}

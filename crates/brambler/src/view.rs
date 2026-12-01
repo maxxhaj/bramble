@@ -99,6 +99,7 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
 pub(crate) fn wallpaper(screen: &'static str, w: f32, h: f32) -> Div {
     let (first, second) = match screen {
         "live" => ("direwolf", "beast-eye"),
+        "git" => ("grasping-claws", "fox-head"),
         "files" => ("cave-entrance", "paw-front"),
         "procs" => ("paw-print", "claw-slashes"),
         "units" => ("fangs", "claws"),
@@ -156,6 +157,7 @@ impl Brambler {
     pub(crate) fn workbench(&self, cx: &mut Context<Self>) -> AnyElement {
         let body: AnyElement = match self.mode {
             Mode::Work => self.right(cx).into_any_element(),
+            Mode::Git => self.git_view(cx).into_any_element(),
             Mode::Procs => self.procs_view(cx).into_any_element(),
             Mode::Units => self.units_view(cx).into_any_element(),
             Mode::Files => self.files_view(cx).into_any_element(),
@@ -168,6 +170,7 @@ impl Brambler {
                 div()
                     .id(match self.mode {
                         Mode::Work => "body-work",
+                        Mode::Git => "body-git",
                         Mode::Procs => "body-procs",
                         Mode::Units => "body-units",
                         Mode::Files => "body-files",
@@ -183,6 +186,7 @@ impl Brambler {
                         match self.mode {
                             Mode::Work if self.view == View::Board => "home",
                             Mode::Work => "live",
+                            Mode::Git => "git",
                             Mode::Procs => "procs",
                             Mode::Units => "units",
                             Mode::Files => "files",
@@ -253,6 +257,9 @@ impl Brambler {
                     .child(text),
             );
         }
+        if self.palette.is_some() {
+            root = root.child(self.palette_view(cx));
+        }
         if self.boot.is_some() {
             root = root.child(self.boot_view());
         }
@@ -265,6 +272,7 @@ impl Brambler {
         let place = match (self.mode, self.view) {
             (Mode::Work, View::Board) => "home",
             (Mode::Work, _) => "live",
+            (Mode::Git, _) => "git",
             (Mode::Procs, _) => "processes",
             (Mode::Units, _) => "services",
             (Mode::Files, _) => "files",
@@ -361,7 +369,7 @@ impl Brambler {
             div()
                 .id(id)
                 .relative()
-                .w(px(if self.win_w < 820.0 { 46. } else { 62. }))
+                .w(px(if self.win_w < 900.0 { 44. } else { 60. }))
                 .h(px(48.))
                 .flex()
                 .flex_col()
@@ -374,7 +382,7 @@ impl Brambler {
                 .hover(|d| d.bg(alpha(ACCENT, 0.24)).h(px(56.)).mt(px(-8.)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(icon(ic, 19., if on { ACCENT } else { MUTED }))
-                .children((self.win_w >= 820.0).then(|| div().text_size(px(9.)).text_color(rgb(if on { FG } else { FAINT })).child(tag)))
+                .children((self.win_w >= 900.0).then(|| div().text_size(px(9.)).text_color(rgb(if on { FG } else { FAINT })).child(tag)))
         };
         let sep = || div().w(px(1.)).h(px(28.)).mx(px(5.)).bg(rgb(LINE));
         let bar = div()
@@ -407,6 +415,10 @@ impl Brambler {
                 this.set_mode(Mode::Files);
                 cx.notify();
             })))
+            .child(item("d-git", "git-branch", "git", self.mode == Mode::Git).on_click(cx.listener(|this, _, _, cx| {
+                this.set_mode(Mode::Git);
+                cx.notify();
+            })))
             .child(item("d-procs", "cpu", "procs", self.mode == Mode::Procs).on_click(cx.listener(|this, _, _, cx| {
                 this.set_mode(Mode::Procs);
                 cx.notify();
@@ -433,6 +445,11 @@ impl Brambler {
                 cx.notify();
             })))
             .child(sep())
+            .child(item("d-search", "search", "cmd+k", self.palette.is_some()).on_click(cx.listener(|this, _, window, cx| {
+                this.open_palette();
+                window.focus(&this.focus, cx);
+                cx.notify();
+            })))
             .child(item("d-drawer", "panel-left", "sessions", self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
                 this.drawer_open = !this.drawer_open;
                 cx.notify();

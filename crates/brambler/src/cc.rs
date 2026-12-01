@@ -108,7 +108,7 @@ fn tool_head(kind: &str, title: &str, detail: &str) -> (String, String) {
 }
 
 /// Numbered diff like Claude Code's Update result.
-fn diff(f: &FileDiff) -> Div {
+pub(crate) fn diff(f: &FileDiff) -> Div {
     let mut d = div().flex().flex_col().pl(px(58.)).font_family(MONO).text_size(px(12.5)).line_height(px(19.));
     for h in &f.hunks {
         // "@@ -118,7 +118,11 @@" → starting line numbers
