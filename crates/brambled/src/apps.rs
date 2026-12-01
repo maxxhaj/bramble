@@ -523,3 +523,62 @@ mod state_tests {
         assert!(p.ends_with("workspace/device-_.._evil_mac/k"), "{}", p.display());
     }
 }
+
+// ---- v21 live reload: poll stat once a second (boring, no inotify limits).
+
+type Stamp = Option<(i64, u64)>;
+
+fn stamp(p: &Path) -> Stamp {
+    let m = std::fs::metadata(p).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+    Some((t, m.len()))
+}
+
+/// Resolve a watch path (`~/` ok); must be under $HOME.
+fn watch_path(path: &str) -> Result<PathBuf> {
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
+    let p = match path.strip_prefix("~/") {
+        Some(r) => home.join(r),
+        None => PathBuf::from(path),
+    };
+    if !p.is_absolute() || p.components().any(|c| c == std::path::Component::ParentDir) {
+        anyhow::bail!("bad path {path}");
+    }
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    let real = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+    if !real.starts_with(&home) {
+        anyhow::bail!("refused: {path} is outside $HOME");
+    }
+    Ok(p)
+}
+
+pub fn watch(paths: Vec<String>, tx: mpsc::Sender<ServerMsg>) -> Result<Option<tokio::task::JoinHandle<()>>> {
+    if paths.len() > 256 {
+        anyhow::bail!("watch: at most 256 files");
+    }
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let mut set: Vec<(String, PathBuf, Stamp)> = Vec::new();
+    for p in paths {
+        let real = watch_path(&p)?;
+        let st = stamp(&real);
+        set.push((p, real, st));
+    }
+    Ok(Some(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            for (name, real, last) in set.iter_mut() {
+                let now = stamp(real);
+                if now != *last {
+                    *last = now;
+                    let (mtime, size) = now.unwrap_or((0, 0));
+                    let m = ServerMsg::FileChanged { path: name.clone(), mtime, size, deleted: now.is_none() };
+                    if tx.send(m).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    })))
+}

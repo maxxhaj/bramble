@@ -344,6 +344,7 @@ where
     let mut tails: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
     // v20: worktree watcher for this client (Worktrees{repo:""}), aborted on disconnect.
     let mut wt_watch: Option<tokio::task::JoinHandle<()>> = None;
+    let mut file_watch: Option<tokio::task::JoinHandle<()>> = None;
     // v9 Exec: id -> process group, so ExecKill can stop it.
     let execs: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let event_fwd = tokio::spawn(async move {
@@ -935,6 +936,15 @@ where
                         Err(e) => tx.send(ServerMsg::TailEnd { id, error: Some(format!("{e:#}")) }).await?,
                     }
                 }
+                ClientMsg::WatchFiles { paths } => {
+                    if let Some(h) = file_watch.take() {
+                        h.abort();
+                    }
+                    match apps::watch(paths, tx.clone()) {
+                        Ok(h) => file_watch = h,
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
                 ClientMsg::TailStop { id } => {
                     if let Some(h) = tails.remove(&id) {
                         h.abort();
@@ -1245,6 +1255,9 @@ where
     // Leaving gives up every terminal size this client owned.
     hub.size_owner.lock().retain(|_, (id, _)| *id != me);
     for (_, h) in tails {
+        h.abort();
+    }
+    if let Some(h) = file_watch.take() {
         h.abort();
     }
     if let Some(h) = wt_watch {

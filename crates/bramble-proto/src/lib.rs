@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 20;
+pub const VERSION: u16 = 21;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -470,6 +470,13 @@ pub enum ClientMsg {
         path: String,
         force: bool,
     },
+    // ---- v21: live reload
+    /// Replace this client's watch set (≤ 256 files under $HOME; empty stops).
+    /// The server checks them every second and sends `FileChanged` when a
+    /// file's size or mtime moves, or it disappears / comes back.
+    WatchFiles {
+        paths: Vec<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -767,6 +774,14 @@ pub enum ServerMsg {
         path: String,
         ok: bool,
         msg: String,
+    },
+    // ---- v21
+    FileChanged {
+        path: String,
+        /// Unix ms; 0 when deleted.
+        mtime: i64,
+        size: u64,
+        deleted: bool,
     },
 }
 
@@ -1458,6 +1473,7 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::PrAct { repo: String::new(), number: 0, action: PrAction::Close }), 65);
         assert_eq!(idx(&ClientMsg::GetState { key: String::new(), shared: false }), 68);
         assert_eq!(idx(&ClientMsg::WorktreeRemove { repo: String::new(), path: String::new(), force: false }), 73);
+        assert_eq!(idx(&ClientMsg::WatchFiles { paths: vec![] }), 74);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }

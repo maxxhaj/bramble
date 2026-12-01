@@ -303,6 +303,20 @@ async fn main() -> Result<()> {
         // team NAME CWD LEAD W1 W2...   seat: KIND[:MODEL][@DIR], KIND = claude | agy | shell
         //                                e.g. claude:opus  agy  claude:sonnet@~/work/.wt/x/a
         // state KEY [DATA|-] [shared]   get / put (- deletes) a workspace blob (v19)
+        // watch FILE...   print FileChanged events (v21 live reload)
+        "watch" => {
+            write_msg(&mut w, &ClientMsg::WatchFiles { paths: args[1..].to_vec() }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::FileChanged { path, mtime, size, deleted }) => {
+                        if deleted { println!("deleted {path}") } else { println!("changed {path} {size}B {mtime}") }
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "state" => {
             let key = args.get(1).cloned().unwrap_or_default();
             let shared = args.iter().any(|a| a == "shared");
