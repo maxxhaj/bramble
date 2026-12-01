@@ -129,6 +129,9 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    /// language server for the file open in the editor, and the last id we gave one
+    lsp: Option<lsp::Client>,
+    lsp_n: u32,
     /// set by the server's Bye: shown instead of "lost" while it restarts
     restarting: bool,
     /// (load1, cores) from the server's Health, every 5 s
@@ -208,7 +211,7 @@ impl Brambler {
             while let Some(ev) = ui_rx.next().await {
                 if this
                     .update(cx, |app, cx| {
-                        app.on_event(ev);
+                        app.on_event(ev, cx);
                         app.start_waiting_preview(cx);
                         cx.notify();
                     })
@@ -401,6 +404,8 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            lsp: None,
+            lsp_n: 0,
             restarting: false,
             health: None,
             git: git::Git::default(),
@@ -452,7 +457,7 @@ impl Brambler {
         };
         s._home_tick = Some(Self::home_ticker(cx));
         // --home: open on the dashboard instead of filling the grid with running agents
-        if std::env::args().any(|a| a == "--home") {
+        if std::env::args().any(|a| a == "--home" || a.starts_with("--edit=") || a.starts_with("--mode=")) {
             s.auto_opened = true;
             s.restore_done = true;
         }
@@ -473,6 +478,27 @@ impl Brambler {
             Some("logs") => s.open_logs("system:".into()),
             Some("client") => s.set_mode(sys::Mode::Client),
             _ => {}
+        }
+        // --edit=PATH opens a VM file in the editor (used to check the language server)
+        if let Some(path) = std::env::args().find_map(|a| a.strip_prefix("--edit=").map(String::from)) {
+            s.show_file(path.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                for _ in 0..60 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let done = this.update_in(cx, |s, w, cx| {
+                        let ready = s.sys.file.as_ref().map_or(false, |f| f.path == path);
+                        if ready {
+                            s.set_mode(sys::Mode::Files);
+                            s.start_edit(w, cx);
+                        }
+                        ready
+                    });
+                    if done.unwrap_or(true) {
+                        break;
+                    }
+                }
+            })
+            .detach();
         }
         // --http=URL and --sql=DB::SQL fill the client and run (used to check screens)
         for a in std::env::args() {
@@ -533,7 +559,7 @@ impl Brambler {
         let _ = self.net.send(m);
     }
 
-    fn on_event(&mut self, ev: Event) {
+    fn on_event(&mut self, ev: Event, cx: &mut Context<Self>) {
         if std::env::var("BRAMBLER_LOG").is_ok() {
             // ponytail: ground truth for tests when the window is covered and not repainting
             let what = match &ev {
@@ -698,6 +724,13 @@ impl Brambler {
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
                 ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
                 ServerMsg::Bye { .. } => self.restarting = true,
+                ServerMsg::LspOut { id, data } => self.on_lsp_out(id, &data, cx),
+                ServerMsg::LspExit { id, stderr_tail, .. } => {
+                    if self.lsp.as_ref().map_or(false, |c| c.id() == id) {
+                        self.lsp = None;
+                        self.say(true, format!("language server stopped: {}", stderr_tail.lines().last().unwrap_or("")));
+                    }
+                }
                 ServerMsg::Health { load1, cores, .. } => self.health = Some((load1, cores)),
                 ServerMsg::Worktrees { all, repos } => self.on_trees(all, repos),
                 ServerMsg::WorktreeDone { ok, msg, path, .. } => self.on_worktree_done(ok, msg, path),

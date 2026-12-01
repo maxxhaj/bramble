@@ -64,6 +64,7 @@ pub struct Sys {
     pub file_sel: usize,
     pub file: Option<OpenFile>,
     pub editor: Option<Entity<EditorState>>,
+    pub diag_count: usize,
     pub list_scroll: ScrollHandle,
 }
 
@@ -281,7 +282,7 @@ impl Brambler {
         match e.kind {
             EntryKind::Dir | EntryKind::Link => self.go_dir(p),
             _ => {
-                self.sys.editor = None;
+                self.drop_editor();
                 self.send(ClientMsg::ReadFile { path: p, max: 2 << 20 });
             }
         }
@@ -290,7 +291,7 @@ impl Brambler {
     /// Open a file (from search) in the Files screen.
     pub(crate) fn show_file(&mut self, path: String) {
         self.set_mode(Mode::Files);
-        self.sys.editor = None;
+        self.drop_editor();
         self.go_dir(parent(&path));
         self.send(ClientMsg::ReadFile { path, max: 2 << 20 });
     }
@@ -300,18 +301,74 @@ impl Brambler {
         self.send(ClientMsg::ListDir { path: p });
     }
 
-    fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(f) = &self.sys.file else { return };
         if f.binary || f.truncated {
             self.say(true, "this file is binary or too big to edit here; open it in a shell.".into());
             return;
         }
         let text = f.text.clone();
-        let lang = lang_for(&f.path);
+        let (lang, path) = (lang_for(&f.path), f.path.clone());
         let st = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true));
-        st.update(cx, |s, cx| s.set_value(text, window, cx));
+        st.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
         st.update(cx, |s, cx| s.focus(window, cx));
-        self.sys.editor = Some(st);
+        self.drop_editor();
+        self.sys.editor = Some(st.clone());
+        self.start_lsp(&st, &path, &text, window, cx);
+    }
+
+    /// Leaving the editor also stops its language server.
+    pub(crate) fn drop_editor(&mut self) {
+        self.sys.editor = None;
+        if let Some(c) = self.lsp.take() {
+            c.stop();
+        }
+    }
+
+    fn start_lsp(&mut self, st: &Entity<EditorState>, path: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::input::InputEvent;
+        let Some((server, _)) = crate::lsp::server_for(path) else { return };
+        let root = self.repos.iter().filter(|r| path.starts_with(&r.path)).max_by_key(|r| r.path.len()).map(|r| r.path.clone()).unwrap_or_else(|| parent(path));
+        self.lsp_n += 1;
+        let c = crate::lsp::Client::start(self.net.clone(), self.lsp_n, &root, server, path, crate::lsp::server_for(path).unwrap().1, text);
+        let p = std::rc::Rc::new(crate::lsp::Provider(c.clone()));
+        st.update(cx, |e, _| {
+            let l = e.lsp_mut();
+            l.completion_provider = Some(p.clone());
+            l.hover_provider = Some(p.clone());
+            l.definition_provider = Some(p);
+        });
+        cx.subscribe_in(st, window, |this: &mut Self, ed, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                if let Some(c) = &this.lsp {
+                    c.changed(&ed.read(cx).value());
+                }
+            }
+        })
+        .detach();
+        self.lsp = Some(c);
+        self.say(false, format!("starting {server}..."));
+    }
+
+    /// Server output for the open file: answers resolve requests, diagnostics go to the editor.
+    pub(crate) fn on_lsp_out(&mut self, id: u32, data: &[u8], cx: &mut Context<Self>) {
+        let Some(c) = self.lsp.as_ref().filter(|c| c.id() == id) else { return };
+        if !c.on_out(data) {
+            return;
+        }
+        let (Some(ed), d) = (self.sys.editor.clone(), c.diagnostics()) else { return };
+        self.sys.diag_count = d.len();
+        if std::env::var("BRAMBLER_LOG").is_ok() {
+            eprintln!("[lsp] {} diagnostics: {:?}", d.len(), d.iter().take(3).map(|x| (&x.message, x.range.start.line)).collect::<Vec<_>>());
+        }
+        ed.update(cx, |e, cx| {
+            let t = e.text().clone();
+            if let Some(set) = e.diagnostics_mut() {
+                set.reset(&t);
+                set.extend(d);
+            }
+            cx.notify();
+        });
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -348,7 +405,7 @@ impl Brambler {
             match (key, m.platform) {
                 ("s", true) => self.save(cx),
                 ("escape", _) => {
-                    self.sys.editor = None;
+                    self.drop_editor();
                     self.focus.clone().focus(window, cx);
                 }
                 _ => return false, // the editor has it
