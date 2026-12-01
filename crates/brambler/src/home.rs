@@ -491,7 +491,7 @@ impl Brambler {
                 .bg(if on { alpha(GREEN, 0.18) } else { alpha(BG, 0.0) })
                 .hover(|d| d.bg(rgb(LINE)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(ic, 12., if on { GREEN } else { MUTED }))
+                .child(icon(ic, 13.5, if on { GREEN } else { MUTED }))
         };
 
         let mut projects = div().id("h-projects").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();

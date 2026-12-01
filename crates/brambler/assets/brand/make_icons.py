@@ -45,7 +45,7 @@ def claude():
     for deg, far in [(0, 48), (32, 41), (61, 49), (90, 40), (121, 49), (150, 43), (180, 48), (212, 41), (240, 49), (270, 42), (299, 48), (329, 40)]:
         a = math.radians(deg - 90)
         at = lambda r, off: (50 + r * math.cos(a + off), 50 + r * math.sin(a + off))
-        d += poly([at(25, -0.19), at(far, 0.0), at(25, 0.19)])
+        d += poly([at(23, -0.25), at(far, 0.0), at(23, 0.25)])
     return fill(d) + eyes(50, 50, 0.82)
 
 
