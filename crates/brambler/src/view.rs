@@ -645,8 +645,8 @@ impl Brambler {
     }
 
     fn right(&self, cx: &mut Context<Self>) -> Div {
-        if let View::Term(id) = self.view {
-            return self.terminal_pane(id, cx);
+        if let View::Term(_) = self.view {
+            return self.panes_view(cx);
         }
         if let View::Run(id) = self.view {
             return self.cc_run(id, cx);

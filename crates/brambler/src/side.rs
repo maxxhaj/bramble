@@ -74,7 +74,17 @@ impl Brambler {
         self.say(false, format!("starting {name}…"));
     }
 
-    fn side_row(&self, key: usize, name: String, sub: String, color: u32, sel: bool, glyph: &'static str, on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// + team: a lead Claude, a worker Claude and a shell in the chosen project, tiled live.
+    pub(crate) fn new_team(&mut self) {
+        self.set_mode(crate::sys::Mode::Work);
+        let repo = self.repos.get(self.repo_pick);
+        let cwd = repo.map(|r| r.path.clone()).unwrap_or_else(|| "~".into());
+        let name = repo.map(|r| r.name.clone()).unwrap_or_else(|| "home".into());
+        self.send(ClientMsg::NewTeam { name: name.clone(), cwd, lead: Some(AgentKind::Claude), workers: vec![Some(AgentKind::Claude), None] });
+        self.say(false, format!("starting team {name}…"));
+    }
+
+    fn side_row(&self, key: usize, name: String, sub: String, color: u32, sel: bool, live: bool, glyph: &'static str, on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(ElementId::Name(format!("side{key}").into()))
             .mx(px(8.))
@@ -101,7 +111,7 @@ impl Brambler {
                     .child(div().truncate().text_size(px(13.5)).text_color(rgb(if sel { 0xf6faf9 } else { FG })).child(name))
                     .child(div().truncate().text_size(px(11.5)).text_color(rgb(MUTED)).child(sub)),
             )
-            .children((key < 9).then(|| div().flex_none().font_family(MONO).text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("⌘{}", key + 1))))
+            .children(live.then(|| div().flex_none().font_family(MONO).text_size(px(10.)).text_color(rgb(ACCENT)).child("live")))
     }
 
     pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> Div {
@@ -116,7 +126,7 @@ impl Brambler {
                 let Some(s) = self.sessions.iter().find(|s| s.id == *id) else { continue };
                 let id = *id;
                 let title = self.screens.get(&id).map(|sc| sc.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.cwd.replace("/home/herd", "~"));
-                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x6d7876, cur == Some(id), "▪", move |this, _| this.go(View::Term(id)), cx));
+                list = list.child(self.side_row(i, s.name.clone(), format!("terminal · {title}"), 0x6d7876, cur == Some(id), self.panes.contains(&id), "▪", move |this, _| this.go(View::Term(id)), cx));
                 continue;
             }
             let Some(t) = self.tmux.iter().find(|t| &t.name == name) else { continue };
@@ -127,10 +137,12 @@ impl Brambler {
                 None => "",
             };
             let label = if kind.is_empty() { pretty(t) } else { format!("{} · {kind}", pretty(t)) };
-            let sel = cur.is_some() && self.tmux_att.get(&t.name).copied() == cur;
+            let att = self.tmux_att.get(&t.name).copied();
+            let sel = cur.is_some() && att == cur;
+            let live = att.map_or(false, |a| self.panes.contains(&a));
             let n = t.name.clone();
             let glyph = if t.agent.is_some() { "●" } else { "▪" };
-            list = list.child(self.side_row(i, label, format!("{st} · {}", t.cwd.replace("/home/herd", "~")), c, sel, glyph, move |this, _| this.open_tmux(&n), cx));
+            list = list.child(self.side_row(i, label, format!("{st} · {}", t.cwd.replace("/home/herd", "~")), c, sel, live, glyph, move |this, _| this.open_tmux(&n), cx));
         }
         if items.is_empty() {
             list = list.child(div().px(px(18.)).py(px(6.)).text_size(px(12.5)).text_color(rgb(FAINT)).child("Nothing running yet. Start a shell or an agent below."));
@@ -144,7 +156,7 @@ impl Brambler {
             let (c, st) = status_of(r.status, true);
             let sel = self.view == View::Run(id);
             let sub = if r.activity.is_empty() { format!("{st} · ${:.2}", r.cost_usd) } else { r.activity.clone() };
-            runs = runs.child(self.side_row(100 + j, r.title.clone(), sub, c, sel, "◆", move |this, _| this.go(View::Run(id)), cx));
+            runs = runs.child(self.side_row(100 + j, r.title.clone(), sub, c, sel, false, "◆", move |this, _| this.go(View::Run(id)), cx));
         }
 
         // needs-you banner
@@ -272,7 +284,31 @@ impl Brambler {
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .child(picker)
-                    .child(div().px(px(12.)).pb(px(12.)).flex().gap(px(6.)).child(btn("b-shell", "+ shell", None, cx)).child(btn("b-claude", "+ claude", Some(AgentKind::Claude), cx)).child(btn("b-agy", "+ agy", Some(AgentKind::Agy), cx))),
+                    .child(div().px(px(12.)).pb(px(12.)).flex().gap(px(6.)).child(btn("b-shell", "+ shell", None, cx)).child(btn("b-claude", "+ claude", Some(AgentKind::Claude), cx)).child(btn("b-agy", "+ agy", Some(AgentKind::Agy), cx)))
+                    .child(
+                        div().px(px(12.)).pb(px(12.)).child(
+                            div()
+                                .id("b-team")
+                                .py(px(7.))
+                                .flex()
+                                .justify_center()
+                                .gap(px(8.))
+                                .rounded(px(4.))
+                                .bg(alpha(ACCENT, 0.12))
+                                .border_1()
+                                .border_color(alpha(ACCENT, 0.5))
+                                .text_size(px(12.5))
+                                .text_color(rgb(0xf6faf9))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(alpha(ACCENT, 0.22)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.new_team();
+                                    cx.notify();
+                                }))
+                                .child("+ team")
+                                .child(div().text_color(rgb(MUTED)).child("lead claude · worker claude · shell")),
+                        ),
+                    ),
             )
     }
 }

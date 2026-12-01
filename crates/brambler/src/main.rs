@@ -50,7 +50,11 @@ struct Brambler {
     /// Real terminals on the VM (PTYs), drawn as cells.
     sessions: Vec<SessionInfo>,
     screens: HashMap<SessionId, term::Screen>,
-    sent_size: Option<(SessionId, u16, u16)>,
+    /// Live panes in the grid, lead first; View::Term(id) is the focused one.
+    panes: Vec<SessionId>,
+    zoom: bool,
+    sent_sizes: HashMap<SessionId, (u16, u16)>,
+    win_h: f32,
     auto_opened: bool,
     repos_all: bool,
     tmux: Vec<TmuxSession>,
@@ -152,7 +156,10 @@ impl Brambler {
             machine: None,
             sessions: Vec::new(),
             screens: HashMap::new(),
-            sent_size: None,
+            panes: Vec::new(),
+            zoom: false,
+            sent_sizes: HashMap::new(),
+            win_h: 860.0,
             auto_opened: false,
             repos_all: false,
             tmux: Vec::new(),
@@ -238,14 +245,14 @@ impl Brambler {
                 // The server forgot what this device had open.
                 self.opened.clear();
                 self.attach_q.clear();
-                self.sent_size = None;
+                self.sent_sizes.clear();
+                for id in self.panes.clone() {
+                    self.send(ClientMsg::Subscribe { session: id });
+                }
                 self.watch();
                 if self.mode == sys::Mode::Files {
                     let p = self.sys.dir.as_ref().map_or("~".to_string(), |d| d.0.clone());
                     self.send(ClientMsg::ListDir { path: p });
-                }
-                if let View::Term(id) = self.view {
-                    self.send(ClientMsg::Subscribe { session: id });
                 }
                 self.open_needed();
             }
@@ -265,10 +272,9 @@ impl Brambler {
                 }
                 ServerMsg::Sessions(v) => {
                     self.sessions = v;
-                    if let View::Term(id) = self.view {
-                        if !self.sessions.iter().any(|s| s.id == id && s.alive) {
-                            self.go(View::Board);
-                        }
+                    let dead: Vec<SessionId> = self.panes.iter().copied().filter(|p| !self.sessions.iter().any(|s| s.id == *p && s.alive)).collect();
+                    for d in dead {
+                        self.close_pane(d);
                     }
                 }
                 ServerMsg::Spawned { session } => {
@@ -277,14 +283,27 @@ impl Brambler {
                     }
                     self.go(View::Term(session));
                 }
+                ServerMsg::Team { lead, workers } => {
+                    for n in std::iter::once(lead).chain(workers) {
+                        self.open_tmux(&n);
+                    }
+                }
                 ServerMsg::Tmux(v) => {
                     self.tmux = v;
                     // Like old bramble, open something on launch: whatever needs you, else the first agent.
+                    // Like herdr: on launch the grid fills with the agents already running.
                     if !self.auto_opened && self.view == View::Board {
-                        let pick = self.tmux.iter().find(|t| t.status == AgentStatus::NeedsYou).or_else(|| self.tmux.iter().find(|t| t.agent.is_some())).or_else(|| self.tmux.first()).map(|t| t.name.clone());
-                        if let Some(n) = pick {
+                        let mut v: Vec<&TmuxSession> = self.tmux.iter().filter(|t| t.agent.is_some()).collect();
+                        v.sort_by_key(|t| t.status != AgentStatus::NeedsYou);
+                        let mut names: Vec<String> = v.iter().take(4).map(|t| t.name.clone()).collect();
+                        if names.is_empty() {
+                            names.extend(self.tmux.first().map(|t| t.name.clone()));
+                        }
+                        if !names.is_empty() {
                             self.auto_opened = true;
-                            self.open_tmux(&n);
+                            for n in names {
+                                self.open_tmux(&n);
+                            }
                         }
                     }
                 }
@@ -383,16 +402,17 @@ impl Brambler {
                 self.send(ClientMsg::CloseRun { run: old });
             }
         }
-        if let View::Term(old) = self.view {
-            if v != View::Term(old) {
-                self.send(ClientMsg::Unsubscribe { session: old });
-            }
-        }
         if let View::Term(id) = v {
-            if self.view != v {
-                self.sent_size = None;
-                self.sel = None;
+            if !self.panes.contains(&id) {
+                self.panes.push(id);
                 self.send(ClientMsg::Subscribe { session: id });
+                if self.panes.len() > 9 {
+                    let drop = self.panes[0];
+                    self.close_pane(drop);
+                }
+            }
+            if self.view != v {
+                self.sel = None;
             }
         }
         self.view = v;
@@ -545,7 +565,7 @@ impl Brambler {
                         }
                     }
                 }
-                (_, true) if matches!(k.key.as_str(), "t" | "n" | "j" | "p" | "u" | "o" | "\\" | "." | "up" | "down") || (k.key.len() == 1 && k.key.as_bytes()[0].is_ascii_digit()) => {}
+                (_, true) if matches!(k.key.as_str(), "t" | "n" | "j" | "p" | "u" | "o" | "\\" | "." | "up" | "down" | "[" | "]" | "w") || (k.key.len() == 1 && k.key.as_bytes()[0].is_ascii_digit()) => {}
                 _ => return,
             }
             if !m.platform {
@@ -571,9 +591,21 @@ impl Brambler {
         }
         if m.platform {
             match k.key.as_str() {
-                "\\" => {
-                    self.left_hidden = !self.left_hidden;
-                    self.sent_size = None; // the terminal gets the freed width
+                "\\" => self.left_hidden = !self.left_hidden,
+                "[" | "]" if !self.panes.is_empty() => {
+                    let i = match self.view {
+                        View::Term(id) => self.panes.iter().position(|p| *p == id).unwrap_or(0),
+                        _ => 0,
+                    };
+                    let n = self.panes.len();
+                    let j = if k.key == "]" { (i + 1) % n } else { (i + n - 1) % n };
+                    self.view = View::Term(self.panes[j]);
+                }
+                "enter" if matches!(self.view, View::Term(_)) => self.zoom = !self.zoom,
+                "w" => {
+                    if let View::Term(id) = self.view {
+                        self.close_pane(id);
+                    }
                 }
                 "t" => self.spawn_shell(),
                 "n" => self.go(View::Board), // the new-task composer
@@ -619,7 +651,11 @@ impl Brambler {
                         }
                         // nothing is asking: ⌘1…9 switches shells, as before
                         _ => {
-                            self.open_item(n as usize);
+                            // ⌘1…9: the n-th pane when panes are open, else the n-th session
+                            match self.panes.get(n as usize).copied() {
+                                Some(id) => self.view = View::Term(id),
+                                None => self.open_item(n as usize),
+                            }
                         }
                     }
                 }
@@ -652,6 +688,7 @@ impl Brambler {
 impl Render for Brambler {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.win_w = f32::from(window.viewport_size().width);
+        self.win_h = f32::from(window.viewport_size().height);
         let ph = match self.view {
             View::Run(r) if self.pending_ask(r).is_some() => "↑↓ choose · ↵ or 1–9 answers · or type what to do instead".to_string(),
             View::Run(r) if self.runs.iter().any(|x| x.id == r && x.status == AgentStatus::Working) => "type to queue a message · esc interrupts".to_string(),
@@ -669,8 +706,8 @@ impl Render for Brambler {
                 window.focus(&self.focus, cx);
             }
         }
-        if let View::Term(id) = self.view {
-            self.fit_terminal(window, id);
+        if matches!(self.view, View::Term(_)) {
+            self.fit_panes(window);
         }
         let body = self.workbench(cx);
         let root = div()
@@ -685,10 +722,10 @@ impl Render for Brambler {
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     // only a click in the terminal takes keyboard focus; buttons and
                     // text boxes keep theirs
-                    if matches!(this.view, View::Term(_)) && f32::from(ev.position.x) >= this.left_w() {
+                    this.term_mouse_down(ev);
+                    if this.in_terminal(ev.position) {
                         window.focus(&this.focus, cx);
                     }
-                    this.term_mouse_down(ev);
                     cx.notify();
                 }),
             )
