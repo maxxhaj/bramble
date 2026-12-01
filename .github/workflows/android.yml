@@ -26,9 +26,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { key: android }
       - name: Rust core (libbramble_core.so)
+        env: { CARGO_PROFILE_RELEASE_STRIP: symbols }
         run: |
           cargo install cargo-ndk --locked
           cargo ndk -t arm64-v8a -P 29 -o android/app/src/main/jniLibs build --release -p bramble-core
+          # cargo-ndk also copies dependency cdylibs (iroh, iroh_relay); the core links them statically.
+          find android/app/src/main/jniLibs -name '*.so' ! -name libbramble_core.so -delete
           ls -la android/app/src/main/jniLibs/arm64-v8a
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
