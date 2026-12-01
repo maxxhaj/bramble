@@ -6,6 +6,7 @@
 mod agents;
 mod apps;
 mod prs;
+mod projtasks;
 mod artifacts;
 mod comms;
 mod gitops;
@@ -934,6 +935,19 @@ where
                             tails.insert(id, h);
                         }
                         Err(e) => tx.send(ServerMsg::TailEnd { id, error: Some(format!("{e:#}")) }).await?,
+                    }
+                }
+                ClientMsg::ProjectTasks { root } => {
+                    match tokio::task::spawn_blocking(move || projtasks::list(&root)).await? {
+                        Ok((root, items)) => tx.send(ServerMsg::ProjectTasks { root, items }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("tasks: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::Blame { repo, path } => {
+                    let (r, p) = (repo.clone(), path.clone());
+                    match tokio::task::spawn_blocking(move || projtasks::blame(&r, &p)).await? {
+                        Ok(lines) => tx.send(ServerMsg::Blame { repo, path, lines }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("blame {path}: {e:#}"))).await?,
                     }
                 }
                 ClientMsg::WatchFiles { paths } => {

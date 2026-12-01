@@ -304,6 +304,35 @@ async fn main() -> Result<()> {
         //                                e.g. claude:opus  agy  claude:sonnet@~/work/.wt/x/a
         // state KEY [DATA|-] [shared]   get / put (- deletes) a workspace blob (v19)
         // watch FILE...   print FileChanged events (v21 live reload)
+        // ptasks ROOT        project tasks (v22)   blame REPO PATH (v22)
+        "ptasks" | "blame" => {
+            let m = if args[0] == "ptasks" {
+                ClientMsg::ProjectTasks { root: args.get(1).cloned().unwrap_or_default() }
+            } else {
+                ClientMsg::Blame { repo: args.get(1).cloned().unwrap_or_default(), path: args.get(2).cloned().unwrap_or_default() }
+            };
+            write_msg(&mut w, &m).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::ProjectTasks { root, items }) => {
+                        println!("{root}");
+                        for t in items {
+                            println!("  [{}] {:<24} {}", t.source, t.label, t.command);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Blame { lines, .. }) => {
+                        for (i, l) in lines.iter().enumerate() {
+                            println!("{:>4} {} {:<14} {}", i + 1, l.commit, l.author.chars().take(14).collect::<String>(), l.summary);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "watch" => {
             write_msg(&mut w, &ClientMsg::WatchFiles { paths: args[1..].to_vec() }).await?;
             loop {

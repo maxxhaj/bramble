@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 21;
+pub const VERSION: u16 = 22;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -477,6 +477,19 @@ pub enum ClientMsg {
     WatchFiles {
         paths: Vec<String>,
     },
+    // ---- v22: project tasks + blame
+    /// Runnable tasks of the project at `root`: `.zed/tasks.json` (Zed's
+    /// format), package.json scripts, Cargo, Makefile targets, pytest, just.
+    /// Reply: ProjectTasks. Run one with Exec (output pane) or NewTmux
+    /// (terminal) using its `command` and `cwd`.
+    ProjectTasks {
+        root: String,
+    },
+    /// `git blame` of `path` (repo-relative) at HEAD. Reply: Blame.
+    Blame {
+        repo: String,
+        path: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -783,6 +796,37 @@ pub enum ServerMsg {
         size: u64,
         deleted: bool,
     },
+    // ---- v22
+    ProjectTasks {
+        root: String,
+        items: Vec<ProjectTask>,
+    },
+    Blame {
+        repo: String,
+        path: String,
+        /// One per line of the file, in order.
+        lines: Vec<BlameLine>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ProjectTask {
+    pub label: String,
+    /// A `bash -lc` command line.
+    pub command: String,
+    pub cwd: String,
+    /// "zed" | "npm" | "cargo" | "make" | "pytest" | "just"
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BlameLine {
+    /// Short sha; "00000000" = not committed yet.
+    pub commit: String,
+    pub author: String,
+    /// Unix seconds.
+    pub time: i64,
+    pub summary: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1474,6 +1518,7 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::GetState { key: String::new(), shared: false }), 68);
         assert_eq!(idx(&ClientMsg::WorktreeRemove { repo: String::new(), path: String::new(), force: false }), 73);
         assert_eq!(idx(&ClientMsg::WatchFiles { paths: vec![] }), 74);
+        assert_eq!(idx(&ClientMsg::Blame { repo: String::new(), path: String::new() }), 76);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }
