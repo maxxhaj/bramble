@@ -275,6 +275,9 @@ impl Brambler {
         if let Some(offer) = self.clip_toast(cx) {
             root = root.child(offer);
         }
+        if let Some(p) = self.pair_view(cx) {
+            root = root.child(p);
+        }
         if self.palette.is_some() {
             root = root.child(self.palette_view(cx));
         }

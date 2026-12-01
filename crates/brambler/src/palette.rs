@@ -20,6 +20,7 @@ pub struct Palette {
 #[derive(Clone)]
 pub enum Act {
     Home,
+    Pair,
     Live,
     Mode(Mode),
     New(Option<bramble_proto::AgentKind>),
@@ -94,6 +95,7 @@ impl Brambler {
             ("braces", "API tester".into(), "requests from the VM".into(), Act::Client(crate::client::Tab::Http)),
             ("braces", "Database".into(), "sqlite and postgres on the VM".into(), Act::Client(crate::client::Tab::Sql)),
             ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
+            ("smartphone", "Pair phone".into(), "show a QR for the Android app".into(), Act::Pair),
             ("git-branch", "Pull requests".into(), "review, approve, merge".into(), Act::Prs),
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
@@ -183,6 +185,7 @@ impl Brambler {
             Act::File(path) => self.show_file(path),
             Act::Logs => self.open_logs("system:".into()),
             Act::Prs => self.open_prs(),
+            Act::Pair => self.open_pair(),
             Act::Task(label, command, cwd) => self.run_task(label, command, cwd),
             Act::Client(t) => {
                 self.client.tab = t;

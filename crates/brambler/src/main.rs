@@ -12,6 +12,7 @@ mod home;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
 mod lsp;
+mod pair;
 mod palette;
 mod pr;
 mod radial;
@@ -127,6 +128,7 @@ struct Brambler {
     last_screen: (sys::Mode, bool),
     notice_n: u32,
     palette: Option<palette::Palette>,
+    pair: Option<pair::Pair>,
     git: git::Git,
     commit_input: Entity<gpui_kit::component::input::InputState>,
     web: web::Web,
@@ -394,6 +396,7 @@ impl Brambler {
             last_screen: (sys::Mode::Work, false),
             notice_n: 0,
             palette: None,
+            pair: None,
             git: git::Git::default(),
             commit_input,
             web: web::Web::new(address),
@@ -488,6 +491,11 @@ impl Brambler {
         if let Some(k) = std::env::args().find_map(|a| a.strip_prefix("--radial=").map(String::from)) {
             s.mouse = (700.0, 420.0);
             s.open_radial(if k == "go" { radial::Kind::Go } else { radial::Kind::Start });
+        }
+        // --pair shows the pairing card with a sample link (no server needed)
+        if std::env::args().any(|a| a == "--pair") {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            s.pair = Some(pair::Pair { link: "bramble://pair?server=00e14ec2a687e22ca6bf425bf2a9fe159942b2cc4b304a5688f8fb41c5905f28&token=SAMPLEONLY".into(), expires: t + 600 });
         }
         // --spaces pins the workspace list (used to check screens)
         if std::env::args().any(|a| a == "--spaces") {
@@ -681,6 +689,7 @@ impl Brambler {
                 ServerMsg::PrDetail { repo, pr, body, diff, diff_truncated, checks, comments } => self.on_pr_detail(pr::PrDetail { repo, pr, body, diff, diff_truncated, checks, comments }),
                 ServerMsg::PrDone { repo, number, ok, msg } => self.on_pr_done(repo, number, ok, msg),
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
+                ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
                 ServerMsg::Worktrees { all, repos } => self.on_trees(all, repos),
                 ServerMsg::WorktreeDone { ok, msg, path, .. } => self.on_worktree_done(ok, msg, path),
                 ServerMsg::TmuxDone { ok, msg, .. } => self.on_done(ok, msg),
@@ -980,6 +989,14 @@ impl Brambler {
                 cx.notify();
             }
             cx.stop_propagation();
+            return;
+        }
+        if self.pair.is_some() {
+            if ev.keystroke.key == "escape" {
+                self.pair = None;
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.palette.is_some() {
