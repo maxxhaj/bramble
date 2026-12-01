@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -97,7 +98,7 @@ fun TermScreen() {
             Box(Modifier.size(44.dp).clickable { view?.showKeyboard() }, contentAlignment = Alignment.Center) { Ico("keyboard", 16.dp) }
         }
         Divider()
-        Box(Modifier.weight(1f).fillMaxWidth().background(H.BG)) {
+        Box(Modifier.weight(1f).fillMaxWidth().background(H.BG).clipToBounds()) {
             AndroidView(
                 factory = { c -> TermView(c).also { v -> view = v; v.onMods = { mods++ }; v.post { v.resync(); v.showKeyboard() } } },
                 modifier = Modifier.fillMaxSize(),

@@ -87,7 +87,10 @@ class TermView(ctx: Context) : View(ctx) {
     fun resync() { sentCols = 0; sentRows = 0; sendSize() }
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(bg)
+        // stay inside our own bounds: drawColor ignores them where the canvas isn't clipped
+        c.clipRect(0, 0, width, height)
+        bgPaint.color = bg
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         val t = Link.term
         // the session can be wider than the screen (view-only next to the Mac): shrink to fit, never cut off
         val fit = if (t.cols > 0 && t.rows > 0) minOf(1f, width / (t.cols * cw), height / (t.rows * ch)) else 1f
