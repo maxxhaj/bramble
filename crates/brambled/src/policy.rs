@@ -404,6 +404,7 @@ mod t {
         let d = std::env::temp_dir().join(format!("bramble-pol-{}", std::process::id()));
         std::fs::create_dir_all(d.join(".claude")).unwrap();
         std::env::set_var("BRAMBLE_POLICY_DIR", d.join("state"));
+        std::env::set_var("BRAMBLE_AUDIT", d.join("audit.jsonl"));
         std::fs::write(d.join(".claude/settings.local.json"), r#"{"model":"x","permissions":{"allow":["Bash(ls:*)"]}}"#).unwrap();
         let scope = d.to_string_lossy().to_string();
         assert_eq!(get(&scope).rules, vec![r("Bash(ls:*)", RuleAction::Allow)]);
