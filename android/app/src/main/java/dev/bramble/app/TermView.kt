@@ -208,6 +208,11 @@ class TermView(ctx: Context) : View(ctx) {
     private val gestures = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); return true }
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (Link.term.mouse && !scale.isInProgress) {
+                // momentum for programs that scroll themselves: a burst of wheel events
+                wheel((-vy / (ch * 9)).toInt().coerceIn(-60, 60))
+                return true
+            }
             if (Link.term.altScreen || scale.isInProgress) return false
             scroller.fling(0, histPx.toInt(), 0, vy.toInt(), 0, 0, 0, maxHistPx().toInt())
             postInvalidateOnAnimation()
@@ -216,6 +221,14 @@ class TermView(ctx: Context) : View(ctx) {
         override fun onSingleTapUp(e: MotionEvent): Boolean { showKeyboard(); return true }
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scale.isInProgress) return true
+            if (Link.term.mouse) {
+                // the program (Claude Code, vim, less) asked for the mouse: scroll it with wheel events,
+                // as the Mac does; arrow keys would move its input history instead of the page
+                scrollAcc += dy
+                val k = (scrollAcc / ch).toInt()
+                if (k != 0) { scrollAcc -= k * ch; wheel(k) }
+                return true
+            }
             if (!Link.term.altScreen) { scrollBy(dy); return true }
             scrollAcc += dy
             val n = (scrollAcc / ch).toInt()
@@ -237,6 +250,16 @@ class TermView(ctx: Context) : View(ctx) {
         scale.onTouchEvent(e)
         gestures.onTouchEvent(e)
         return true
+    }
+
+    /** n > 0: content moves up (finger up, button 65); n < 0: older content (button 64). SGR mouse report in the middle of the view. */
+    private fun wheel(n: Int) {
+        if (n == 0) return
+        val t = Link.term
+        val col = (t.cols / 2).coerceAtLeast(1); val row = (t.rows / 2).coerceAtLeast(1)
+        val b = if (n > 0) 65 else 64
+        val one = "\u001b[<$b;$col;${row}M"
+        Link.input(one.repeat(minOf(abs(n), 12)).toByteArray())
     }
 
     fun showKeyboard() {
