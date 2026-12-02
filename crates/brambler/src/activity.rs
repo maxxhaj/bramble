@@ -13,6 +13,7 @@ use crate::Brambler;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
+    Since,
     Mission,
     Inbox,
     Usage,
@@ -24,6 +25,8 @@ pub struct Activity {
     pub tab: Tab,
     pub inbox: Vec<InboxItem>,
     pub usage: Option<UsageReport>,
+    /// What happened while the app was closed: (since ts, items).
+    pub since: Option<(i64, Vec<bramble_proto::SinceItem>)>,
     pub cps: HashMap<String, Vec<Checkpoint>>,
     /// Session whose checkpoints are shown.
     pub pick: Option<String>,
@@ -40,6 +43,7 @@ impl Activity {
             tab: Tab::Inbox,
             inbox: vec![],
             usage: None,
+            since: None,
             cps: HashMap::new(),
             pick: None,
             reply: cx.new(|cx| InputState::new(window, cx).placeholder("reply to the agent, enter sends")),
@@ -111,14 +115,43 @@ impl Brambler {
         }
     }
 
+    fn seen_path() -> std::path::PathBuf {
+        if let Ok(p) = std::env::var("BRAMBLER_SEEN") {
+            return p.into(); // tests
+        }
+        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/bramble/last-seen")
+    }
+
+    /// Stamp "the app was alive now"; called about every 2 s from the ticker.
+    pub(crate) fn stamp_seen(&self) {
+        let _ = std::fs::write(Self::seen_path(), now_s().to_string());
+    }
+
     /// Called on every (re)connect.
     pub(crate) fn activity_online(&mut self) {
+        // after a long absence ask what happened meanwhile (once per launch)
+        if !self.since_asked {
+            self.since_asked = true;
+            let prev = std::fs::read_to_string(Self::seen_path()).ok().and_then(|s| s.trim().parse::<i64>().ok());
+            if let Some(prev) = prev.filter(|p| now_s() - p > 600) {
+                self.send(ClientMsg::Since { ts: prev });
+            }
+        }
         if self.act.open || !self.act.inbox.is_empty() {
             self.activity_watch();
         }
         if self.accts.open {
             self.send(ClientMsg::WatchAccounts(true));
         }
+    }
+
+    pub(crate) fn on_since(&mut self, ts: i64, items: Vec<bramble_proto::SinceItem>) {
+        if items.is_empty() {
+            return;
+        }
+        self.act.since = Some((ts, items));
+        self.act.open = true;
+        self.act.tab = Tab::Since;
     }
 
     pub(crate) fn on_inbox(&mut self, v: Vec<InboxItem>) {
@@ -190,7 +223,10 @@ impl Brambler {
                 .child(text)
         };
         let mut tabs = div().flex().gap(px(6.));
-        for (tab, name) in [(Tab::Mission, "mission".to_string()), (Tab::Inbox, format!("inbox {}", if a.inbox.is_empty() { String::new() } else { a.inbox.len().to_string() })), (Tab::Usage, "usage".into()), (Tab::Rewind, "rewind".into())] {
+        for (tab, name) in [(Tab::Since, if a.since.is_some() { "since you left".to_string() } else { String::new() }), (Tab::Mission, "mission".to_string()), (Tab::Inbox, format!("inbox {}", if a.inbox.is_empty() { String::new() } else { a.inbox.len().to_string() })), (Tab::Usage, "usage".into()), (Tab::Rewind, "rewind".into())] {
+            if name.is_empty() {
+                continue;
+            }
             tabs = tabs.child(btn(format!("act-tab-{name}"), name.trim().to_string(), a.tab == tab).on_click(cx.listener(move |this, _, _, cx| {
                 this.act.tab = tab;
                 this.activity_watch();
@@ -198,6 +234,7 @@ impl Brambler {
             })));
         }
         let body = match a.tab {
+            Tab::Since => self.since_tab(&btn, t_now, cx),
             Tab::Mission => self.mission_tab(&btn, t_now, cx),
             Tab::Inbox => self.inbox_tab(&btn, t_now, cx),
             Tab::Usage => self.usage_tab(t_now),
@@ -238,6 +275,52 @@ impl Brambler {
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
                 ),
         )
+    }
+
+    /// The digest: what each agent did while the app was closed.
+    fn since_tab(&self, btn: &dyn Fn(String, String, bool) -> Stateful<Div>, t_now: i64, cx: &mut Context<Self>) -> Div {
+        use bramble_proto::AgentStatus;
+        let mut col = div().flex().flex_col().gap(px(8.));
+        let Some((ts, items)) = &self.act.since else {
+            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("nothing to report"));
+        };
+        col = col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("while you were away ({})", dur(t_now - ts))));
+        for it in items {
+            let (c, word) = match it.state {
+                AgentStatus::NeedsYou => (RED, "needs you"),
+                AgentStatus::Working => (AMBER, "working"),
+                _ => (GREEN, "idle"),
+            };
+            let name = it.tmux.clone();
+            col = col.child(
+                div()
+                    .p(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .rounded(px(8.))
+                    .bg(rgb(PANEL_HI))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().size(px(7.)).bg(rgb(c)))
+                            .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(crate::side::pretty_name(&it.tmux)))
+                            .child(div().text_size(px(10.5)).text_color(rgb(c)).child(word))
+                            .child(div().flex_1())
+                            .child(div().text_size(px(10.5)).text_color(rgb(MUTED)).child(format!("{} turns · {} files · ${:.2}", it.turns, it.files, it.usd))),
+                    )
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("last prompt: {}", it.last_prompt.chars().take(140).collect::<String>().replace('\n', " "))))
+                    .child(div().font_family(MONO).text_size(px(10.)).text_color(rgb(FAINT)).child(it.last_lines.lines().filter(|l| l.chars().any(|c| c.is_alphanumeric())).collect::<Vec<_>>().into_iter().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")))
+                    .child(div().flex().child(btn(format!("sn-open-{name}"), "open".into(), false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.act.open = false;
+                        this.open_tmux(&name);
+                        cx.notify();
+                    })))),
+            );
+        }
+        col
     }
 
     /// Every agent at a glance, by what it needs from you.

@@ -711,6 +711,7 @@ impl Brambler {
                         app.save_tick = 0;
                         app.save_layout();
                         app.prefetch_history();
+                        app.stamp_seen();
                     }
                     // good news fades by itself; errors stay until clicked
                     if app.notice.as_ref().map_or(false, |n| !n.0) && app.notice_at.elapsed().as_secs() >= 5 {

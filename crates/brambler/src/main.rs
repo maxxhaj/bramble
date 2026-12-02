@@ -134,6 +134,7 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    since_asked: bool,
     ctl: control::Control,
     act: activity::Activity,
     review: review::Review,
@@ -413,6 +414,7 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            since_asked: false,
             ctl: control::Control::new(window, cx),
             act: activity::Activity::new(window, cx),
             review: review::Review::new(window, cx),
@@ -777,6 +779,7 @@ impl Brambler {
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
                 ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
                 ServerMsg::Bye { .. } => self.restarting = true,
+                ServerMsg::Since { ts, items } => self.on_since(ts, items),
                 ServerMsg::Policy(p) => self.on_policy(p),
                 ServerMsg::RuleSuggestions { scope, rules } => {
                     if scope == self.ctl.scope {
