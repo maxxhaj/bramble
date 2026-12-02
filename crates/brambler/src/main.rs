@@ -703,6 +703,12 @@ impl Brambler {
                                 AgentStatus::Unknown => (view::FAINT, "is ready"),
                             };
                             self.event(c, format!("{} {st}", side::pretty(t)));
+                            // attention feed: the Mac tells you when an agent needs you or finishes, unless you are looking at it
+                            let looking = matches!(self.view, View::Term(id) if self.tmux_att.get(&t.name) == Some(&id));
+                            let done = t.status == AgentStatus::Idle && was == Some(AgentStatus::Working);
+                            if !looking && !self.demo && (t.status == AgentStatus::NeedsYou || done) {
+                                tools::notify_mac(&format!("{} {st}", side::pretty(t)), if done { "ready for review" } else { "waiting on you" });
+                            }
                         }
                     }
                     self.tmux = v;

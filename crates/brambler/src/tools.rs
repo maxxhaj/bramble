@@ -116,3 +116,10 @@ mod zed_tests {
         assert_eq!(super::zed_url("bramble", "~/work/x"), "ssh://bramble/home/herd/work/x");
     }
 }
+
+/// A macOS notification (Notification Center), fire and forget.
+pub fn notify_mac(title: &str, body: &str) {
+    let esc = |s: &str| s.replace('\\', "").replace('"', "'");
+    let script = format!("display notification \"{}\" with title \"Bramble\" subtitle \"{}\" sound name \"Pop\"", esc(body), esc(title));
+    let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
+}
