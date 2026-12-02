@@ -47,7 +47,8 @@ android {
 tasks.withType<Test>().configureEach {
     systemProperty("roborazzi.test.record", "true")
     systemProperty("robolectric.pixelCopyRenderMode", "hardware")
-    maxHeapSize = "2g"
+    maxHeapSize = "4g"
+    forkEvery = 1
 }
 
 dependencies {
