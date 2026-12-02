@@ -8,6 +8,7 @@ mod apps;
 mod boot;
 mod brand;
 mod cc;
+mod control;
 mod client;
 mod demo;
 mod home;
@@ -133,6 +134,7 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    ctl: control::Control,
     act: activity::Activity,
     review: review::Review,
     accts: accounts::Accounts,
@@ -411,6 +413,7 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            ctl: control::Control::new(window, cx),
             act: activity::Activity::new(window, cx),
             review: review::Review::new(window, cx),
             accts: accounts::Accounts::new(window, cx),
@@ -468,6 +471,7 @@ impl Brambler {
         s._home_tick = Some(Self::home_ticker(cx));
         s.review_subscribe(window, cx);
         s.activity_subscribe(window, cx);
+        s.control_subscribe(window, cx);
         // --home: open on the dashboard instead of filling the grid with running agents
         if std::env::args().any(|a| a == "--home" || a.starts_with("--edit=") || a.starts_with("--mode=")) {
             s.auto_opened = true;
@@ -557,6 +561,10 @@ impl Brambler {
             s.act.usage = Some(UsageReport { ts: t, accounts: vec![AccountUsage { id: "default".into(), w5h: tk(900_000), d7: tk(7_000_000), usd_5h: 31.4, usd_7d: 212.8, window_ends: Some(t + 5400), limited_until: None }, AccountUsage { id: "work".into(), w5h: tk(120_000), d7: tk(900_000), usd_5h: 4.1, usd_7d: 33.0, window_ends: None, limited_until: Some(t + 1800) }], sessions: vec![SessionUsage { name: "herd-vm-claude".into(), account: "default".into(), cwd: "/home/herd/work/herd-vm".into(), model: "opus".into(), total: tk(2_000_000), w5h: tk(500_000), usd: 88.2, context: 142_000, last: t - 30 }, SessionUsage { name: "swan-brownie".into(), account: "work".into(), cwd: "/home/herd/work/swan".into(), model: "sonnet".into(), total: tk(300_000), w5h: tk(50_000), usd: 6.9, context: 41_000, last: t - 3600 }] });
             }
             s.open_activity(if a.contains("mission") { activity::Tab::Mission } else if a.contains("usage") { activity::Tab::Usage } else if a.contains("rewind") { activity::Tab::Rewind } else { activity::Tab::Inbox });
+        }
+        // --control[=devices|audit] opens the control card (used to check screens)
+        if let Some(a) = std::env::args().find(|a| a.starts_with("--control")) {
+            s.open_control(if a.contains("devices") { control::Tab::Devices } else if a.contains("audit") { control::Tab::Audit } else { control::Tab::Rules });
         }
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {
@@ -769,6 +777,14 @@ impl Brambler {
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
                 ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
                 ServerMsg::Bye { .. } => self.restarting = true,
+                ServerMsg::Policy(p) => self.on_policy(p),
+                ServerMsg::RuleSuggestions { scope, rules } => {
+                    if scope == self.ctl.scope {
+                        self.ctl.sugg = rules;
+                    }
+                }
+                ServerMsg::Devices(d) => self.ctl.devices = d,
+                ServerMsg::Audit(a) => self.ctl.audit = a,
                 ServerMsg::Inbox(v) => self.on_inbox(v),
                 ServerMsg::Checkpoints { tmux, list } => self.on_checkpoints(tmux, list),
                 ServerMsg::CheckpointDone { ok, msg } => self.on_checkpoint_done(ok, msg),
@@ -1083,6 +1099,14 @@ impl Brambler {
                 cx.notify();
             }
             cx.stop_propagation();
+            return;
+        }
+        if self.ctl.open {
+            if ev.keystroke.key == "escape" {
+                self.ctl.open = false;
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.act.open {

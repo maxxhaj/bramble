@@ -20,6 +20,7 @@ pub struct Palette {
 #[derive(Clone)]
 pub enum Act {
     Home,
+    Control(crate::control::Tab),
     Activity(crate::activity::Tab),
     Accounts,
     Pair,
@@ -100,6 +101,9 @@ impl Brambler {
             ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
             ("code", "Open project in Zed".into(), "Zed on the VM (remote development): completions, debugger, agent panel".into(), Act::Zed(self.repos.get(self.repo_pick).map(|r| r.path.clone()).unwrap_or_else(|| "~".into()))),
             ("layout-grid", "Mission control".into(), "every agent by what it needs from you".into(), Act::Activity(crate::activity::Tab::Mission)),
+            ("shield", "Auto-approve rules".into(), "stop agents asking for things you always allow".into(), Act::Control(crate::control::Tab::Rules)),
+            ("smartphone", "Devices".into(), "paired devices: view-only, revoke".into(), Act::Control(crate::control::Tab::Devices)),
+            ("history", "Audit log".into(), "what each device did".into(), Act::Control(crate::control::Tab::Audit)),
             ("bell", "Inbox".into(), "agents that need you, with quick replies".into(), Act::Activity(crate::activity::Tab::Inbox)),
             ("chart-line", "Usage and cost".into(), "tokens, $, 5h window, context per session".into(), Act::Activity(crate::activity::Tab::Usage)),
             ("history", "Rewind an agent".into(), "restore code and chat to before a turn".into(), Act::Activity(crate::activity::Tab::Rewind)),
@@ -196,6 +200,7 @@ impl Brambler {
             Act::Prs => self.open_prs(),
             Act::Pair => self.open_pair(),
             Act::Accounts => self.open_accounts(),
+            Act::Control(t) => self.open_control(t),
             Act::Activity(t) => self.open_activity(t),
             Act::Task(label, command, cwd) => self.run_task(label, command, cwd),
             Act::Zed(path) => self.open_in_zed(&path),
