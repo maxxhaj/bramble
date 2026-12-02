@@ -38,6 +38,18 @@ object Link {
         get() = _lastError.value
         set(v) { _lastError.value = v; if (v.isNotEmpty()) say(v, bad = true) }
     var serverVersion by mutableIntStateOf(0)
+    /** Application context once connect/resume ran (push, receivers). */
+    var appCtx: Context? = null
+    /** v28 inbox, newest first (server pushes the whole list on change). */
+    var inbox by mutableStateOf<List<JSONObject>>(emptyList())
+    private val onUp = mutableListOf<() -> Unit>()
+
+    /** Run `f` once the link is up (now, or after the next Welcome). */
+    fun whenUp(ctx: Context, f: () -> Unit) {
+        if (up && serverVersion > 0) { f(); return }
+        onUp.add(f)
+        if (!connecting) resume(ctx)
+    }
 
     // pushed by the server on connect and on change
     var machine by mutableStateOf<JSONObject?>(null)
@@ -99,6 +111,7 @@ object Link {
     fun name() = "android-" + Build.MODEL.replace(' ', '-')
 
     fun connect(ctx: Context, server: String, token: String) {
+        appCtx = ctx.applicationContext
         // already linked (or retrying) to this vm: a second connect would drop the live link
         if (token.isEmpty() && server == this.server && (up || connecting)) return
         ctx.getSharedPreferences("bramble", 0).edit().putString("server", server).apply()
@@ -254,9 +267,14 @@ object Link {
                 serverVersion = (v as JSONObject).optInt("version")
                 // v26: Claude account slots, pushed on every change
                 if (serverVersion >= 26) msg("WatchAccounts", true)
+                if (serverVersion >= 28) msg("WatchInbox", true)
+                appCtx?.let { Push.sync(it) }
+                val q = onUp.toList(); onUp.clear(); q.forEach { runCatching { it() } }
             }
             "AccountList" -> accounts = (v as JSONArray).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
             "AccountLoginUrl" -> loginUrl = v as JSONObject
+            "Inbox" -> inbox = arr(v)
+            "PushResult" -> { val o = v as JSONObject; say(o.str("msg").ifEmpty { if (o.optBoolean("ok")) "push sent" else "push failed" }, bad = !o.optBoolean("ok")) }
             "AccountDone" -> { val o = v as JSONObject; say(o.str("msg"), bad = !o.optBoolean("ok")) }
             "Machine" -> { machine = v as? JSONObject; lastSeen = System.currentTimeMillis() / 1000; cache(k, v) }
             "Tmux" -> { tmux = arr(v); tmuxLoaded = true; cache(k, v) }

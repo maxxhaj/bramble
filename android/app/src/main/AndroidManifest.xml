@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="bramble"
         android:icon="@mipmap/ic_launcher"
@@ -24,5 +25,12 @@
                 <data android:scheme="bramble" android:host="pair" />
             </intent-filter>
         </activity>
+        <!-- v30 push: UnifiedPush (ntfy app etc.), no Google services -->
+        <service android:name=".PushServiceImpl" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <receiver android:name=".ReplyReceiver" android:exported="false" />
     </application>
 </manifest>

@@ -21,7 +21,7 @@ jobs:
           key: robolectric-${{ hashFiles('android/app/build.gradle*', 'android/gradle/libs.versions.toml') }}
       - name: Render screens
         working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest --tests 'dev.bramble.app.ShotsTest' --tests 'dev.bramble.app.TapsTest' || touch app/build/FAILED
+        run: gradle --no-daemon :app:testDebugUnitTest --tests 'dev.bramble.app.ShotsTest' --tests 'dev.bramble.app.TapsTest' --tests 'dev.bramble.app.ScrollTest' || touch app/build/FAILED
       - uses: actions/upload-artifact@v4
         if: always()
         with:

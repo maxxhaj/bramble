@@ -53,10 +53,12 @@ class TermView(ctx: Context) : View(ctx) {
 
     private fun measureFont() {
         paint.textSize = fontPx
-        cw = paint.measureText("M")
+        // Robolectric (and a broken font) can report 0 metrics; a 0 cell
+        // height turned one drag into Int.MAX arrow keys.
+        cw = paint.measureText("M").takeIf { it > 0.5f } ?: (fontPx * 0.6f)
         val fm = paint.fontMetrics
-        ascent = -fm.ascent
-        ch = fm.descent - fm.ascent
+        ascent = (-fm.ascent).takeIf { it > 0.5f } ?: (fontPx * 0.9f)
+        ch = (fm.descent - fm.ascent).takeIf { it > 0.5f } ?: (fontPx * 1.2f)
     }
 
     private val sp = resources.displayMetrics.scaledDensity
@@ -237,7 +239,7 @@ class TermView(ctx: Context) : View(ctx) {
             val t = Link.term
             if (t.altScreen) {
                 // vim/less: finger up = move down, like scrolling a page.
-                repeat(abs(n)) { send(if (n > 0) "\u001b[B" else "\u001b[A") }
+                repeat(minOf(abs(n), 60)) { send(if (n > 0) "\u001b[B" else "\u001b[A") }
             } else {
                 val off = (t.offset - n).coerceIn(0, t.history)
                 if (off != t.offset) Link.scroll(off)
