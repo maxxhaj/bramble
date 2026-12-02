@@ -48,7 +48,7 @@ fun PairScreen(act: Activity) {
             Field(text, { text = it }, "bramble://pair?server=…&token=…", singleLine = false, minHeight = 64.dp)
             val u = runCatching { Uri.parse(text.trim()) }.getOrNull()
             val ok = u?.scheme == "bramble" && !u.getQueryParameter("server").isNullOrBlank() && !u.getQueryParameter("token").isNullOrBlank()
-            Key(if (Link.connecting) "pairing…" else "pair", primary = true, icon = "link", enabled = ok && !Link.connecting) {
+            Key(if (Link.connecting) "pairing…" else "pair", primary = true, icon = "link", enabled = ok && !Link.connecting, why = "paste the bramble:// link from the Mac first", needsVm = false) {
                 Link.connect(act, u!!.getQueryParameter("server")!!, u.getQueryParameter("token")!!)
             }
             val err = when {
@@ -58,6 +58,7 @@ fun PairScreen(act: Activity) {
             }
             if (err.isNotEmpty()) T(err, H.RED, 11.5.sp, maxLines = 4)
             if (text.isNotBlank() && !ok) T("that's not a bramble://pair link", H.AMBER, 11.sp)
+            T("app ${BuildConfig.VERSION_NAME}", H.FAINT, 10.5.sp)
         }
     }
 }
@@ -231,7 +232,7 @@ fun RunScreen() {
         Row(Modifier.fillMaxWidth().background(H.PANEL).padding(8.dp), verticalAlignment = Alignment.Bottom) {
             Field(prompt, { prompt = it }, if (info?.optBoolean("alive") == false) "run ended" else "tell it something…", Modifier.weight(1f), singleLine = false)
             Spacer(Modifier.width(6.dp))
-            Key("", icon = "send", primary = true, enabled = prompt.isNotBlank() && Link.up && info?.optBoolean("alive") != false) {
+            Key("", icon = "send", primary = true, enabled = prompt.isNotBlank() && Link.up && info?.optBoolean("alive") != false, why = "type a message (or the run has ended)") {
                 Link.msg("Prompt", JSONObject().put("run", id).put("text", prompt.trim())); prompt = ""
             }
         }
@@ -263,7 +264,7 @@ private fun BlockView(run: Int, index: Int, b: JSONObject) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (k in 0 until (opts?.length() ?: 0)) {
                     val picked = answered && v.optInt("answered", -1) == k
-                    Key(opts!!.optString(k), primary = picked, enabled = !answered) {
+                    Key(opts!!.optString(k), primary = picked, enabled = !answered, why = "already answered") {
                         Link.msg("Answer", JSONObject().put("run", run).put("block", index).put("option", k))
                     }
                 }

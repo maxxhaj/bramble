@@ -14,9 +14,14 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
+      # robolectric fetches its android-all jars from maven central at test time; cache them (429s otherwise)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/app/build.gradle*', 'android/gradle/libs.versions.toml') }}
       - name: Render screens
         working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest --tests 'dev.bramble.app.ShotsTest'
+        run: gradle --no-daemon :app:testDebugUnitTest --tests 'dev.bramble.app.ShotsTest' --tests 'dev.bramble.app.TapsTest' || touch app/build/FAILED
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -24,3 +29,9 @@ jobs:
           path: |
             android/app/build/shots/*.png
             android/app/build/reports/tests/
+            android/app/build/taps.txt
+            android/app/build/sent.jsonl
+            android/app/build/FAILED
+      - name: Fail if a test failed
+        if: always()
+        run: test ! -f android/app/build/FAILED

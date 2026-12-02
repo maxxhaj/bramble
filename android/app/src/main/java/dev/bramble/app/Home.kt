@@ -190,7 +190,7 @@ private fun TaskBox() {
             Key(agent, icon = if (agent == "Claude") "bot" else "sparkles") { agent = if (agent == "Claude") "Agy" else "Claude" }
             T("in ${Nav.repoName()}", H.FAINT, 11.sp, modifier = Modifier.weight(1f))
             Key("team…", icon = "users") { WS.launch = text.trim(); text = "" }
-            Key("start", primary = true, enabled = text.isNotBlank() && Link.up) {
+            Key("start", primary = true, enabled = text.isNotBlank() && Link.up, why = "type a task first") {
                 Link.startRun(agent, Nav.repo, text.trim(), null); sent = text.trim(); text = ""
             }
         }
@@ -217,7 +217,7 @@ private fun RunPanel() {
             T("$ ", H.ACCENT, 13.sp)
             Field(cmd, { cmd = it }, "run a command on the vm", Modifier.weight(1f))
             Spacer(Modifier.width(6.dp))
-            Key("run", primary = true, enabled = cmd.isNotBlank() && Link.up) { id = Link.exec(Nav.repo, cmd) }
+            Key("run", primary = true, enabled = cmd.isNotBlank() && Link.up, why = "type a command first") { id = Link.exec(Nav.repo, cmd) }
         }
         val out = id?.let { Link.streams[it] }
         val done = id?.let { Link.streamDone[it] }
@@ -269,6 +269,7 @@ fun Ports() {
 
 /** Tunnel a VM port and show it in the in-app browser or the phone's own. */
 fun openPort(port: Int, title: String, inApp: Boolean, ctx: android.content.Context) {
+    Link.say("opening :$port…")
     thread {
         val p = Link.forward(port)
         android.os.Handler(android.os.Looper.getMainLooper()).post {

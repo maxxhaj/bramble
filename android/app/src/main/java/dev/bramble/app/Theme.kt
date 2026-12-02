@@ -15,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -134,20 +136,26 @@ fun Panel(modifier: Modifier = Modifier, title: String? = null, sub: String? = n
 
 /** Square keycap button: LINE border (ACCENT when primary), mono 11.5. */
 @Composable
-fun Key(text: String, primary: Boolean = false, icon: String? = null, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+fun Key(text: String, primary: Boolean = false, icon: String? = null, enabled: Boolean = true, danger: Boolean = false, why: String = "", needsVm: Boolean = true, onClick: () -> Unit) {
     val c = when { !enabled -> H.FAINT; danger -> H.RED; primary -> H.FG; else -> H.STEEL }
     Row(
         Modifier
-            .heightIn(min = 34.dp)
-            .background(if (primary) H.ACCENT.copy(alpha = .16f) else H.PANEL_HI)
-            .border(1.dp, if (primary) H.ACCENT else H.LINE)
-            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 40.dp)
+            .semantics { selected = primary }
+            .background(if (primary && enabled) H.ACCENT.copy(alpha = .16f) else H.PANEL_HI)
+            .border(1.dp, if (primary && enabled) H.ACCENT else H.LINE)
+            // a greyed key still answers a tap, with the reason, instead of feeling dead
+            .clickable {
+                if (enabled) onClick()
+                else if (needsVm && !Link.up) Link.say("offline: reconnecting to the vm", bad = true)
+                else Link.say(why.ifEmpty { "nothing to send yet" })
+            }
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (icon != null) Ico(icon, 14.dp, c)
-        T(text, c, 11.5.sp)
+        T(text, c, 11.5.sp, maxLines = 1)
     }
 }
 
@@ -170,6 +178,7 @@ fun Row1(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .semantics { this.selected = selected }
             .background(if (selected) H.ACCENT.copy(alpha = .12f) else Color.Transparent)
             .then(if (onClick != null || onLong != null) Modifier.combinedClickable(onLongClick = onLong) { onClick?.invoke() } else Modifier)
             .padding(horizontal = 14.dp, vertical = 8.dp),

@@ -227,7 +227,7 @@ private fun SessionActions(s: JSONObject) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (t in team.ifEmpty { listOf(s) }) {
             val n = t.str("name")
-            Key(if (team.size > 1) n.substringAfterLast('-') else "send", primary = n == name, icon = "send", enabled = text.isNotBlank() && Link.up) {
+            Key(if (team.size > 1) n.substringAfterLast('-') else "send", primary = n == name, icon = "send", enabled = text.isNotBlank() && Link.up, why = "type a message first") {
                 Link.msg("TmuxPrompt", JSONObject().put("name", n).put("text", text).put("from", Link.name())); text = ""
             }
         }
@@ -238,7 +238,7 @@ private fun SessionActions(s: JSONObject) {
     Label("rename")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Field(rename, { rename = it }, "new name", Modifier.weight(1f))
-        Key("rename", enabled = rename.isNotBlank() && rename != name) { Link.msg("RenameTmux", JSONObject().put("name", name).put("to", WS.clean(rename))); WS.menu = null }
+        Key("rename", enabled = rename.isNotBlank() && rename != name, why = "type a new name first") { Link.msg("RenameTmux", JSONObject().put("name", name).put("to", WS.clean(rename))); WS.menu = null }
     }
     Key(if (sure) "really close (it's working)" else "close session", danger = true, icon = "x") {
         if (working && !sure) sure = true else { Link.msg("KillTmux", JSONObject().put("name", name)); WS.menu = null }

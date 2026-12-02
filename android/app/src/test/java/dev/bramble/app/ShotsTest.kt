@@ -34,29 +34,8 @@ import org.robolectric.annotation.GraphicsMode
 class ShotsTest {
     @get:Rule val rule = createComposeRule()
 
-    private fun res(n: String) = javaClass.classLoader!!.getResource(n).readText()
 
-    @Before fun feed() {
-        Link.test = true
-        Link.server = "test"
-        Link.openRun = null; Link.blocks.clear(); Link.openSession = null
-        Nav.web = null; Nav.file = null; Nav.back.clear(); WS.launch = null; WS.menu = null; Link.viewOnly = false; Link.term.reset()
-        res("live.jsonl").lines().filter { it.isNotBlank() }.forEach { Link.feed(it) }
-        Nav.repo = "/home/herd/work/bramble"
-        val replies = JSONObject(res("replies.json"))
-        Link.onSend = { s ->
-            val req = if (s.startsWith("{")) JSONObject(s) else null
-            val kind = req?.keys()?.next() ?: s.trim('"')
-            replies.optJSONObject(kind)?.let { r ->
-                val rk = r.keys().next()
-                val body = JSONObject(r.getJSONObject(rk).toString())
-                req?.optJSONObject(kind)?.opt("id")?.let { body.put("id", it) }
-                // a diff answers for whatever file was asked
-                if (kind == "GitDiff") req!!.getJSONObject(kind).getString("path").let { p -> body.put("path", p); body.optJSONObject("diff")?.put("path", p) }
-                android.os.Handler(Looper.getMainLooper()).post { Link.feed(JSONObject().put(rk, body).toString()) }
-            }
-        }
-    }
+    @Before fun feed() = loadFixtures()
 
     @Composable private fun Themed(content: @Composable () -> Unit) =
         MaterialTheme(colorScheme = darkColorScheme(background = H.BG, surface = H.PANEL, primary = H.ACCENT, onSurface = H.FG)) {
