@@ -49,6 +49,8 @@ use tokio::task::JoinHandle;
 
 /// Minimum gap between frames to one client for one session (~60 fps cap).
 const FRAME_GAP: Duration = Duration::from_millis(16);
+/// Wait this long after a change before snapshotting, so one write burst is one frame.
+const GATHER: Duration = Duration::from_millis(1);
 
 #[derive(Default)]
 pub struct Hub {
@@ -1787,6 +1789,7 @@ async fn stream_frames(
     let mut last_title = String::new();
     let mut last_size = (0u16, 0u16);
     let mut last_flags = (u32::MAX, u32::MAX, false, false);
+    let mut last_sent = std::time::Instant::now() - FRAME_GAP;
     let mut offset = 0u32;
     let mut last_history = s.history();
     loop {
@@ -1832,6 +1835,7 @@ async fn stream_frames(
             if tx.send(ServerMsg::Frame(frame)).await.is_err() {
                 return;
             }
+            last_sent = std::time::Instant::now();
             last = snap.lines;
             last_cursor = snap.cursor;
             last_title = title;
@@ -1850,7 +1854,11 @@ async fn stream_frames(
                 continue;
             }
         }
-        tokio::time::sleep(FRAME_GAP).await;
+        // Leading edge: the first change after a quiet spell (a keystroke's
+        // echo) goes out after a 1 ms gather; only a busy stream is held to
+        // the frame cap. (A fixed 16 ms sleep here cost every echo 16 ms.)
+        let since = last_sent.elapsed();
+        tokio::time::sleep(FRAME_GAP.saturating_sub(since).max(GATHER)).await;
     }
 }
 
