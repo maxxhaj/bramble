@@ -143,6 +143,9 @@ async fn link(
     name: String,
     mut rx: tmpsc::UnboundedReceiver<ClientMsg>,
 ) -> Result<()> {
+    fn force_relay() -> bool {
+        std::env::var("BRAMBLE_FORCE_RELAY").is_ok_and(|v| v == "1")
+    }
     // One endpoint for the life of the app: a fresh one re-does relay discovery and
     // loses the direct paths the old one already found (slow reconnects on the phone).
     // The server's own relay (saved from its Addrs) goes first in our relay map, so a phone
@@ -157,8 +160,14 @@ async fn link(
             let mut b = iroh::Endpoint::builder(iroh::endpoint::presets::N0).secret_key(key);
             if let Some(u) = &own_relay {
                 let map = iroh::RelayMap::from(u.clone());
-                map.extend(&iroh::defaults::prod::default_relay_map());
+                // BRAMBLE_FORCE_RELAY=1: only our own relay, no n0 fallback, no UDP (measure the relay)
+                if !force_relay() {
+                    map.extend(&iroh::defaults::prod::default_relay_map());
+                }
                 b = b.relay_mode(iroh::RelayMode::Custom(map));
+            }
+            if force_relay() {
+                b = b.clear_ip_transports();
             }
             b.bind().await.context("bind endpoint")?
         }
@@ -177,6 +186,8 @@ async fn link(
                     let l = l.trim();
                     if l.starts_with("http") {
                         l.parse().ok().map(iroh::TransportAddr::Relay)
+                    } else if force_relay() {
+                        None
                     } else {
                         l.parse().ok().map(iroh::TransportAddr::Ip)
                     }
