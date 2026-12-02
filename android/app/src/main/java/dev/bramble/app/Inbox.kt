@@ -79,7 +79,7 @@ fun PushPanel() {
     var done by remember { mutableStateOf(Push.prefs(ctx).getBoolean("done", false)) }
     val endpoint = Push.prefs(ctx).getString("endpoint", "") ?: ""
     Panel(title = "phone push", sub = if (!on) "off" else if (endpoint.isEmpty()) "waiting for the distributor" else endpoint.substringAfter("://").substringBefore('/')) {
-        T("needs a UnifiedPush distributor app (ntfy). messages are encrypted end to end; answer agents from the notification", H.FAINT, 11.sp)
+        T("needs a UnifiedPush distributor app (ntfy). messages are encrypted end to end; answer agents from the notification", H.FAINT, 11.sp, maxLines = 3)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Key(if (on) "push: on" else "push: off", primary = on, icon = "zap", enabled = Link.serverVersion >= 30 || on, why = "this vm needs bramble v30+") {
                 if (on) { Push.disable(ctx); on = false }

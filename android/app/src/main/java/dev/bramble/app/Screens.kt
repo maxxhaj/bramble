@@ -790,6 +790,7 @@ fun SettingsScreen() {
         }
         AccountsPanel()
         PushPanel()
+        DevicesPanel()
         Panel(title = "other devices") {
             T("offer to continue what another device (the Mac) had open", H.FAINT, 11.sp)
             Key(if (WS.restoreOn) "continue banner: on" else "continue banner: off", primary = WS.restoreOn, needsVm = false) {
