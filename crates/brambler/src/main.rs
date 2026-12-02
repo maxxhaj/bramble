@@ -18,6 +18,7 @@ mod lsp;
 mod pair;
 mod palette;
 mod predict;
+mod replay;
 mod review;
 mod pr;
 mod radial;
@@ -134,6 +135,7 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    rp: replay::Replay,
     since_asked: bool,
     ctl: control::Control,
     act: activity::Activity,
@@ -414,6 +416,7 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            rp: replay::Replay::new(),
             since_asked: false,
             ctl: control::Control::new(window, cx),
             act: activity::Activity::new(window, cx),
@@ -567,6 +570,10 @@ impl Brambler {
         // --control[=devices|audit] opens the control card (used to check screens)
         if let Some(a) = std::env::args().find(|a| a.starts_with("--control")) {
             s.open_control(if a.contains("devices") { control::Tab::Devices } else if a.contains("audit") { control::Tab::Audit } else { control::Tab::Rules });
+        }
+        // --replay opens the replay card (used to check screens)
+        if std::env::args().any(|a| a == "--replay") {
+            s.open_replay();
         }
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {
@@ -779,6 +786,10 @@ impl Brambler {
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
                 ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
                 ServerMsg::Bye { .. } => self.restarting = true,
+                ServerMsg::Recordings(v) => self.on_recordings(v),
+                ServerMsg::ReplayStart { stream, cols, rows, .. } => self.on_replay_start(stream, cols, rows),
+                ServerMsg::ReplayFrame { stream, t_ms, data } => self.on_replay_frame(stream, t_ms, data),
+                ServerMsg::ReplayEnd { stream } => self.on_replay_end(stream),
                 ServerMsg::Since { ts, items } => self.on_since(ts, items),
                 ServerMsg::Policy(p) => self.on_policy(p),
                 ServerMsg::RuleSuggestions { scope, rules } => {
@@ -1102,6 +1113,16 @@ impl Brambler {
                 cx.notify();
             }
             cx.stop_propagation();
+            return;
+        }
+        if self.rp.open {
+            match ev.keystroke.key.as_str() {
+                "escape" => self.replay_close(),
+                "space" => self.rp.playing = !self.rp.playing,
+                _ => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.ctl.open {

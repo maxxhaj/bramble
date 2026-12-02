@@ -713,6 +713,9 @@ impl Brambler {
                         app.prefetch_history();
                         app.stamp_seen();
                     }
+                    if app.replay_tick() {
+                        cx.notify();
+                    }
                     // good news fades by itself; errors stay until clicked
                     if app.notice.as_ref().map_or(false, |n| !n.0) && app.notice_at.elapsed().as_secs() >= 5 {
                         app.notice = None;
