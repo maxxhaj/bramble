@@ -67,7 +67,7 @@ pub fn set_label(id: &str, label: &str) -> Result<String> {
     Ok(format!("renamed {id}"))
 }
 
-fn ids() -> Vec<String> {
+pub(crate) fn ids() -> Vec<String> {
     let mut v = vec!["default".to_string()];
     if let Ok(rd) = std::fs::read_dir(home()) {
         let mut extra: Vec<String> = rd
@@ -85,7 +85,7 @@ fn ids() -> Vec<String> {
     v
 }
 
-fn tmux(args: &[&str]) -> Option<String> {
+pub(crate) fn tmux(args: &[&str]) -> Option<String> {
     let out = Command::new("tmux").args(args).env_remove("TMUX").output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -139,15 +139,15 @@ fn id_of_dir(d: &str) -> String {
     }
 }
 
-struct Live {
-    tmux: String,
-    pid: u32,
-    account: String,
-    cwd: String,
+pub(crate) struct Live {
+    pub tmux: String,
+    pub pid: u32,
+    pub account: String,
+    pub cwd: String,
 }
 
 /// Every tmux session running claude, with the slot it uses.
-fn live() -> Vec<Live> {
+pub(crate) fn live() -> Vec<Live> {
     let Some(out) = tmux(&["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{pane_current_path}"]) else {
         return vec![];
     };
@@ -168,7 +168,7 @@ fn live() -> Vec<Live> {
     v
 }
 
-fn limited(tmux_name: &str) -> bool {
+pub(crate) fn limited(tmux_name: &str) -> bool {
     tmux(&["capture-pane", "-p", "-J", "-t", &format!("={tmux_name}"), "-S", "-15"])
         .map(|t| crate::agents::is_limit_text(&t))
         .unwrap_or(false)
@@ -231,7 +231,7 @@ pub fn remove(id: &str) -> Result<String> {
     Ok(format!("removed {id} (kept as {})", to.display()))
 }
 
-fn env_for(id: &str) -> Vec<(String, String)> {
+pub(crate) fn env_for(id: &str) -> Vec<(String, String)> {
     if id.is_empty() || id == "default" {
         vec![]
     } else {
@@ -303,11 +303,11 @@ fn find_url(t: &str) -> Option<String> {
 }
 
 /// Claude's project folder name for a cwd: every non-alphanumeric char → '-'.
-fn slug(cwd: &str) -> String {
+pub(crate) fn slug(cwd: &str) -> String {
     cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-fn newest_jsonl(d: &Path) -> Option<(String, PathBuf)> {
+pub(crate) fn newest_jsonl(d: &Path) -> Option<(String, PathBuf)> {
     std::fs::read_dir(d)
         .ok()?
         .flatten()

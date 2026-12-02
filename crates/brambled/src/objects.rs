@@ -110,6 +110,14 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
                 for n in crate::power::notifications(&prev, &t) {
                     let _ = events.send(n);
                 }
+                {
+                    // inbox + checkpoints capture panes / run git: off the loop
+                    let (p2, t2) = (prev.clone(), t.clone());
+                    tokio::task::spawn_blocking(move || {
+                        crate::checkpoints::on_change(&p2, &t2);
+                        crate::inbox::on_change(&p2, &t2);
+                    });
+                }
                 let _ = events.send(ServerMsg::Tmux(t));
             }
         }
