@@ -44,10 +44,8 @@ pub fn valid_id(s: &str) -> bool {
 impl Brambler {
     pub(crate) fn open_accounts(&mut self) {
         self.accts.open = true;
-        if !self.accts.watching {
-            self.accts.watching = true;
-            self.send(ClientMsg::WatchAccounts(true));
-        }
+        self.accts.watching = true;
+        self.send(ClientMsg::WatchAccounts(true)); // subscriptions end with each connection, so ask every time
     }
 
     pub(crate) fn on_accounts(&mut self, list: Vec<AccountInfo>) {
