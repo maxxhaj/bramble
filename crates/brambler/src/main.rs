@@ -789,6 +789,7 @@ impl Brambler {
                 ServerMsg::Recordings(v) => self.on_recordings(v),
                 ServerMsg::ReplayStart { stream, cols, rows, .. } => self.on_replay_start(stream, cols, rows),
                 ServerMsg::ReplayFrame { stream, t_ms, data } => self.on_replay_frame(stream, t_ms, data),
+                ServerMsg::ReplayResize { stream, t_ms, cols, rows } => self.on_replay_resize(stream, t_ms, cols, rows),
                 ServerMsg::ReplayEnd { stream } => self.on_replay_end(stream),
                 ServerMsg::Since { ts, items } => self.on_since(ts, items),
                 ServerMsg::Policy(p) => self.on_policy(p),

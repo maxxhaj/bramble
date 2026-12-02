@@ -19,6 +19,9 @@ pub struct Replay {
     size: (u16, u16),
     parser: Option<vt100::Parser>,
     fed: usize,
+    /// pane size changes during the recording: (t_ms, rows, cols)
+    resizes: Vec<(u32, u16, u16)>,
+    rfed: usize,
     pub pos: u32,
     pub playing: bool,
     pub speed: f32,
@@ -28,7 +31,7 @@ pub struct Replay {
 
 impl Replay {
     pub fn new() -> Self {
-        Self { open: false, recs: vec![], pick: None, stream: None, frames: vec![], loaded: false, size: (24, 80), parser: None, fed: 0, pos: 0, playing: false, speed: 4.0, frac: 0.0, note: None }
+        Self { open: false, recs: vec![], pick: None, stream: None, frames: vec![], loaded: false, size: (24, 80), parser: None, fed: 0, resizes: vec![], rfed: 0, pos: 0, playing: false, speed: 4.0, frac: 0.0, note: None }
     }
 
     fn total(&self) -> u32 {
@@ -42,9 +45,16 @@ impl Replay {
         if self.parser.is_none() || rewind {
             self.parser = Some(vt100::Parser::new(rows, cols, 0));
             self.fed = 0;
+            self.rfed = 0;
         }
         let p = self.parser.as_mut().unwrap();
         while self.fed < self.frames.len() && self.frames[self.fed].0 <= self.pos {
+            // a resize recorded before this frame applies first
+            while self.rfed < self.resizes.len() && self.resizes[self.rfed].0 <= self.frames[self.fed].0 {
+                let (_, r, c) = self.resizes[self.rfed];
+                p.set_size(r.max(1), c.max(1));
+                self.rfed += 1;
+            }
             p.process(&self.frames[self.fed].1);
             self.fed += 1;
         }
@@ -101,6 +111,7 @@ impl Brambler {
         }
         self.rp.pick = Some(tmux.clone());
         self.rp.frames.clear();
+        self.rp.resizes.clear();
         self.rp.loaded = false;
         self.rp.parser = None;
         self.rp.fed = 0;
@@ -115,6 +126,12 @@ impl Brambler {
         if self.rp.pick.is_some() && self.rp.stream.is_none() {
             self.rp.stream = Some(stream);
             self.rp.size = (rows.max(1), cols.max(1));
+        }
+    }
+
+    pub(crate) fn on_replay_resize(&mut self, stream: u32, t_ms: u32, cols: u16, rows: u16) {
+        if self.rp.stream == Some(stream) {
+            self.rp.resizes.push((t_ms, rows, cols));
         }
     }
 
