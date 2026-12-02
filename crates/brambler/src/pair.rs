@@ -100,6 +100,29 @@ impl Brambler {
                         .children(qr)
                         .child(div().text_size(px(12.)).text_color(rgb(if live || p.link.is_empty() { MUTED } else { RED })).child(status))
                         .child(div().max_w(px(280.)).text_size(px(10.)).text_color(rgb(FAINT)).child(p.link.clone()))
+                        .child(
+                            div()
+                                .id("pair-copy")
+                                .px(px(12.))
+                                .py(px(6.))
+                                .border_1()
+                                .border_color(rgb(LINE))
+                                .rounded(px(5.))
+                                .text_size(px(12.))
+                                .text_color(rgb(FG))
+                                .cursor_pointer()
+                                .hover(|d| d.border_color(rgb(crate::view::ACCENT)))
+                                .child("copy link")
+                                .on_click({
+                                    let link = p.link.clone();
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                                        this.say(false, "pairing link copied".into());
+                                        cx.notify();
+                                    })
+                                }),
+                        )
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
                 ),
         )
