@@ -49,7 +49,7 @@ impl Activity {
     }
 }
 
-fn now() -> i64 {
+pub fn now_s() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -171,7 +171,7 @@ impl Brambler {
             return None;
         }
         let a = &self.act;
-        let t_now = now();
+        let t_now = now_s();
         let btn = |id: String, text: String, hot: bool| {
             div()
                 .id(ElementId::Name(id.into()))
