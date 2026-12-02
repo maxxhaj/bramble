@@ -269,6 +269,7 @@ fun Ports() {
 
 /** Tunnel a VM port and show it in the in-app browser or the phone's own. */
 fun openPort(port: Int, title: String, inApp: Boolean, ctx: android.content.Context) {
+    Link.say("opening :$port…")
     thread {
         val p = Link.forward(port)
         android.os.Handler(android.os.Looper.getMainLooper()).post {

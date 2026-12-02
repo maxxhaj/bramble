@@ -178,6 +178,7 @@ fun Row1(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .semantics { this.selected = selected }
             .background(if (selected) H.ACCENT.copy(alpha = .12f) else Color.Transparent)
             .then(if (onClick != null || onLong != null) Modifier.combinedClickable(onLongClick = onLong) { onClick?.invoke() } else Modifier)
             .padding(horizontal = 14.dp, vertical = 8.dp),

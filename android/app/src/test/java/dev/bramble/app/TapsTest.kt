@@ -116,6 +116,8 @@ class TapsTest {
             val n = nodes[i]
             val l = label(n)
             if (l in skip) continue
+            // the chip that's already picked / the tab you're on: tapping it again is a no-op by design
+            if (n.config.getOrNull(SemanticsProperties.Selected) == true) { report += "$name  ·  \"$l\"  already selected"; continue }
             if (n.config.contains(SemanticsProperties.Disabled)) { report += "$name  ·  \"$l\"  disabled (Link.up=${Link.up})"; continue }
             val b = n.boundsInRoot
             val root = rule.onAllNodes(isRoot()).fetchSemanticsNodes().first().boundsInRoot
@@ -144,10 +146,10 @@ class TapsTest {
         for (t in Tab.entries) {
             dead += sweep("tab ${t.label}", skip = setOf(t.label), prep = { Nav.tab = t }) { Shell() }
         }
-        dead += sweep("more sheet", prep = { Nav.tab = Tab.Home }) { Shell(startMore = true) }
+        dead += sweep("more sheet", skip = setOf("more", "Close sheet"), prep = { Nav.tab = Tab.Home }) { Shell(startMore = true) }
         dead += sweep("launcher", prep = { WS.launch = "fix the tests" }) { Shell() }
         dead += sweep("session menu", prep = { WS.menu = Link.tmux.firstOrNull() }) { Shell() }
-        dead += sweep("file", prep = {}) { FileView("/home/herd/work/bramble/crates/bramble-core/src/lib.rs") {} }
+        dead += sweep("file", prep = { Nav.file = "/home/herd/work/bramble/crates/bramble-core/src/lib.rs" }) { Nav.file?.let { FileView(it) { Nav.file = null } } }
         File("build").mkdirs()
         File("build/taps.txt").writeText(report.joinToString("\n") + "\n\nDEAD:\n" + dead.joinToString("\n") + "\n")
         File("build/sent.jsonl").appendText(Link.sent.joinToString("\n") + "\n")

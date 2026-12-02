@@ -591,7 +591,7 @@ fun LogsScreen() {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (s in listOf("unit:brambled.service", "unit:herd-serve.service", "system:ssh.service", "~/.local/state/bramble/brambled.log"))
-                Key(s.substringAfter(':').substringAfterLast('/')) { LogsState.source = s }
+                Key(s.substringAfter(':').substringAfterLast('/'), primary = LogsState.source == s) { LogsState.source = s }
         }
         Spacer(Modifier.height(8.dp))
         val text = id?.let { Link.streams[it] } ?: ""
