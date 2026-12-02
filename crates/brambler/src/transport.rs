@@ -130,6 +130,9 @@ struct Quic {
     server: Option<iroh::EndpointId>,
     /// Set once QUIC failed to set up; ssh is used until the app restarts.
     off: bool,
+    /// QUIC reached the VM directly last time: worth trying first. Otherwise ssh goes first (no waiting
+    /// for a UDP path that is blocked) and QUIC is probed in the background.
+    direct_ok: bool,
 }
 
 fn cfg_dir() -> std::path::PathBuf {
@@ -221,7 +224,7 @@ async fn connect(
     backoff: &mut Duration,
     quic: &mut Quic,
 ) -> anyhow::Result<()> {
-    if host != "local" && !quic.off && std::env::var("BRAMBLE_NO_QUIC").is_err() {
+    if host != "local" && !quic.off && quic.direct_ok && std::env::var("BRAMBLE_NO_QUIC").is_err() {
         match quic.ready(host).await {
             Err(e) => {
                 eprintln!("[brambler] quic setup failed, using ssh (will retry): {e:#}");
@@ -229,8 +232,9 @@ async fn connect(
             }
             Ok(()) => {
                 let (ep, server) = (quic.ep.clone().unwrap(), quic.server.unwrap());
-                match tokio::time::timeout(Duration::from_secs(12), ep.connect(server, bramble_proto::ALPN)).await {
+                match tokio::time::timeout(Duration::from_secs(4), ep.connect(server, bramble_proto::ALPN)).await {
                     Ok(Ok(conn)) if direct(&conn).await => {
+                        quic.direct_ok = true;
                         let (send, recv) = conn.open_bi().await?;
                         let _ = ui.unbounded_send(Event::Via("quic"));
                         // conn stays alive for this scope; migration keeps it across networks
@@ -241,10 +245,11 @@ async fn connect(
                     // ponytail: through the n0 relay (Frankfurt) every key costs ~300 ms from India: ssh is faster
                     Ok(Ok(conn)) => {
                         eprintln!("[brambler] quic only reaches the VM through a relay, using ssh (open UDP to the VM or join the tailnet)");
+                        quic.direct_ok = false;
                         drop(conn);
                     }
-                    Ok(Err(e)) => eprintln!("[brambler] quic connect failed, trying ssh: {e:#}"),
-                    Err(_) => eprintln!("[brambler] quic connect timed out, trying ssh"),
+                    Ok(Err(e)) => { quic.direct_ok = false; eprintln!("[brambler] quic connect failed, trying ssh: {e:#}") }
+                    Err(_) => { quic.direct_ok = false; eprintln!("[brambler] quic connect timed out, trying ssh") }
                 }
             }
         }
@@ -271,10 +276,13 @@ async fn connect(
         let w = child.stdin.take().unwrap();
         let r = child.stdout.take().unwrap();
         // on ssh: keep trying QUIC and move over as soon as it can go direct
+        if !quic.off && std::env::var("BRAMBLE_NO_QUIC").is_err() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), quic.ready(host)).await; // endpoint + id, no network wait
+        }
         let better = quic_ready(quic.ep.clone(), quic.server);
         tokio::select! {
             r = run(r, w, ui, rx, backoff) => r,
-            _ = better => { eprintln!("[brambler] quic is direct now, switching from ssh"); Ok(()) }
+            _ = better => { quic.direct_ok = true; eprintln!("[brambler] quic is direct now, switching from ssh"); Ok(()) }
         }
     }
 }

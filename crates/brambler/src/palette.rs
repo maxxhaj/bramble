@@ -20,6 +20,7 @@ pub struct Palette {
 #[derive(Clone)]
 pub enum Act {
     Home,
+    Accounts,
     Pair,
     Live,
     Mode(Mode),
@@ -95,6 +96,7 @@ impl Brambler {
             ("braces", "API tester".into(), "requests from the VM".into(), Act::Client(crate::client::Tab::Http)),
             ("braces", "Database".into(), "sqlite and postgres on the VM".into(), Act::Client(crate::client::Tab::Sql)),
             ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
+            ("users", "Accounts".into(), "Claude logins: switch, add, move a session".into(), Act::Accounts),
             ("smartphone", "Pair phone".into(), "show a QR for the Android app".into(), Act::Pair),
             ("git-branch", "Pull requests".into(), "review, approve, merge".into(), Act::Prs),
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
@@ -186,6 +188,7 @@ impl Brambler {
             Act::Logs => self.open_logs("system:".into()),
             Act::Prs => self.open_prs(),
             Act::Pair => self.open_pair(),
+            Act::Accounts => self.open_accounts(),
             Act::Task(label, command, cwd) => self.run_task(label, command, cwd),
             Act::Client(t) => {
                 self.client.tab = t;

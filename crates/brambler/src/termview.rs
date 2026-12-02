@@ -669,7 +669,7 @@ impl Brambler {
             root = root.child(
                 div()
                     .absolute()
-                    .left(px(x))
+                    .left(px(x - self.side_w()))
                     .top(px(y - oy))
                     .w(px(w))
                     .h(px(h))
@@ -686,7 +686,7 @@ impl Brambler {
                     div()
                         .id(ElementId::Name(format!("live{id}").into()))
                         .absolute()
-                        .left(px(x + w - 128.))
+                        .left(px(x - self.side_w() + w - 128.))
                         .top(px(y - oy + h - 36.))
                         .h(px(24.))
                         .px(px(10.))

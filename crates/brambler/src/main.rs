@@ -2,6 +2,7 @@
 //! (brambled); this app draws the runs and tasks it is sent, natively, and
 //! sends your words and decisions back.
 
+mod accounts;
 mod apps;
 mod boot;
 mod brand;
@@ -129,6 +130,7 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    accts: accounts::Accounts,
     /// language server for the file open in the editor, and the last id we gave one
     lsp: Option<lsp::Client>,
     lsp_n: u32,
@@ -404,6 +406,7 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            accts: accounts::Accounts::new(window, cx),
             lsp: None,
             lsp_n: 0,
             restarting: false,
@@ -523,6 +526,10 @@ impl Brambler {
         if let Some(k) = std::env::args().find_map(|a| a.strip_prefix("--radial=").map(String::from)) {
             s.mouse = (700.0, 420.0);
             s.open_radial(if k == "go" { radial::Kind::Go } else { radial::Kind::Start });
+        }
+        // --accounts opens the accounts card (used to check screens)
+        if std::env::args().any(|a| a == "--accounts") {
+            s.open_accounts();
         }
         // --pair shows the pairing card with a sample link (no server needed)
         if std::env::args().any(|a| a == "--pair") {
@@ -724,6 +731,9 @@ impl Brambler {
                 ServerMsg::ProjectTasks { items, .. } => self.ptasks = items,
                 ServerMsg::PairLink { link, expires } => self.on_pair_link(link, expires),
                 ServerMsg::Bye { .. } => self.restarting = true,
+                ServerMsg::AccountList(l) => self.on_accounts(l),
+                ServerMsg::AccountLoginUrl { id, url, tmux } => self.on_account_login_url(id, url, tmux),
+                ServerMsg::AccountDone { ok, msg } => self.on_account_done(ok, msg),
                 ServerMsg::LspOut { id, data } => self.on_lsp_out(id, &data, cx),
                 ServerMsg::LspExit { id, stderr_tail, .. } => {
                     if self.lsp.as_ref().map_or(false, |c| c.id() == id) {
@@ -1031,6 +1041,14 @@ impl Brambler {
                 cx.notify();
             }
             cx.stop_propagation();
+            return;
+        }
+        if self.accts.open {
+            if ev.keystroke.key == "escape" {
+                self.accts.open = false;
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.pair.is_some() {
