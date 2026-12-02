@@ -60,15 +60,18 @@ class TermView(ctx: Context) : View(ctx) {
 
     private val sp = resources.displayMetrics.scaledDensity
 
-    /** Biggest font that still leaves 40 columns across, so Claude Code's layout never collapses. */
+    private val fontChosen = prefs.contains("font")
+
+    /** Biggest font that still leaves 56 columns across, so Claude Code's boxes and tables never wrap or clip. */
     private fun maxFont(w: Int = width): Float {
         val perPx = cw / fontPx
-        val by40 = if (w > 0) w / (40f * perPx) else Float.MAX_VALUE
-        return maxOf(6f * sp, minOf(28f * sp, by40))
+        val by56 = if (w > 0) w / (56f * perPx) else Float.MAX_VALUE
+        return maxOf(6f * sp, minOf(28f * sp, by56))
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        // rotation, fold, keyboard: keep 40+ columns, then tell the session our new size
+        // first run: pick the font that gives ~64 columns; later (rotation, fold): never fewer than 56
+        if (!fontChosen && w > 0) { fontPx = (w / (64f * cw / fontPx)).coerceIn(6f * sp, 14f * sp); measureFont() }
         if (fontPx > maxFont(w)) { fontPx = maxFont(w); measureFont() }
         sendSize()
     }
