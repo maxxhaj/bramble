@@ -548,13 +548,15 @@ impl Brambler {
         if let Some(a) = std::env::args().find(|a| a.starts_with("--activity")) {
             use bramble_proto::{AccountUsage, InboxItem, InboxKind, SessionUsage, Tokens, UsageReport};
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            if !a.contains("live") {
             s.act.inbox = vec![
                 InboxItem { id: 2, ts: t - 120, kind: InboxKind::NeedsYou, title: "herd-vm asks to run a command".into(), body: "Bash(cargo test --release)\n\nDo you want to proceed?\n1. Yes\n2. Yes, and don't ask again\n3. No".into(), tmux: Some("herd-vm-claude".into()), cwd: "/home/herd/work/herd-vm".into(), options: vec!["1. Yes".into(), "2. Yes, and don't ask again".into(), "3. No".into()] },
                 InboxItem { id: 1, ts: t - 3600, kind: InboxKind::Done, title: "swan finished".into(), body: "All 14 tests pass.".into(), tmux: Some("swan-brownie".into()), cwd: "/home/herd/work/swan".into(), options: vec![] },
             ];
             let tk = |n: u64| Tokens { input: n, output: n / 8, cache_read: n * 20, cache_write: n / 3 };
             s.act.usage = Some(UsageReport { ts: t, accounts: vec![AccountUsage { id: "default".into(), w5h: tk(900_000), d7: tk(7_000_000), usd_5h: 31.4, usd_7d: 212.8, window_ends: Some(t + 5400), limited_until: None }, AccountUsage { id: "work".into(), w5h: tk(120_000), d7: tk(900_000), usd_5h: 4.1, usd_7d: 33.0, window_ends: None, limited_until: Some(t + 1800) }], sessions: vec![SessionUsage { name: "herd-vm-claude".into(), account: "default".into(), cwd: "/home/herd/work/herd-vm".into(), model: "opus".into(), total: tk(2_000_000), w5h: tk(500_000), usd: 88.2, context: 142_000, last: t - 30 }, SessionUsage { name: "swan-brownie".into(), account: "work".into(), cwd: "/home/herd/work/swan".into(), model: "sonnet".into(), total: tk(300_000), w5h: tk(50_000), usd: 6.9, context: 41_000, last: t - 3600 }] });
-            s.open_activity(if a.ends_with("usage") { activity::Tab::Usage } else if a.ends_with("rewind") { activity::Tab::Rewind } else { activity::Tab::Inbox });
+            }
+            s.open_activity(if a.contains("usage") { activity::Tab::Usage } else if a.contains("rewind") { activity::Tab::Rewind } else { activity::Tab::Inbox });
         }
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {

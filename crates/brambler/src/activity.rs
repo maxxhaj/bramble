@@ -64,6 +64,16 @@ pub fn age(ts: i64, now: i64) -> String {
     }
 }
 
+/// "1h 20m", "45m", "30s": a duration in seconds.
+pub fn dur(s: i64) -> String {
+    let s = s.max(0);
+    match s {
+        0..=59 => format!("{s}s"),
+        60..=3599 => format!("{}m", s / 60),
+        _ => format!("{}h {}m", s / 3600, (s % 3600) / 60),
+    }
+}
+
 /// "12.3k", "1.4M".
 pub fn short(n: u64) -> String {
     match n {
@@ -313,8 +323,8 @@ impl Brambler {
         let bar = |frac: f32, c: u32| div().h(px(4.)).w_full().bg(rgb(LINE)).child(div().h_full().w(relative(frac.clamp(0.0, 1.0))).bg(rgb(c)));
         col = col.child(div().text_size(px(10.)).text_color(rgb(FAINT)).child("ACCOUNTS (cost is API list price, not your subscription bill)"));
         for acc in &u.accounts {
-            let reset = acc.window_ends.map(|e| format!("window resets in {}", age(t_now - (e - t_now).max(0), t_now))).unwrap_or_default();
-            let limited = acc.limited_until.map(|l| if l > 0 { format!("limited until {}", age(t_now - (l - t_now).max(0), t_now)) } else { "limited".into() });
+            let reset = acc.window_ends.filter(|e| *e > t_now).map(|e| format!("window resets in {}", dur(e - t_now))).unwrap_or_default();
+            let limited = acc.limited_until.map(|l| if l > t_now { format!("limited, back in {}", dur(l - t_now)) } else { "limited".into() });
             col = col.child(
                 div()
                     .p(px(10.))
@@ -337,7 +347,9 @@ impl Brambler {
             );
         }
         col = col.child(div().text_size(px(10.)).text_color(rgb(FAINT)).pt(px(6.)).child("SESSIONS, LAST 7 DAYS"));
-        for s in u.sessions.iter().take(14) {
+        // transcripts with no tmux session and pennies of spend (sub-agents, one-offs) are noise
+        let hexid = |n: &str| n.len() == 8 && n.bytes().all(|b| b.is_ascii_hexdigit());
+        for s in u.sessions.iter().filter(|s| !(hexid(&s.name) && s.usd < 1.0)).take(14) {
             // bar against a 200k window: a guide for "context is filling up", not an exact limit
             let frac = s.context as f32 / 200_000.0;
             col = col.child(
@@ -421,13 +433,14 @@ impl Brambler {
 
 #[cfg(test)]
 mod tests {
-    use super::{age, option_key, short};
+    use super::{age, dur, option_key, short};
 
     #[test]
     fn small_helpers() {
         assert_eq!(age(100, 130), "now");
         assert_eq!(age(0, 7200), "2h");
         assert_eq!(short(12_340), "12.3k");
+        assert_eq!(dur(4_800), "1h 20m");
         assert_eq!(option_key("2. Yes, and don't ask again"), "2");
         assert_eq!(option_key("Yes"), "");
     }
