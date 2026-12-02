@@ -383,7 +383,7 @@ impl Brambler {
             for (j, (wt, branch, main, ss)) in per.into_iter().enumerate() {
                 let on = s.current.as_deref() == Some(wt.as_str());
                 let label = if main { format!("main · {branch}") } else { format!("{} · {branch}", wt.rsplit('/').next().unwrap_or(&wt)) };
-                let (w1, w2, w3, _b3, rp) = (wt.clone(), wt.clone(), wt.clone(), branch.clone(), path.clone());
+                let (w1, w2, w3, _b3, rp, wz) = (wt.clone(), wt.clone(), wt.clone(), branch.clone(), path.clone(), wt.clone());
                 let rm_key = format!("rmwt:{wt}");
                 let hot = armed.as_deref() == Some(rm_key.as_str());
                 let n = ss.len();
@@ -407,6 +407,11 @@ impl Brambler {
                         .child(icon(if main { "folder" } else { "git-branch" }, 11., if on { ACCENT } else { FAINT }))
                         .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(rgb(if on { FG } else { MUTED })).child(if hot { format!("remove {label}? click again") } else { label }))
                         .children((n > 0).then(|| div().flex_none().text_size(px(9.5)).text_color(rgb(FAINT)).child(n.to_string())))
+                        .child(tool(format!("sp-wz{i}-{j}"), "code", false, format!("gw{i}-{j}")).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_in_zed(&wz);
+                            cx.notify();
+                        })))
                         .child(tool(format!("sp-wa{i}-{j}"), "plus", false, format!("gw{i}-{j}")).on_click(cx.listener(move |this, _, _, cx| {
                             let i = this.repos.iter().position(|r| r.path == rp);
                             this.open_launcher(Who::Solo(Some(bramble_proto::AgentKind::Claude)), None);

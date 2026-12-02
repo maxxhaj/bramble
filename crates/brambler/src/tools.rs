@@ -90,3 +90,29 @@ impl Brambler {
         self.send(ClientMsg::NewTmux { name, cwd, cmd: vec!["bash".into(), "-lc".into(), format!("{command}; echo; echo '[done: press enter to close]'; read")] });
     }
 }
+
+/// `zed ssh://bramble/home/herd/work/x`: Zed's own remote development, language servers and all on the VM.
+pub fn zed_url(host: &str, path: &str) -> String {
+    let p = if path.starts_with("~/") { path.replacen("~", "/home/herd", 1) } else { path.to_string() };
+    format!("ssh://{host}{}{p}", if p.starts_with('/') { "" } else { "/" })
+}
+
+impl Brambler {
+    pub(crate) fn open_in_zed(&mut self, path: &str) {
+        let url = zed_url(&self.host, path);
+        let bin = "/Applications/Zed.app/Contents/MacOS/cli";
+        match std::process::Command::new(bin).arg(&url).spawn() {
+            Ok(_) => self.say(false, format!("opening {path} in Zed...")),
+            Err(e) => self.say(true, format!("Zed is not installed ({e}); get it from zed.dev")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod zed_tests {
+    #[test]
+    fn urls() {
+        assert_eq!(super::zed_url("bramble", "/home/herd/work/x"), "ssh://bramble/home/herd/work/x");
+        assert_eq!(super::zed_url("bramble", "~/work/x"), "ssh://bramble/home/herd/work/x");
+    }
+}

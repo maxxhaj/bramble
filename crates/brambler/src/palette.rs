@@ -36,6 +36,7 @@ pub enum Act {
     SendClipboard,
     Prs,
     Task(String, String, String),
+    Zed(String),
     Client(crate::client::Tab),
 }
 
@@ -96,6 +97,7 @@ impl Brambler {
             ("braces", "API tester".into(), "requests from the VM".into(), Act::Client(crate::client::Tab::Http)),
             ("braces", "Database".into(), "sqlite and postgres on the VM".into(), Act::Client(crate::client::Tab::Sql)),
             ("server-cog", "Logs".into(), "follow the system journal, a unit or a file".into(), Act::Logs),
+            ("code", "Open project in Zed".into(), "Zed on the VM (remote development): completions, debugger, agent panel".into(), Act::Zed(self.repos.get(self.repo_pick).map(|r| r.path.clone()).unwrap_or_else(|| "~".into()))),
             ("users", "Accounts".into(), "Claude logins: switch, add, move a session".into(), Act::Accounts),
             ("smartphone", "Pair phone".into(), "show a QR for the Android app".into(), Act::Pair),
             ("git-branch", "Pull requests".into(), "review, approve, merge".into(), Act::Prs),
@@ -190,6 +192,7 @@ impl Brambler {
             Act::Pair => self.open_pair(),
             Act::Accounts => self.open_accounts(),
             Act::Task(label, command, cwd) => self.run_task(label, command, cwd),
+            Act::Zed(path) => self.open_in_zed(&path),
             Act::Client(t) => {
                 self.client.tab = t;
                 self.set_mode(Mode::Client);
