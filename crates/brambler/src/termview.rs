@@ -31,6 +31,10 @@ pub struct PaneState {
     pub hist: Option<Rc<Vec<Row>>>,
     hist_scroll: UniformListScrollHandle,
     waiting_history: bool,
+    /// the answer in flight is a background prefetch, not a scroll the user asked for
+    prefetch: bool,
+    /// scrollback fetched ahead of time, so the first wheel flick opens at once
+    cache: Option<(Rc<Vec<Row>>, Instant)>,
     asked: Option<Instant>,
 }
 
@@ -161,12 +165,26 @@ impl Brambler {
     }
 
     fn query_history(&mut self, id: SessionId) {
+        self.fetch_history(id, false);
+    }
+
+    /// Keeps the focused pane's scrollback warm (called from the ticker): a scroll then never waits on the network.
+    pub(crate) fn prefetch_history(&mut self) {
+        let View::Term(id) = self.view else { return };
+        let stale = self.pstate.get(&id).map_or(true, |p| p.hist.is_none() && p.cache.as_ref().map_or(true, |(_, t)| t.elapsed().as_secs() >= 20));
+        if stale && self.conn == Conn::Online {
+            self.fetch_history(id, true);
+        }
+    }
+
+    fn fetch_history(&mut self, id: SessionId, prefetch: bool) {
         let Some(name) = self.tmux_name(id) else { return };
         let p = self.pstate.entry(id).or_default();
         if p.waiting_history {
             return;
         }
         p.waiting_history = true;
+        p.prefetch = prefetch;
         let t = quote(&format!("={name}:"));
         self.ask_vm(Ask::History(id), format!("tmux display -p -t {t} '#{{alternate_on}}'; tmux capture-pane -p -e -t {t} -S -5000"));
     }
@@ -217,13 +235,18 @@ impl Brambler {
                 p.alt = Some(alt.trim() == "1");
                 let rows = termrender::parse_ansi(rest);
                 if p.alt == Some(false) && rows.len() + 2 > visible {
-                    p.hist = Some(Rc::new(rows));
-                    p.hist_scroll = UniformListScrollHandle::new();
-                    p.hist_scroll.scroll_to_bottom();
-                    if self.view == View::Term(pane) {
-                        self.sel = None;
+                    let rows = Rc::new(rows);
+                    p.cache = Some((rows.clone(), Instant::now()));
+                    if !std::mem::take(&mut p.prefetch) {
+                        p.hist = Some(rows);
+                        p.hist_scroll = UniformListScrollHandle::new();
+                        p.hist_scroll.scroll_to_bottom();
+                        if self.view == View::Term(pane) {
+                            self.sel = None;
+                        }
                     }
                 }
+                p.prefetch = false;
             }
         }
     }
@@ -361,7 +384,18 @@ impl Brambler {
         }
         if tmux && alt != Some(true) {
             if dy > 0.5 {
-                self.query_history(id);
+                // the warm copy opens at once; only a cold pane waits on the VM
+                let warm = self.pstate.get(&id).and_then(|p| p.cache.as_ref().map(|(r, _)| r.clone()));
+                match warm {
+                    Some(rows) => {
+                        let p = self.pstate.entry(id).or_default();
+                        p.hist = Some(rows);
+                        p.hist_scroll = UniformListScrollHandle::new();
+                        p.hist_scroll.scroll_to_bottom();
+                        self.sel = None;
+                    }
+                    None => self.query_history(id),
+                }
                 cx.notify();
             }
             return;

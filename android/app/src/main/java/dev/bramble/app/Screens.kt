@@ -771,15 +771,6 @@ fun PairInfoScreen() {
 fun SettingsScreen() {
     val ctx = LocalContext.current
     Page {
-        Panel(title = "terminal") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    T("join as a viewer", H.FG, 13.sp)
-                    T("the phone doesn't shrink sessions other screens are using", H.FAINT, 10.5.sp, maxLines = 2)
-                }
-                Key(if (Link.viewOnly) "on" else "off", primary = Link.viewOnly) { Link.toggleSize(ctx) }
-            }
-        }
         Panel(title = "connection") {
             T(Link.server, H.FG, 12.sp)
             T("protocol v${Link.serverVersion}" + (Link.health?.let { "  ·  up ${uptime(it.optLong("uptime_s"))}  ·  ${it.optInt("clients")} clients" } ?: ""), H.FAINT, 10.5.sp)

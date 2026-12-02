@@ -220,7 +220,6 @@ private fun SessionActions(s: JSONObject) {
     T(s.str("cwd").replace(Regex("^/home/[^/]+"), "~") + "  ·  " + H.statusWord(s.str("status")), H.FAINT, 11.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Key("open", primary = true, icon = "square-terminal") { Link.attach(name); WS.saveLayout(name); WS.menu = null }
-        Key("view only", icon = "eye") { Link.viewOnly = true; Link.attach(name); WS.menu = null }
     }
     Label(if (team.size > 1) "message the team" else "message")
     Field(text, { text = it }, "type into ${if (team.size > 1) "a seat" else name}…", Modifier.fillMaxWidth(), singleLine = false, minHeight = 60.dp)

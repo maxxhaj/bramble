@@ -102,7 +102,8 @@ object Link {
     }
 
     fun resume(ctx: Context): Boolean {
-        viewOnly = ctx.getSharedPreferences("bramble", 0).getBoolean("fitMode", false) // new key: old installs saved viewOnly=true and got cut-off 190-col sessions
+        viewOnly = false; ctx.getSharedPreferences("bramble", 0).edit().remove("fitMode").remove("viewOnly").apply()
+        // // new key: old installs saved viewOnly=true and got cut-off 190-col sessions
         val s = ctx.getSharedPreferences("bramble", 0).getString("server", null) ?: return false
         if (started) return true
         connect(ctx, s, "")
@@ -267,8 +268,8 @@ object Link {
 
     fun attach(name: String) {
         wantOpen = name
-        if (serverVersion >= 23) msg("AttachTmuxView", JSONObject().put("name", name).put("ignore_size", viewOnly))
-        else msg("AttachTmux", JSONObject().put("name", name))
+        // the phone always sets its own size: "view only" made tmux crop a 190-column window to our 45 columns
+        msg("AttachTmux", JSONObject().put("name", name))
     }
 
     /** Re-attach the open session in the other size mode. */
