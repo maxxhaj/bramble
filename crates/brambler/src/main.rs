@@ -575,6 +575,11 @@ impl Brambler {
         if std::env::args().any(|a| a == "--replay") {
             s.open_replay();
         }
+        // --ask shows the needs-you banner on a made-up item (used to check screens)
+        if std::env::args().any(|a| a == "--ask") {
+            use bramble_proto::{InboxItem, InboxKind};
+            s.act.inbox = vec![InboxItem { id: 9, ts: 0, kind: InboxKind::NeedsYou, title: "herd-vm asks to run a command".into(), body: "Bash(cargo test --release)\n\nDo you want to proceed?\n1. Yes\n2. Yes, and don't ask again\n3. No".into(), tmux: Some("herd-vm-claude".into()), cwd: "/home/herd/work/herd-vm".into(), options: vec!["1. Yes".into(), "2. Yes, and don't ask again".into(), "3. No".into()] }];
+        }
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {
             s.open_accounts();

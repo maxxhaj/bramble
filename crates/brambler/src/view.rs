@@ -277,6 +277,9 @@ impl Brambler {
         if let Some(offer) = self.clip_toast(cx) {
             root = root.child(offer);
         }
+        if let Some(b) = self.ask_banner(cx) {
+            root = root.child(b);
+        }
         if let Some(p) = self.replay_view(cx) {
             root = root.child(p);
         }

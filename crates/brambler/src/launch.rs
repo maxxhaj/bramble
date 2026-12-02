@@ -38,6 +38,20 @@ pub struct Plan {
     split: Option<SessionId>,
     /// A new worktree to make in the folder first (its name).
     wt: Option<String>,
+    /// Team: every worker gets its own worktree, so they never edit the same files.
+    isolate: bool,
+}
+
+/// A team waiting for its workers' worktrees before it can start.
+struct TeamWait {
+    name: String,
+    repo: String,
+    lead: AgentKind,
+    workers: Vec<Option<AgentKind>>,
+    model: String,
+    /// worktree name per worker, and its path once the server made it
+    names: Vec<String>,
+    paths: Vec<Option<String>>,
 }
 
 pub struct Launch {
@@ -54,6 +68,8 @@ pub struct Launch {
     /// Splitting this pane: start beside it, and offer what already runs.
     split: Option<SessionId>,
     plan: Option<Plan>,
+    isolate: bool,
+    team_wait: Option<TeamWait>,
     error: Option<String>,
 }
 
@@ -71,6 +87,8 @@ impl Launch {
             worktrees: Vec::new(),
             split: None,
             plan: None,
+            isolate: false,
+            team_wait: None,
             error: None,
         }
     }
@@ -233,7 +251,7 @@ impl Brambler {
         };
         let prep = known.is_none().then(|| format!("{} && printf '{MARK}%s' \"$PWD\"", steps.join(" && ")));
         let prompt = l.prompt.read(cx).value().trim().to_string();
-        Ok((prep, known, Plan { who: l.who.clone(), base, model: l.model, prompt, split: l.split, wt: (l.place == Place::NewWorktree).then(|| wt.clone()) }))
+        Ok((prep, known, Plan { who: l.who.clone(), base, model: l.model, prompt, split: l.split, wt: (l.place == Place::NewWorktree).then(|| wt.clone()), isolate: l.isolate && matches!(l.who, Who::Team(..)) }))
     }
 
     fn launch_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -291,6 +309,10 @@ impl Brambler {
 
     /// The server finished a worktree add or remove.
     pub(crate) fn on_worktree_done(&mut self, ok: bool, msg: String, path: String) {
+        if self.launch.team_wait.is_some() {
+            self.team_worktree_done(ok, msg, path);
+            return;
+        }
         match self.launch.plan.take() {
             Some(plan) if plan.wt.is_some() && ok => self.start(plan, path),
             _ => self.say(!ok, msg),
@@ -338,6 +360,18 @@ impl Brambler {
                 if !plan.prompt.is_empty() {
                     self.pending_prompts.push((format!("{name}-lead"), plan.prompt));
                 }
+                if plan.isolate {
+                    // workers each get a worktree first; the team starts when all of them exist
+                    let names: Vec<String> = (1..=workers.len()).map(|i| format!("{name}-w{i}")).collect();
+                    let model = if plan.model > 0 { MODELS[plan.model].to_string() } else { String::new() };
+                    self.say(false, format!("making {} worktrees for team {name}...", names.len()));
+                    for n in &names {
+                        self.send(ClientMsg::WorktreeAdd { repo: cwd.clone(), name: n.clone(), base: String::new() });
+                    }
+                    let paths = vec![None; names.len()];
+                    self.launch.team_wait = Some(TeamWait { name, repo: cwd, lead, workers, model, names, paths });
+                    return;
+                }
                 self.say(false, format!("starting team {name} in {}...", cwd.replace("/home/herd", "~")));
                 let model = if plan.model > 0 { MODELS[plan.model].to_string() } else { String::new() };
                 let seat = |kind: Option<AgentKind>| bramble_proto::Member { kind, model: if kind.is_some() { model.clone() } else { String::new() }, cwd: String::new() };
@@ -345,6 +379,28 @@ impl Brambler {
                 self.send(ClientMsg::NewTeam2 { name, cwd, lead: seat(Some(lead)), workers: members });
             }
         }
+    }
+
+    /// One of a team's worker worktrees is ready (or failed: that worker shares the project folder).
+    fn team_worktree_done(&mut self, ok: bool, msg: String, path: String) {
+        let Some(tw) = self.launch.team_wait.as_mut() else { return };
+        let slot = tw.names.iter().position(|n| path.ends_with(&format!("/{n}"))).or_else(|| tw.paths.iter().position(|p| p.is_none()));
+        if let Some(i) = slot {
+            tw.paths[i] = Some(if ok { path } else { tw.repo.clone() });
+        }
+        if !ok {
+            self.say(true, format!("worktree failed, that worker shares the folder: {msg}"));
+        }
+        let Some(tw) = self.launch.team_wait.as_ref() else { return };
+        if tw.paths.iter().any(|p| p.is_none()) {
+            return;
+        }
+        let tw = self.launch.team_wait.take().unwrap();
+        let model = tw.model.clone();
+        let seat = |kind: Option<AgentKind>, cwd: String| bramble_proto::Member { kind, model: if kind.is_some() { model.clone() } else { String::new() }, cwd };
+        let members: Vec<_> = tw.workers.iter().zip(tw.paths.iter()).map(|(k, p)| seat(*k, p.clone().unwrap_or_default())).collect();
+        self.say(false, format!("starting team {}...", tw.name));
+        self.send(ClientMsg::NewTeam2 { name: tw.name, cwd: tw.repo, lead: seat(Some(tw.lead), String::new()), workers: members });
     }
 
     /// First messages go out once their agent has started and is waiting.
@@ -561,6 +617,11 @@ impl Brambler {
                         cx.notify();
                     })));
                 }
+                let iso = l.isolate;
+                row = row.child(div().ml(px(8.)).child(chip("ln-iso".into(), "own worktree per worker".into(), iso).on_click(cx.listener(|this, _, _, cx| {
+                    this.launch.isolate = !this.launch.isolate;
+                    cx.notify();
+                }))));
                 right = right.child(row).child(models).child(div().text_size(px(9.5)).text_color(rgb(FAINT)).child("click a worker to switch claude / agy / shell. the lead is told who its workers are."));
             }
             _ => {}

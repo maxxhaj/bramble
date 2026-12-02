@@ -32,6 +32,8 @@ pub struct Activity {
     pub pick: Option<String>,
     pub reply: Entity<InputState>,
     pub reply_to: Option<u64>,
+    /// inbox items whose banner was dismissed here
+    pub hidden: Vec<u64>,
     pub note: Option<(bool, String)>,
     armed: Option<String>,
 }
@@ -48,6 +50,7 @@ impl Activity {
             pick: None,
             reply: cx.new(|cx| InputState::new(window, cx).placeholder("reply to the agent, enter sends")),
             reply_to: None,
+            hidden: vec![],
             note: None,
             armed: None,
         }
@@ -137,7 +140,9 @@ impl Brambler {
                 self.send(ClientMsg::Since { ts: prev });
             }
         }
-        if self.act.open || !self.act.inbox.is_empty() {
+        // the inbox is always on: needs-you banners and the Mission board depend on it
+        self.send(ClientMsg::WatchInbox(true));
+        if self.act.open {
             self.activity_watch();
         }
         if self.accts.open {
@@ -188,6 +193,76 @@ impl Brambler {
             }
         })
         .detach();
+    }
+
+    /// A banner for the newest agent that needs you, with its menu options as buttons.
+    pub(crate) fn ask_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.act.open || self.palette.is_some() || self.new_menu {
+            return None;
+        }
+        let it = self.act.inbox.iter().find(|i| i.kind == InboxKind::NeedsYou && !self.act.hidden.contains(&i.id))?;
+        let id = it.id;
+        let btn = |key: String, text: String, hot: bool| {
+            div()
+                .id(ElementId::Name(key.into()))
+                .h(px(24.))
+                .px(px(9.))
+                .flex()
+                .items_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(if hot { ACCENT } else { LINE }))
+                .text_size(px(11.))
+                .text_color(rgb(if hot { FG } else { MUTED }))
+                .cursor_pointer()
+                .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
+                .child(text)
+        };
+        let mut row = div().flex().flex_wrap().gap(px(6.));
+        for o in &it.options {
+            let key = option_key(o);
+            if key.is_empty() {
+                continue;
+            }
+            row = row.child(btn(format!("ask-o-{id}-{key}"), o.chars().take(40).collect(), key == "1").on_click(cx.listener(move |this, _, _, cx| {
+                this.send(ClientMsg::InboxReply { id, text: key.clone() });
+                this.act.hidden.push(id);
+                cx.notify();
+            })));
+        }
+        let t = it.tmux.clone();
+        if t.is_some() {
+            row = row.child(btn(format!("ask-open-{id}"), "open".into(), false).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(t) = &t {
+                    this.open_tmux(t);
+                }
+                this.act.hidden.push(id);
+                cx.notify();
+            })));
+        }
+        row = row.child(btn(format!("ask-later-{id}"), "later".into(), false).on_click(cx.listener(move |this, _, _, cx| {
+            this.act.hidden.push(id);
+            cx.notify();
+        })));
+        Some(
+            div()
+                .absolute()
+                .top(px(crate::view::TOPBAR + 8.))
+                .right(px(crate::radial::RAIL + 14.))
+                .w(px(400.))
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(px(10.))
+                .bg(rgb(PANEL))
+                .border_1()
+                .border_color(rgb(RED))
+                .font_family(UI)
+                .child(div().flex().items_center().gap(px(8.)).child(div().size(px(7.)).bg(rgb(RED))).child(div().text_size(px(12.5)).text_color(rgb(FG)).truncate().child(it.title.clone())))
+                .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(MUTED)).child(it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")))
+                .child(row),
+        )
     }
 
     fn armed_act(&mut self, what: String) -> bool {
