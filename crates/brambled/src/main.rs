@@ -23,6 +23,8 @@ mod worktrees;
 mod usage;
 mod inbox;
 mod checkpoints;
+mod policy;
+mod audit;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1057,6 +1059,36 @@ where
                         Err(e) => ServerMsg::CheckpointDone { ok: false, msg: format!("{e:#}") },
                     })
                     .await?;
+                }
+                ClientMsg::GetPolicy { scope } => {
+                    let p = tokio::task::spawn_blocking(move || policy::get(&scope)).await?;
+                    tx.send(ServerMsg::Policy(p)).await?;
+                }
+                ClientMsg::SetPolicy(p) => {
+                    let r = tokio::task::spawn_blocking(move || policy::set(&p)).await?;
+                    tx.send(match r {
+                        Ok(p) => ServerMsg::Policy(p),
+                        Err(e) => ServerMsg::Error(format!("policy: {e:#}")),
+                    })
+                    .await?;
+                }
+                ClientMsg::SuggestRules { scope } => {
+                    let s2 = scope.clone();
+                    let rules = tokio::task::spawn_blocking(move || policy::suggest(&s2)).await?;
+                    tx.send(ServerMsg::RuleSuggestions { scope, rules }).await?;
+                }
+                ClientMsg::GetAudit { before, limit } => {
+                    let v = tokio::task::spawn_blocking(move || audit::read(before, limit)).await?;
+                    tx.send(ServerMsg::Audit(v)).await?;
+                }
+                ClientMsg::ListRecordings
+                | ClientMsg::Replay { .. }
+                | ClientMsg::ReplayStop { .. }
+                | ClientMsg::Since { .. }
+                | ClientMsg::ListDevices
+                | ClientMsg::SetRole { .. }
+                | ClientMsg::RevokeDevice { .. } => {
+                    tx.send(ServerMsg::Error("not on this server yet (v29 in progress)".into())).await?;
                 }
                 ClientMsg::WatchUsage(on) => {
                     if let Some(h) = usage_watch.take() {

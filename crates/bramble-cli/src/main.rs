@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use anyhow::{bail, Context, Result};
 use bramble_proto::{
     read_msg, write_msg, AgentKind, Block, ClientMsg, Member, Color, DeviceKind, Row, ServerMsg, Style,
-    TaskAction, VERSION,
+    TaskAction, VERSION, PermRule, RuleAction,
 };
 use crossterm::style::{
     self as cs, Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor,
@@ -309,6 +309,71 @@ async fn main() -> Result<()> {
                         return Ok(());
                     }
                     Some(ServerMsg::Done { what }) => { println!("{what}"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // policy [DIR] [allow|deny|ask RULE | rm RULE | auto on|off | suggest]  (v29)
+        // DIR "-" or omitted = global (~/.claude/settings.json)
+        "policy" => {
+            let mut rest: Vec<String> = args[1..].to_vec();
+            let scope = match rest.first().map(|s| s.as_str()) {
+                Some(x) if x == "-" => { rest.remove(0); String::new() }
+                Some(x) if x.starts_with('/') || x.starts_with('.') || x.starts_with('~') => {
+                    let x = rest.remove(0);
+                    std::fs::canonicalize(&x).map(|p| p.to_string_lossy().to_string()).unwrap_or(x)
+                }
+                _ => String::new(),
+            };
+            let verb = rest.first().cloned().unwrap_or_default();
+            let arg = rest.get(1..).map(|x| x.join(" ")).unwrap_or_default();
+            let first = if verb == "suggest" { ClientMsg::SuggestRules { scope: scope.clone() } } else { ClientMsg::GetPolicy { scope: scope.clone() } };
+            write_msg(&mut w, &first).await?;
+            let mut sent = false;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::RuleSuggestions { rules, .. }) => {
+                        for (r, n) in rules { println!("{n}x\t{}", r.rule); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Policy(mut p)) => {
+                        if !sent && !verb.is_empty() {
+                            match verb.as_str() {
+                                "allow" | "deny" | "ask" => {
+                                    let action = match verb.as_str() { "allow" => RuleAction::Allow, "deny" => RuleAction::Deny, _ => RuleAction::Ask };
+                                    p.rules.retain(|r| r.rule != arg);
+                                    p.rules.push(PermRule { rule: arg.clone(), action });
+                                }
+                                "rm" => p.rules.retain(|r| r.rule != arg),
+                                "auto" => p.auto_answer = arg != "off",
+                                x => bail!("policy: unknown {x}"),
+                            }
+                            write_msg(&mut w, &ClientMsg::SetPolicy(p)).await?;
+                            sent = true;
+                            continue;
+                        }
+                        println!("scope {}\tauto_answer {}", if p.scope.is_empty() { "global" } else { &p.scope }, p.auto_answer);
+                        for r in p.rules { println!("{:?}\t{}", r.action, r.rule); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // audit [N]  (v29)
+        "audit" => {
+            let n = args.get(1).and_then(|x| x.parse().ok()).unwrap_or(30);
+            write_msg(&mut w, &ClientMsg::GetAudit { before: 0, limit: n }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Audit(v)) => {
+                        for e in v { println!("{}\t{}\t{}\t{}", e.ts, if e.device.is_empty() { "server" } else { &e.device }, e.action, e.detail); }
+                        return Ok(());
+                    }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),
                     None => bail!("disconnected"),
                     _ => {}
