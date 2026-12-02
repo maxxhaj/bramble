@@ -25,6 +25,8 @@ mod inbox;
 mod checkpoints;
 mod policy;
 mod audit;
+mod rec;
+mod since;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -93,6 +95,11 @@ async fn main() -> Result<()> {
     match arg.as_str() {
         "serve" => serve().await,
         "bridge" => bridge().await,
+        // tmux pipe-pane target: `brambled rec DIR NAME` records stdin
+        "rec" => {
+            let a: Vec<String> = std::env::args().collect();
+            rec::record(std::path::Path::new(a.get(2).map(|s| s.as_str()).unwrap_or(".")), a.get(3).map(|s| s.as_str()).unwrap_or(""))
+        }
         // QUIC identity: print this server's endpoint id / list or pair devices.
         "id" => {
             println!("{}", quic::server_id()?);
@@ -240,6 +247,13 @@ async fn serve() -> Result<()> {
     let (events, _) = broadcast::channel::<ServerMsg>(1024);
     // Runs outlive brambled (own scopes): reattach to the ones still going.
     hub.runs.load(events.clone());
+    // "since you left": sample per-session cost every 5 min
+    tokio::spawn(async {
+        loop {
+            let _ = tokio::task::spawn_blocking(since::sample).await;
+            tokio::time::sleep(Duration::from_secs(300)).await;
+        }
+    });
     {
         // Task states follow their agents; diff stats follow the worktree.
         let (hub, events) = (hub.clone(), events.clone());
@@ -401,6 +415,8 @@ where
     let mut watcher: Option<JoinHandle<()>> = None;
     let mut acct_watch: Option<JoinHandle<()>> = None;
     let mut inbox_watch: Option<JoinHandle<()>> = None;
+    let mut replay_next: u32 = 0;
+    let mut replays: std::collections::HashMap<u32, std::sync::Arc<std::sync::atomic::AtomicBool>> = Default::default();
     let mut usage_watch: Option<JoinHandle<()>> = None;
     let mut net_watch: Option<JoinHandle<()>> = None;
     let mut lsps: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
@@ -1081,11 +1097,35 @@ where
                     let v = tokio::task::spawn_blocking(move || audit::read(before, limit)).await?;
                     tx.send(ServerMsg::Audit(v)).await?;
                 }
-                ClientMsg::ListRecordings
-                | ClientMsg::Replay { .. }
-                | ClientMsg::ReplayStop { .. }
-                | ClientMsg::Since { .. }
-                | ClientMsg::ListDevices
+                ClientMsg::ListRecordings => {
+                    let v = tokio::task::spawn_blocking(rec::list).await?;
+                    tx.send(ServerMsg::Recordings(v)).await?;
+                }
+                ClientMsg::Replay { tmux, from, to, speed } => {
+                    replay_next += 1;
+                    let stream = replay_next;
+                    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    replays.retain(|_, s: &mut std::sync::Arc<std::sync::atomic::AtomicBool>| std::sync::Arc::strong_count(s) > 1);
+                    replays.insert(stream, stop.clone());
+                    let t2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = rec::replay(t2.clone(), stream, tmux, from, to, speed, stop).await {
+                            let _ = t2.send(ServerMsg::Error(format!("replay: {e:#}"))).await;
+                            let _ = t2.send(ServerMsg::ReplayEnd { stream }).await;
+                        }
+                    });
+                }
+                ClientMsg::ReplayStop { stream } => {
+                    if let Some(s) = replays.remove(&stream) {
+                        s.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                ClientMsg::Since { ts } => {
+                    let t = hub.world.tmux.lock().clone();
+                    let items = tokio::task::spawn_blocking(move || since::since(ts, &t)).await?;
+                    tx.send(ServerMsg::Since { ts, items }).await?;
+                }
+                ClientMsg::ListDevices
                 | ClientMsg::SetRole { .. }
                 | ClientMsg::RevokeDevice { .. } => {
                     tx.send(ServerMsg::Error("not on this server yet (v29 in progress)".into())).await?;

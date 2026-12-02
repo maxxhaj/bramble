@@ -61,7 +61,7 @@ fn now() -> i64 {
     crate::usage::now()
 }
 
-fn screen(name: &str) -> String {
+pub(crate) fn screen(name: &str) -> String {
     crate::accounts::tmux(&["capture-pane", "-p", "-J", "-t", &format!("={name}:"), "-S", "-40"]).unwrap_or_default()
 }
 

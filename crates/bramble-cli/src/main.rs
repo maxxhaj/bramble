@@ -380,6 +380,47 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // recordings | replay TMUX [SECS_AGO [SPEED]] | since [SECS_AGO]  (v29)
+        "recordings" | "replay" | "since" => {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+            let ago = |i: usize, d: i64| args.get(i).and_then(|x| x.parse::<i64>().ok()).unwrap_or(d);
+            let m = match args[0].as_str() {
+                "recordings" => ClientMsg::ListRecordings,
+                "since" => ClientMsg::Since { ts: now - ago(1, 3600) },
+                _ => ClientMsg::Replay {
+                    tmux: args.get(1).cloned().unwrap_or_default(),
+                    from: (now - ago(2, 300)) * 1000,
+                    to: 0,
+                    speed: args.get(3).and_then(|x| x.parse().ok()).unwrap_or(0.0),
+                },
+            };
+            write_msg(&mut w, &m).await?;
+            let mut out = std::io::stdout();
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Recordings(v)) => {
+                        for x in v { println!("{}	{}s	{}KB	{}x{}", x.tmux, x.end - x.start, x.bytes / 1024, x.cols, x.rows); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Since { items, .. }) => {
+                        for i in items {
+                            println!("{}	{:?}	{} turns	{} files	${:.2}	{}", i.tmux, i.state, i.turns, i.files, i.usd, i.last_prompt);
+                            for l in i.last_lines.lines() { println!("    {l}"); }
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::ReplayFrame { data, .. }) => {
+                        use std::io::Write;
+                        out.write_all(&data)?;
+                        out.flush()?;
+                    }
+                    Some(ServerMsg::ReplayEnd { .. }) => return Ok(()),
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // checkpoints TMUX | rewind ID [code|chat|both]  (v28)
         "checkpoints" | "rewind" => {
             let a = |i: usize| args.get(i).cloned().unwrap_or_default();
