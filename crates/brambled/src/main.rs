@@ -89,6 +89,27 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
+/// What a view-only device may send: reads and watches, nothing that types,
+/// spawns, writes or changes settings.
+fn read_only(m: &ClientMsg) -> bool {
+    // variant name off the serde form: "Unit" or {"Name": ...}
+    let v = serde_json::to_value(m).unwrap_or_default();
+    let name = match &v {
+        serde_json::Value::String(s) => s.as_str(),
+        serde_json::Value::Object(o) => o.keys().next().map(|k| k.as_str()).unwrap_or(""),
+        _ => "",
+    };
+    const OK: &[&str] = &[
+        "Hello", "Subscribe", "Unsubscribe", "ListSessions", "Ping", "OpenRun", "CloseRun", "GetDiff", "Watch",
+        "GetJournal", "ListDir", "ReadFile", "GitStatus", "GitDiff", "Search", "DiskUsage", "GetTimers", "WatchNet",
+        "TmuxRead", "TeamLog", "GetAccounts", "Artifacts", "ReadChunk", "Tail", "TailStop", "Prs", "PrGet", "GetState",
+        "Worktrees", "WatchFiles", "ProjectTasks", "Blame", "AttachTmuxView", "WatchAccounts", "WatchInbox",
+        "ListCheckpoints", "WatchUsage", "GetPolicy", "SuggestRules", "ListRecordings", "Replay", "ReplayStop", "Since",
+        "ListDevices", "GetAudit", "ClipGet",
+    ];
+    OK.contains(&name)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let arg = std::env::args().nth(1).unwrap_or_default();
@@ -366,7 +387,7 @@ async fn serve() -> Result<()> {
         let (r, w) = stream.into_split();
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
-            if let Err(e) = client(hub, events, r, w).await {
+            if let Err(e) = client(hub, events, r, w, None).await {
                 eprintln!("client ended: {e:#}");
             }
         });
@@ -379,6 +400,7 @@ pub(crate) async fn client<R, W>(
     events: broadcast::Sender<ServerMsg>,
     mut r: R,
     mut w: W,
+    peer: Option<String>,
 ) -> Result<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -492,6 +514,12 @@ where
     let mut subs: HashMap<SessionId, (JoinHandle<()>, watch::Sender<u32>)> = HashMap::new();
     let result = async {
         while let Some(msg) = read_msg::<_, ClientMsg>(&mut r).await? {
+            if let Some(d) = &peer {
+                if !read_only(&msg) && quic::is_view_only(d) {
+                    tx.send(ServerMsg::Error("this device is view-only".into())).await?;
+                    continue;
+                }
+            }
             match msg {
                 ClientMsg::Hello {
                     version, device: d, ..
@@ -1125,10 +1153,30 @@ where
                     let items = tokio::task::spawn_blocking(move || since::since(ts, &t)).await?;
                     tx.send(ServerMsg::Since { ts, items }).await?;
                 }
-                ClientMsg::ListDevices
-                | ClientMsg::SetRole { .. }
-                | ClientMsg::RevokeDevice { .. } => {
-                    tx.send(ServerMsg::Error("not on this server yet (v29 in progress)".into())).await?;
+                ClientMsg::ListDevices => {
+                    let me = peer.clone().unwrap_or_default();
+                    tx.send(ServerMsg::Devices(quic::list_devices(&me))).await?;
+                }
+                ClientMsg::SetRole { id, role } => {
+                    let who = peer.as_deref().map(quic::name_of).unwrap_or_else(|| "local".into());
+                    match quic::set_role(&id, role) {
+                        Ok(()) => {
+                            audit::log_by(&who, "role", &format!("{} → {role:?}", quic::name_of(&id)));
+                            tx.send(ServerMsg::Devices(quic::list_devices(peer.as_deref().unwrap_or("")))).await?;
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
+                }
+                ClientMsg::RevokeDevice { id } => {
+                    let who = peer.as_deref().map(quic::name_of).unwrap_or_else(|| "local".into());
+                    let name = quic::name_of(&id);
+                    match quic::revoke(&id) {
+                        Ok(_) => {
+                            audit::log_by(&who, "revoke", &name);
+                            tx.send(ServerMsg::Devices(quic::list_devices(peer.as_deref().unwrap_or("")))).await?;
+                        }
+                        Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                    }
                 }
                 ClientMsg::WatchUsage(on) => {
                     if let Some(h) = usage_watch.take() {
