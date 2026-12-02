@@ -6,7 +6,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use bramble_proto::{AgentStatus, ClientMsg, Row, SessionId};
+use bramble_proto::{AgentStatus, ClientMsg, Row, Run, SessionId, Style};
 use gpui_kit::*;
 
 use crate::term::theme;
@@ -493,6 +493,7 @@ impl Brambler {
         let keep = screen.lines.len().saturating_sub((top + bot) as usize);
         let lines: Vec<(usize, Row)> = screen.lines.iter().cloned().enumerate().skip(top as usize).take(keep).collect();
         let cursor = screen.cursor.visible.then(|| (screen.cursor.row, screen.cursor.col));
+        let guess = screen.pred.view(Instant::now());
         canvas(
             |_, _, _| {},
             move |b, _, window, cx| {
@@ -500,6 +501,10 @@ impl Brambler {
                 for (n, (i, row)) in lines.iter().enumerate() {
                     let y = oy + px(n as f32 * painter.lh);
                     painter.row(row, point(ox, y), termrender::sel_on_row(sel, *i, cols), window, cx);
+                    if let Some((_, c, text)) = guess.as_ref().filter(|(r, _, _)| *r as usize == *i) {
+                        let g = Row { runs: vec![Run { text: text.clone(), style: Style { flags: Style::UNDERLINE | Style::DIM, ..Default::default() } }] };
+                        painter.row(&g, point(ox + px(*c as f32 * painter.cw), y), None, window, cx);
+                    }
                     if let Some((_, c)) = cursor.filter(|(r, _)| *r as usize == *i) {
                         let at = Bounds::new(point(ox + px(c as f32 * painter.cw), y), size(px(painter.cw), px(painter.lh)));
                         if focused {

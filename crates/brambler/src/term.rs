@@ -14,6 +14,7 @@ pub struct Screen {
     pub history: u32,
     pub alt_screen: bool,
     pub mouse: bool,
+    pub pred: crate::predict::Predictor,
 }
 
 impl Screen {
@@ -36,6 +37,7 @@ impl Screen {
         if let Some(t) = f.title {
             self.title = t;
         }
+        self.pred.frame((self.cursor.row, self.cursor.col), self.alt_screen || self.mouse);
     }
 }
 

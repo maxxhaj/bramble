@@ -15,6 +15,7 @@ mod launch;
 mod lsp;
 mod pair;
 mod palette;
+mod predict;
 mod pr;
 mod radial;
 mod restore;
@@ -1172,6 +1173,13 @@ impl Brambler {
             if let Some(data) = term::key_bytes(ev) {
                 self.leave_history(id);
                 self.sel = None;
+                if let Some(sc) = self.screens.get_mut(&id) {
+                    let one = std::str::from_utf8(&data).ok().filter(|s| s.chars().count() == 1).and_then(|s| s.chars().next());
+                    match one {
+                        Some(ch) if !ch.is_control() => sc.pred.typed(ch, (sc.cursor.row, sc.cursor.col), sc.cols, sc.alt_screen || sc.mouse, std::time::Instant::now()),
+                        _ => sc.pred.reset(),
+                    }
+                }
                 self.send(ClientMsg::Input { session: id, data });
                 cx.stop_propagation();
             }
