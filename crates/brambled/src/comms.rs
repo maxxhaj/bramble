@@ -101,7 +101,7 @@ fn wrap(m: &TeamMessage) -> String {
 }
 
 /// Paste `text` into the pane as one bracketed paste, then press Enter.
-fn deliver(target: &str, text: &str) -> Result<()> {
+pub(crate) fn deliver(target: &str, text: &str) -> Result<()> {
     let buf = format!("bramble-msg-{}", std::process::id());
     let mut c = Command::new("tmux")
         .args(["load-buffer", "-b", &buf, "-"])

@@ -263,6 +263,91 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // usage  tokens + list-price $ per account and session (v28)
+        "usage" => {
+            write_msg(&mut w, &ClientMsg::WatchUsage(true)).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Usage(u)) => {
+                        for a in &u.accounts {
+                            println!(
+                                "account {}\t5h ${:.2} ({} out)\t7d ${:.2}\twindow_ends={:?}\tlimited={:?}",
+                                a.id, a.usd_5h, a.w5h.output, a.usd_7d, a.window_ends, a.limited_until
+                            );
+                        }
+                        for s in &u.sessions {
+                            println!("{}\t{}\t{}\t${:.2}\tctx {}k\t{}", s.name, s.account, s.model, s.usd, s.context / 1000, s.cwd);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // inbox [reply ID TEXT | dismiss ID(0=all)]  (v28)
+        "inbox" => {
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let m = match a(1).as_str() {
+                "" => ClientMsg::WatchInbox(true),
+                "reply" => ClientMsg::InboxReply { id: a(2).parse()?, text: args.get(3..).map(|x| x.join(" ")).unwrap_or_default() },
+                "dismiss" => ClientMsg::InboxDismiss { id: a(2).parse()? },
+                x => bail!("inbox: unknown {x}"),
+            };
+            let dismiss = matches!(m, ClientMsg::InboxDismiss { .. });
+            write_msg(&mut w, &m).await?;
+            if dismiss {
+                write_msg(&mut w, &ClientMsg::WatchInbox(true)).await?;
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Inbox(v)) => {
+                        for i in v {
+                            println!("#{}\t{:?}\t{}\t{}\t{}", i.id, i.kind, i.title, i.tmux.unwrap_or_default(), i.options.join(" | "));
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Done { what }) => { println!("{what}"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // checkpoints TMUX | rewind ID [code|chat|both]  (v28)
+        "checkpoints" | "rewind" => {
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let m = if a(0) == "checkpoints" {
+                ClientMsg::ListCheckpoints { tmux: a(1) }
+            } else {
+                let what = a(2);
+                ClientMsg::RestoreCheckpoint {
+                    id: a(1).parse()?,
+                    code: what.is_empty() || what == "code" || what == "both",
+                    chat: what == "chat" || what == "both",
+                }
+            };
+            write_msg(&mut w, &m).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Checkpoints { list, .. }) => {
+                        for c in list {
+                            println!("#{}\t{}\t{} files\tchat={}\t{}\t{}", c.id, c.ts, c.files, c.chat, &c.snap[..c.snap.len().min(9)], c.prompt.replace('\n', " "));
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::CheckpointDone { ok, msg }) => {
+                        println!("{msg}");
+                        if !ok { bail!("failed"); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // view NAME  attach a tmux session as a size-ignored viewer (v23)
         "view" => {
             let name = args.get(1).context("view NAME")?.clone();

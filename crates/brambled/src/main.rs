@@ -20,6 +20,9 @@ mod tasks;
 mod tmux;
 mod accounts;
 mod worktrees;
+mod usage;
+mod inbox;
+mod checkpoints;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -395,6 +398,8 @@ where
     let mut device = String::from("?");
     let mut watcher: Option<JoinHandle<()>> = None;
     let mut acct_watch: Option<JoinHandle<()>> = None;
+    let mut inbox_watch: Option<JoinHandle<()>> = None;
+    let mut usage_watch: Option<JoinHandle<()>> = None;
     let mut net_watch: Option<JoinHandle<()>> = None;
     let mut lsps: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
     // v15 log tails: id -> follower task, aborted on TailStop or disconnect.
@@ -1025,6 +1030,42 @@ where
                         acct_watch = Some(tokio::spawn(watch_accounts(tx.clone())));
                     }
                 }
+                ClientMsg::WatchInbox(on) => {
+                    if let Some(h) = inbox_watch.take() {
+                        h.abort();
+                    }
+                    if on {
+                        inbox_watch = Some(tokio::spawn(watch_inbox(tx.clone())));
+                    }
+                }
+                ClientMsg::InboxReply { id, text } => {
+                    let r = tokio::task::spawn_blocking(move || inbox::reply(id, &text)).await?;
+                    tx.send(done_or_err(r)).await?;
+                }
+                ClientMsg::InboxDismiss { id } => {
+                    tokio::task::spawn_blocking(move || inbox::dismiss(id)).await?;
+                }
+                ClientMsg::ListCheckpoints { tmux: name } => {
+                    let n2 = name.clone();
+                    let list = tokio::task::spawn_blocking(move || checkpoints::list(&n2)).await?;
+                    tx.send(ServerMsg::Checkpoints { tmux: name, list }).await?;
+                }
+                ClientMsg::RestoreCheckpoint { id, code, chat } => {
+                    let r = tokio::task::spawn_blocking(move || checkpoints::restore(id, code, chat)).await?;
+                    tx.send(match r {
+                        Ok(msg) => ServerMsg::CheckpointDone { ok: true, msg },
+                        Err(e) => ServerMsg::CheckpointDone { ok: false, msg: format!("{e:#}") },
+                    })
+                    .await?;
+                }
+                ClientMsg::WatchUsage(on) => {
+                    if let Some(h) = usage_watch.take() {
+                        h.abort();
+                    }
+                    if on {
+                        usage_watch = Some(tokio::spawn(watch_usage(tx.clone())));
+                    }
+                }
                 ClientMsg::AccountAdd { id, label } => {
                     let t2 = tx.clone();
                     let r = tokio::task::spawn_blocking(move || -> Result<String> {
@@ -1415,7 +1456,7 @@ where
     if let Some(h) = watcher {
         h.abort();
     }
-    if let Some(h) = acct_watch {
+    for h in [acct_watch, inbox_watch, usage_watch].into_iter().flatten() {
         h.abort();
     }
     // Leaving gives up every terminal size this client owned.
@@ -1496,6 +1537,34 @@ async fn send_acct(tx: &mpsc::Sender<ServerMsg>, hub: &Arc<Hub>, events: &broadc
         tx.send(ServerMsg::AccountList(tokio::task::spawn_blocking(accounts::list).await?)).await?;
     }
     Ok(())
+}
+
+/// Per client: the inbox now and on every change.
+async fn watch_inbox(tx: mpsc::Sender<ServerMsg>) {
+    let mut rx = inbox::subscribe();
+    loop {
+        let v = rx.borrow_and_update().clone();
+        if tx.send(ServerMsg::Inbox(v)).await.is_err() || rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Per client: usage now and every 10 s when it changed (transcripts are
+/// read incrementally, shared cache).
+async fn watch_usage(tx: mpsc::Sender<ServerMsg>) {
+    let mut last: Option<(Vec<bramble_proto::AccountUsage>, Vec<bramble_proto::SessionUsage>)> = None;
+    loop {
+        let Ok(r) = tokio::task::spawn_blocking(usage::report).await else { return };
+        let key = (r.accounts.clone(), r.sessions.clone());
+        if last.as_ref() != Some(&key) {
+            if tx.send(ServerMsg::Usage(r)).await.is_err() {
+                return;
+            }
+            last = Some(key);
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
 }
 
 /// Per client: the account list now and whenever it changes (3 s scan).
