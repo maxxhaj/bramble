@@ -145,14 +145,23 @@ async fn link(
 ) -> Result<()> {
     // One endpoint for the life of the app: a fresh one re-does relay discovery and
     // loses the direct paths the old one already found (slow reconnects on the phone).
+    // The server's own relay (saved from its Addrs) goes first in our relay map, so a phone
+    // on a UDP-blocked network homes on the VM instead of n0's far relay.
+    let saved = std::fs::read_to_string(dir.join("addrs.txt")).unwrap_or_default();
+    let own_relay: Option<iroh::RelayUrl> =
+        saved.lines().map(str::trim).find(|l| l.starts_with("http")).and_then(|l| l.parse().ok());
     let old = core().link.lock().as_ref().map(|(e, _)| e.clone());
     let ep = match old {
         Some(e) if !e.is_closed() && e.id() == key.public() => e,
-        _ => iroh::Endpoint::builder(iroh::endpoint::presets::N0)
-            .secret_key(key)
-            .bind()
-            .await
-            .context("bind endpoint")?,
+        _ => {
+            let mut b = iroh::Endpoint::builder(iroh::endpoint::presets::N0).secret_key(key);
+            if let Some(u) = &own_relay {
+                let map = iroh::RelayMap::from(u.clone());
+                map.extend(&iroh::defaults::prod::default_relay_map());
+                b = b.relay_mode(iroh::RelayMode::Custom(map));
+            }
+            b.bind().await.context("bind endpoint")?
+        }
     };
     *core().link.lock() = Some((ep.clone(), server));
     let mut backoff = 1u64;
@@ -164,8 +173,14 @@ async fn link(
             let known: Vec<iroh::TransportAddr> = std::fs::read_to_string(dir.join("addrs.txt"))
                 .unwrap_or_default()
                 .lines()
-                .filter_map(|l| l.trim().parse().ok())
-                .map(iroh::TransportAddr::Ip)
+                .filter_map(|l| {
+                    let l = l.trim();
+                    if l.starts_with("http") {
+                        l.parse().ok().map(iroh::TransportAddr::Relay)
+                    } else {
+                        l.parse().ok().map(iroh::TransportAddr::Ip)
+                    }
+                })
                 .collect();
             let addr = iroh::EndpointAddr::from_parts(server, known);
             let t0 = std::time::Instant::now();

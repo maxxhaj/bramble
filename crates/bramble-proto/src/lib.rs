@@ -886,6 +886,8 @@ pub enum ServerMsg {
     },
     /// v27: the server's direct UDP addresses ("ip:port"), sent after Welcome so a client
     /// can dial them next time instead of waiting on relay discovery + holepunching.
+    /// An entry starting with "http" is the server's own relay: clients add it to their
+    /// relay map (it is far closer than n0's) and dial the server through it.
     Addrs(Vec<String>),
 }
 
