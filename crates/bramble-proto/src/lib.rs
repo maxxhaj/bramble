@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 27;
+pub const VERSION: u16 = 28;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -534,6 +534,34 @@ pub enum ClientMsg {
         tmux: String,
         to: String,
     },
+    // ---- v28 attention, checkpoints, usage
+    /// Subscribe to the attention feed -> `Inbox` now and on every change.
+    WatchInbox(bool),
+    /// Answer an inbox item: `text` goes to its tmux agent (a digit picks a
+    /// menu option, anything else is typed + Enter). The item is cleared.
+    InboxReply {
+        id: u64,
+        text: String,
+    },
+    /// Clear one item, or all with id 0.
+    InboxDismiss {
+        id: u64,
+    },
+    /// Checkpoints of one tmux agent session -> `Checkpoints`.
+    ListCheckpoints {
+        tmux: String,
+    },
+    /// Go back to a checkpoint. `code`: tracked files return to that moment
+    /// (the current state is checkpointed first, so this is undoable).
+    /// `chat`: claude restarts in the same pane on a copy of the conversation
+    /// cut before that prompt. -> `CheckpointDone`.
+    RestoreCheckpoint {
+        id: u64,
+        code: bool,
+        chat: bool,
+    },
+    /// Subscribe to token/cost usage -> `Usage` now and every 30 s.
+    WatchUsage(bool),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -889,6 +917,18 @@ pub enum ServerMsg {
     /// An entry starting with "http" is the server's own relay: clients add it to their
     /// relay map (it is far closer than n0's) and dial the server through it.
     Addrs(Vec<String>),
+    // ---- v28
+    /// The whole attention feed, newest first (replaces the previous one).
+    Inbox(Vec<InboxItem>),
+    Checkpoints {
+        tmux: String,
+        list: Vec<Checkpoint>,
+    },
+    CheckpointDone {
+        ok: bool,
+        msg: String,
+    },
+    Usage(UsageReport),
 }
 
 /// v26 account slot as clients see it: no secrets, no paths.
@@ -1623,4 +1663,101 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::AccountSwitch { tmux: String::new(), to: String::new() }), 85);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
+}
+
+// ---- v28 types
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxKind {
+    /// Agent is waiting on a question / permission prompt.
+    NeedsYou,
+    /// Agent went Working -> Idle.
+    Done,
+    /// Usage limit hit (body says when it resets / what was switched).
+    Limit,
+    /// A run or task failed.
+    Failed,
+    Info,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct InboxItem {
+    pub id: u64,
+    /// unix seconds
+    pub ts: i64,
+    pub kind: InboxKind,
+    pub title: String,
+    /// Last lines of the agent's screen / the message.
+    pub body: String,
+    pub tmux: Option<String>,
+    pub cwd: String,
+    /// Quick replies parsed from a menu on screen ("1. Yes", "2. No"); a
+    /// reply sends the leading number. Empty: free text only.
+    pub options: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub id: u64,
+    pub ts: i64,
+    pub tmux: String,
+    pub cwd: String,
+    /// The prompt that was about to run (first 200 chars).
+    pub prompt: String,
+    /// HEAD at that moment and the snapshot commit of the work tree
+    /// (`git stash create`, or HEAD when clean). Empty outside git.
+    pub head: String,
+    pub snap: String,
+    /// Tracked files changed since the previous checkpoint of this session.
+    pub files: u32,
+    /// The conversation can be rewound to here.
+    pub chat: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AccountUsage {
+    /// Account slot id ("default", ...) as in `AccountInfo`.
+    pub id: String,
+    /// Rolling 5 h window and last 7 days.
+    pub w5h: Tokens,
+    pub d7: Tokens,
+    /// List-price USD for the same windows (what the API would have cost).
+    pub usd_5h: f64,
+    pub usd_7d: f64,
+    /// When the oldest message in the 5 h window ages out (unix s), if any.
+    pub window_ends: Option<i64>,
+    /// Set while the account is rate limited: when it resets (unix s; 0 if unknown).
+    pub limited_until: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SessionUsage {
+    /// tmux session, or the transcript's short id when no tmux runs it.
+    pub name: String,
+    pub account: String,
+    pub cwd: String,
+    pub model: String,
+    /// Whole conversation and the last 5 h.
+    pub total: Tokens,
+    pub w5h: Tokens,
+    pub usd: f64,
+    /// Context size of the last turn (input + cache), for a "context full" bar.
+    pub context: u64,
+    pub last: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct UsageReport {
+    pub ts: i64,
+    pub accounts: Vec<AccountUsage>,
+    /// Sessions active in the last 7 days, most recent first.
+    pub sessions: Vec<SessionUsage>,
 }
