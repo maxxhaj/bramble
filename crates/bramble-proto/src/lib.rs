@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 26;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -500,6 +500,40 @@ pub enum ClientMsg {
     /// v24. Ask for a one-time pairing link for a new device (what
     /// `brambled pair-qr` prints). Reply: PairLink. Show it as a QR.
     PairLink,
+    // ---- v26: accounts (slots = CLAUDE_CONFIG_DIRs, see herd-account)
+    /// Subscribe (true) / stop (false): `AccountList` now and on every change.
+    WatchAccounts(bool),
+    /// New slot `id` ([a-z0-9-]{1,24}) + `AccountLogin` on it. Reply: AccountDone.
+    AccountAdd {
+        id: String,
+        label: String,
+    },
+    /// tmux `login-<id>` running claude under the slot; `AccountLoginUrl`
+    /// once the OAuth link shows. Attach it to paste the code back.
+    AccountLogin {
+        id: String,
+    },
+    AccountLabel {
+        id: String,
+        label: String,
+    },
+    /// Never `default`; the dir is renamed aside, not deleted.
+    AccountRemove {
+        id: String,
+    },
+    /// NewTmux with `CLAUDE_CONFIG_DIR` of `account` ("" = default).
+    NewTmuxAs {
+        name: String,
+        cwd: String,
+        cmd: Vec<String>,
+        account: String,
+    },
+    /// Running claude in tmux `tmux` continues on slot `to`: transcript
+    /// copied, `claude --resume` in the same window; else a handoff session.
+    AccountSwitch {
+        tmux: String,
+        to: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -838,6 +872,34 @@ pub enum ServerMsg {
         sessions: u32,
         clients: u32,
     },
+    // ---- v26
+    AccountList(Vec<AccountInfo>),
+    AccountLoginUrl {
+        id: String,
+        url: String,
+        tmux: String,
+    },
+    /// Reply to AccountAdd/Label/Remove/Switch/NewTmuxAs errors.
+    AccountDone {
+        ok: bool,
+        msg: String,
+    },
+}
+
+/// v26 account slot as clients see it: no secrets, no paths.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub id: String,
+    pub label: String,
+    /// "claude" (agy has one Google login, not slotted yet).
+    pub kind: String,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    pub logged_in: bool,
+    /// tmux sessions whose claude runs on this slot.
+    pub sessions: Vec<String>,
+    /// One of those sessions shows usage/rate-limit text: offer a switch.
+    pub limited: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1552,6 +1614,8 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::Blame { repo: String::new(), path: String::new() }), 76);
         assert_eq!(idx(&ClientMsg::AttachTmuxView { name: String::new(), ignore_size: true }), 77);
         assert_eq!(idx(&ClientMsg::PairLink), 78);
+        assert_eq!(idx(&ClientMsg::WatchAccounts(true)), 79);
+        assert_eq!(idx(&ClientMsg::AccountSwitch { tmux: String::new(), to: String::new() }), 85);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
 }

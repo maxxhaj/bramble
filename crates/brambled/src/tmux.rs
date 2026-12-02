@@ -130,6 +130,11 @@ pub fn list() -> Vec<TmuxSession> {
 
 /// Create a detached tmux session; returns the name it really got.
 pub fn create(name: &str, cwd: &str, cmd: &[String]) -> anyhow::Result<String> {
+    create_env(name, cwd, cmd, &[])
+}
+
+/// `create` with session environment (`new-session -e K=V`, tmux 3.2+).
+pub fn create_env(name: &str, cwd: &str, cmd: &[String], env: &[(String, String)]) -> anyhow::Result<String> {
     let base: String = name
         .chars()
         .map(|c| {
@@ -181,6 +186,9 @@ pub fn create(name: &str, cwd: &str, cmd: &[String]) -> anyhow::Result<String> {
         "-y",
         "50",
     ]);
+    for (k, v) in env {
+        c.arg("-e").arg(format!("{k}={v}"));
+    }
     if !cmd.is_empty() {
         // Keep the pane after the program exits so its last screen stays readable.
         c.args(cmd);

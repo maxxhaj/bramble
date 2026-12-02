@@ -18,6 +18,7 @@ mod session;
 mod sys;
 mod tasks;
 mod tmux;
+mod accounts;
 mod worktrees;
 
 use std::collections::{HashMap, HashSet};
@@ -393,6 +394,7 @@ where
     let ver_fwd = ver.clone();
     let mut device = String::from("?");
     let mut watcher: Option<JoinHandle<()>> = None;
+    let mut acct_watch: Option<JoinHandle<()>> = None;
     let mut net_watch: Option<JoinHandle<()>> = None;
     let mut lsps: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
     // v15 log tails: id -> follower task, aborted on TailStop or disconnect.
@@ -1012,6 +1014,66 @@ where
                         Err(e) => tx.send(ServerMsg::Error(format!("tasks: {e:#}"))).await?,
                     }
                 }
+                ClientMsg::WatchAccounts(on) => {
+                    if let Some(h) = acct_watch.take() {
+                        h.abort();
+                    }
+                    if on {
+                        acct_watch = Some(tokio::spawn(watch_accounts(tx.clone())));
+                    }
+                }
+                ClientMsg::AccountAdd { id, label } => {
+                    let t2 = tx.clone();
+                    let r = tokio::task::spawn_blocking(move || -> Result<String> {
+                        accounts::create(&id)?;
+                        if !label.trim().is_empty() {
+                            accounts::set_label(&id, &label)?;
+                        }
+                        let i2 = id.clone();
+                        let t = accounts::login(&id, move |url| {
+                            let _ = t2.blocking_send(ServerMsg::AccountLoginUrl { id: i2.clone(), url, tmux: format!("login-{i2}") });
+                        })?;
+                        Ok(format!("added {id}; log in in tmux {t}"))
+                    })
+                    .await?;
+                    send_acct(&tx, &hub, &events, r).await?;
+                }
+                ClientMsg::AccountLogin { id } => {
+                    let t2 = tx.clone();
+                    let r = tokio::task::spawn_blocking(move || {
+                        let i2 = id.clone();
+                        accounts::login(&id, move |url| {
+                            let _ = t2.blocking_send(ServerMsg::AccountLoginUrl { id: i2.clone(), url, tmux: format!("login-{i2}") });
+                        })
+                        .map(|t| format!("log in in tmux {t}"))
+                    })
+                    .await?;
+                    send_acct(&tx, &hub, &events, r).await?;
+                }
+                ClientMsg::AccountLabel { id, label } => {
+                    let r = tokio::task::spawn_blocking(move || accounts::set_label(&id, &label)).await?;
+                    send_acct(&tx, &hub, &events, r).await?;
+                }
+                ClientMsg::AccountRemove { id } => {
+                    let r = tokio::task::spawn_blocking(move || accounts::remove(&id)).await?;
+                    send_acct(&tx, &hub, &events, r).await?;
+                }
+                ClientMsg::AccountSwitch { tmux: name, to } => {
+                    let r = tokio::task::spawn_blocking(move || accounts::switch(&name, &to)).await?;
+                    send_acct(&tx, &hub, &events, r).await?;
+                }
+                ClientMsg::NewTmuxAs { name, cwd, cmd, account } => {
+                    let r = tokio::task::spawn_blocking(move || accounts::new_tmux(&name, &cwd, &cmd, &account)).await?;
+                    match r {
+                        Ok(name) => {
+                            let t = tokio::task::spawn_blocking(tmux::list).await?;
+                            *hub.world.tmux.lock() = t.clone();
+                            let _ = events.send(ServerMsg::Tmux(t));
+                            attach_tmux(&hub, &events, &tx, name, false).await?;
+                        }
+                        Err(e) => tx.send(ServerMsg::AccountDone { ok: false, msg: format!("{e:#}") }).await?,
+                    }
+                }
                 ClientMsg::PairLink => {
                     let r = quic::new_token().and_then(|t| Ok(format!("bramble://pair?server={}&token={t}", quic::server_id()?)));
                     match &r {
@@ -1350,6 +1412,9 @@ where
     if let Some(h) = watcher {
         h.abort();
     }
+    if let Some(h) = acct_watch {
+        h.abort();
+    }
     // Leaving gives up every terminal size this client owned.
     hub.size_owner.lock().retain(|_, (id, _)| *id != me);
     for (_, h) in tails {
@@ -1410,6 +1475,38 @@ async fn attach_tmux(
                 .await?;
             Ok(None)
         }
+    }
+}
+
+/// AccountDone + fresh account and tmux lists (a login or switch makes sessions).
+async fn send_acct(tx: &mpsc::Sender<ServerMsg>, hub: &Arc<Hub>, events: &broadcast::Sender<ServerMsg>, r: Result<String>) -> Result<()> {
+    let ok = r.is_ok();
+    tx.send(match r {
+        Ok(msg) => ServerMsg::AccountDone { ok: true, msg },
+        Err(e) => ServerMsg::AccountDone { ok: false, msg: format!("{e:#}") },
+    })
+    .await?;
+    if ok {
+        let t = tokio::task::spawn_blocking(tmux::list).await?;
+        *hub.world.tmux.lock() = t.clone();
+        let _ = events.send(ServerMsg::Tmux(t));
+        tx.send(ServerMsg::AccountList(tokio::task::spawn_blocking(accounts::list).await?)).await?;
+    }
+    Ok(())
+}
+
+/// Per client: the account list now and whenever it changes (3 s scan).
+async fn watch_accounts(tx: mpsc::Sender<ServerMsg>) {
+    let mut last = None;
+    loop {
+        let Ok(v) = tokio::task::spawn_blocking(accounts::list).await else { return };
+        if last.as_ref() != Some(&v) {
+            if tx.send(ServerMsg::AccountList(v.clone())).await.is_err() {
+                return;
+            }
+            last = Some(v);
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }
 

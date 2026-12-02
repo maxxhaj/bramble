@@ -229,6 +229,40 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // accounts [label ID TEXT | switch TMUX ID | login ID | add ID [LABEL] | rm ID]  (v26)
+        "accounts" => {
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let m = match a(1).as_str() {
+                "" => ClientMsg::WatchAccounts(true),
+                "label" => ClientMsg::AccountLabel { id: a(2), label: a(3) },
+                "switch" => ClientMsg::AccountSwitch { tmux: a(2), to: a(3) },
+                "login" => ClientMsg::AccountLogin { id: a(2) },
+                "add" => ClientMsg::AccountAdd { id: a(2), label: a(3) },
+                "rm" => ClientMsg::AccountRemove { id: a(2) },
+                x => bail!("accounts: unknown {x}"),
+            };
+            let list = matches!(m, ClientMsg::WatchAccounts(_));
+            write_msg(&mut w, &m).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::AccountList(v)) if list => {
+                        for x in v {
+                            println!("{}\t{}\t{}\t{}\tlogged_in={}\tlimited={}\t{}", x.id, x.label, x.email.unwrap_or_default(), x.plan.unwrap_or_default(), x.logged_in, x.limited, x.sessions.join(","));
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::AccountLoginUrl { url, tmux, .. }) => { println!("login url: {url}\n(paste the code in tmux {tmux})"); return Ok(()); }
+                    Some(ServerMsg::AccountDone { ok, msg }) => {
+                        println!("{msg}");
+                        if !ok { bail!("failed"); }
+                        if !matches!(a(1).as_str(), "login" | "add") { return Ok(()); }
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // view NAME  attach a tmux session as a size-ignored viewer (v23)
         "view" => {
             let name = args.get(1).context("view NAME")?.clone();
