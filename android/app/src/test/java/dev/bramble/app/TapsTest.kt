@@ -89,7 +89,7 @@ class TapsTest {
         append(Link.sent.size).append('|').append(Nav.tab).append('|').append(Nav.web).append('|').append(Nav.file)
         append('|').append(WS.menu).append('|').append(WS.launch).append('|').append(Link.openSession).append('|').append(Link.openRun)
         // sheets/popups are their own roots
-        append('|').append(Link.toast)
+        append('|').append(Link.toast).append('#').append(Link.said)
         // a share sheet / browser / settings intent counts as doing something
         append('|').append(shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).nextStartedActivity?.toString())
         append('|').append(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(Int.MAX_VALUE))
@@ -140,15 +140,18 @@ class TapsTest {
         return dead
     }
 
+    /** bottom-bar items: covered by an open sheet, a real finger lands on the sheet instead */
+    private val UNDER = Tab.entries.map { it.label }.toSet() + "more"
+
     @Test fun everyButtonDoesSomething() {
         val dead = mutableListOf<String>()
         // the selected tab and the drawer scrim legitimately do nothing when tapped again
         for (t in Tab.entries) {
             dead += sweep("tab ${t.label}", skip = setOf(t.label), prep = { Nav.tab = t }) { Shell() }
         }
-        dead += sweep("more sheet", skip = setOf("more", "Close sheet"), prep = { Nav.tab = Tab.Home }) { Shell(startMore = true) }
-        dead += sweep("launcher", prep = { WS.launch = "fix the tests" }) { Shell() }
-        dead += sweep("session menu", prep = { WS.menu = Link.tmux.firstOrNull() }) { Shell() }
+        dead += sweep("more sheet", skip = UNDER + "Close sheet", prep = { Nav.tab = Tab.Home }) { Shell(startMore = true) }
+        dead += sweep("launcher", skip = UNDER, prep = { WS.launch = "fix the tests" }) { Shell() }
+        dead += sweep("session menu", skip = UNDER, prep = { WS.menu = Link.tmux.firstOrNull() }) { Shell() }
         dead += sweep("file", prep = { Nav.file = "/home/herd/work/bramble/crates/bramble-core/src/lib.rs" }) { Nav.file?.let { FileView(it) { Nav.file = null } } }
         File("build").mkdirs()
         File("build/taps.txt").writeText(report.joinToString("\n") + "\n\nDEAD:\n" + dead.joinToString("\n") + "\n")

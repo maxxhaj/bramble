@@ -356,7 +356,8 @@ object Link {
     var toast by mutableStateOf("")
     var toastBad by mutableStateOf(false)
     var toastAt = 0L
-    fun say(s: String, bad: Boolean = false) { toast = s; toastBad = bad; toastAt = System.currentTimeMillis() }
+    var said = 0
+    fun say(s: String, bad: Boolean = false) { said++; toast = s; toastBad = bad; toastAt = System.currentTimeMillis() }
 
     fun ask(kind: String, reply: String, body: JSONObject) {
         last.remove(reply); last.remove("Error")
