@@ -13,6 +13,7 @@ use crate::Brambler;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
+    Mission,
     Inbox,
     Usage,
     Rewind,
@@ -102,7 +103,7 @@ impl Brambler {
     /// (Re)subscribe to what the open tab needs. Subscriptions die with the connection.
     pub(crate) fn activity_watch(&mut self) {
         self.send(ClientMsg::WatchInbox(true));
-        self.send(ClientMsg::WatchUsage(self.act.open && self.act.tab == Tab::Usage));
+        self.send(ClientMsg::WatchUsage(self.act.open && matches!(self.act.tab, Tab::Usage | Tab::Mission)));
         if self.act.open && self.act.tab == Tab::Rewind {
             if let Some(t) = self.act.pick.clone() {
                 self.send(ClientMsg::ListCheckpoints { tmux: t });
@@ -189,7 +190,7 @@ impl Brambler {
                 .child(text)
         };
         let mut tabs = div().flex().gap(px(6.));
-        for (tab, name) in [(Tab::Inbox, format!("inbox {}", if a.inbox.is_empty() { String::new() } else { a.inbox.len().to_string() })), (Tab::Usage, "usage".into()), (Tab::Rewind, "rewind".into())] {
+        for (tab, name) in [(Tab::Mission, "mission".to_string()), (Tab::Inbox, format!("inbox {}", if a.inbox.is_empty() { String::new() } else { a.inbox.len().to_string() })), (Tab::Usage, "usage".into()), (Tab::Rewind, "rewind".into())] {
             tabs = tabs.child(btn(format!("act-tab-{name}"), name.trim().to_string(), a.tab == tab).on_click(cx.listener(move |this, _, _, cx| {
                 this.act.tab = tab;
                 this.activity_watch();
@@ -197,6 +198,7 @@ impl Brambler {
             })));
         }
         let body = match a.tab {
+            Tab::Mission => self.mission_tab(&btn, t_now, cx),
             Tab::Inbox => self.inbox_tab(&btn, t_now, cx),
             Tab::Usage => self.usage_tab(t_now),
             Tab::Rewind => self.rewind_tab(&btn, t_now, cx),
@@ -219,8 +221,8 @@ impl Brambler {
                 .child(
                     div()
                         .id("activity-card")
-                        .w(px(640.))
-                        .max_h(px(680.))
+                        .w(px(if a.tab == Tab::Mission { 1040. } else { 640. }))
+                        .max_h(px(720.))
                         .p(px(20.))
                         .flex()
                         .flex_col()
@@ -236,6 +238,76 @@ impl Brambler {
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
                 ),
         )
+    }
+
+    /// Every agent at a glance, by what it needs from you.
+    fn mission_tab(&self, btn: &dyn Fn(String, String, bool) -> Stateful<Div>, t_now: i64, cx: &mut Context<Self>) -> Div {
+        use bramble_proto::AgentStatus;
+        let a = &self.act;
+        let usage = |name: &str| a.usage.as_ref().and_then(|u| u.sessions.iter().find(|s| s.name == name));
+        let mut cols = div().flex().gap(px(12.)).items_start();
+        for (title, c, want) in [("NEEDS YOU", RED, AgentStatus::NeedsYou), ("WORKING", AMBER, AgentStatus::Working), ("IDLE", GREEN, AgentStatus::Idle)] {
+            let mine: Vec<&bramble_proto::TmuxSession> = self.tmux.iter().filter(|t| t.agent.is_some() && (t.status == want || (want == AgentStatus::Idle && t.status == AgentStatus::Unknown))).collect();
+            let mut col = div().flex_1().min_w_0().flex().flex_col().gap(px(8.)).child(div().flex().gap(px(6.)).child(div().text_size(px(10.)).text_color(rgb(c)).child(title)).child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(mine.len().to_string())));
+            if mine.is_empty() {
+                col = col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("none"));
+            }
+            for t in mine {
+                let name = t.name.clone();
+                let u = usage(&t.name);
+                let item = a.inbox.iter().find(|i| i.tmux.as_deref() == Some(t.name.as_str()));
+                let mut card = div()
+                    .p(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .rounded(px(8.))
+                    .bg(rgb(PANEL_HI))
+                    .border_1()
+                    .border_color(rgb(if want == AgentStatus::NeedsYou { RED } else { LINE }))
+                    .child(div().text_size(px(12.5)).text_color(rgb(FG)).truncate().child(crate::side::pretty(t)))
+                    .child(div().text_size(px(10.)).text_color(rgb(FAINT)).truncate().child(t.cwd.replace("/home/herd", "~")));
+                if let Some(u) = u {
+                    let frac = u.context as f32 / 200_000.0;
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().h(px(3.)).bg(rgb(LINE)).child(div().h_full().w(relative(frac.clamp(0.0, 1.0))).bg(rgb(if frac > 0.8 { RED } else if frac > 0.5 { AMBER } else { GREEN }))))
+                            .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(format!("{} · ${:.2} · {}", short(u.context), u.usd, u.account))),
+                    );
+                }
+                if let Some(i) = item {
+                    let tail: Vec<&str> = i.body.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+                    card = card.child(div().font_family(MONO).text_size(px(10.)).text_color(rgb(MUTED)).child(tail.join("\n")));
+                }
+                let mut row = div().flex().flex_wrap().gap(px(5.));
+                if let Some(i) = item {
+                    for o in &i.options {
+                        let key = option_key(o);
+                        if key.is_empty() {
+                            continue;
+                        }
+                        let id = i.id;
+                        row = row.child(btn(format!("ms-o-{id}-{key}"), o.chars().take(18).collect(), key == "1").on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(ClientMsg::InboxReply { id, text: key.clone() });
+                            cx.notify();
+                        })));
+                    }
+                }
+                row = row.child(btn(format!("ms-open-{name}"), "open".into(), false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.act.open = false;
+                    this.open_tmux(&name);
+                    cx.notify();
+                })));
+                card = card.child(row);
+                col = col.child(card);
+            }
+            cols = cols.child(col);
+        }
+        let _ = t_now;
+        div().flex().flex_col().gap(px(10.)).child(cols)
     }
 
     fn inbox_tab(&self, btn: &dyn Fn(String, String, bool) -> Stateful<Div>, t_now: i64, cx: &mut Context<Self>) -> Div {

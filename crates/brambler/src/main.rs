@@ -556,7 +556,7 @@ impl Brambler {
             let tk = |n: u64| Tokens { input: n, output: n / 8, cache_read: n * 20, cache_write: n / 3 };
             s.act.usage = Some(UsageReport { ts: t, accounts: vec![AccountUsage { id: "default".into(), w5h: tk(900_000), d7: tk(7_000_000), usd_5h: 31.4, usd_7d: 212.8, window_ends: Some(t + 5400), limited_until: None }, AccountUsage { id: "work".into(), w5h: tk(120_000), d7: tk(900_000), usd_5h: 4.1, usd_7d: 33.0, window_ends: None, limited_until: Some(t + 1800) }], sessions: vec![SessionUsage { name: "herd-vm-claude".into(), account: "default".into(), cwd: "/home/herd/work/herd-vm".into(), model: "opus".into(), total: tk(2_000_000), w5h: tk(500_000), usd: 88.2, context: 142_000, last: t - 30 }, SessionUsage { name: "swan-brownie".into(), account: "work".into(), cwd: "/home/herd/work/swan".into(), model: "sonnet".into(), total: tk(300_000), w5h: tk(50_000), usd: 6.9, context: 41_000, last: t - 3600 }] });
             }
-            s.open_activity(if a.contains("usage") { activity::Tab::Usage } else if a.contains("rewind") { activity::Tab::Rewind } else { activity::Tab::Inbox });
+            s.open_activity(if a.contains("mission") { activity::Tab::Mission } else if a.contains("usage") { activity::Tab::Usage } else if a.contains("rewind") { activity::Tab::Rewind } else { activity::Tab::Inbox });
         }
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {
