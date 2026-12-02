@@ -61,7 +61,7 @@ fn now() -> i64 {
     crate::usage::now()
 }
 
-fn screen(name: &str) -> String {
+pub(crate) fn screen(name: &str) -> String {
     crate::accounts::tmux(&["capture-pane", "-p", "-J", "-t", &format!("={name}:"), "-S", "-40"]).unwrap_or_default()
 }
 
@@ -81,7 +81,17 @@ pub fn options(text: &str) -> Vec<String> {
     let mut block: Vec<(u32, String)> = vec![];
     let mut out: Vec<String> = vec![];
     for raw in text.lines() {
+        let inner = raw.trim_start_matches(|c: char| "│┃".contains(c));
         let l = raw.trim_matches(|c: char| c.is_whitespace() || "│┃".contains(c));
+        // a long option wraps onto a deeper-indented line: part of the item
+        let indent = inner.len() - inner.trim_start().len();
+        if indent >= 5 && !l.is_empty() && !l.starts_with(|c: char| c.is_ascii_digit()) {
+            if let Some(last) = block.last_mut() {
+                last.1.push(' ');
+                last.1.push_str(l);
+                continue;
+            }
+        }
         let l = l.trim_start_matches(['❯', '>', '›', '●']).trim_start();
         let digits: String = l.chars().take_while(|c| c.is_ascii_digit()).collect();
         let rest = &l[digits.len()..];
@@ -150,6 +160,11 @@ pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) {
         match t.status {
             AgentStatus::NeedsYou => {
                 let scr = screen(&t.name);
+                if let Some(done) = crate::policy::auto(&t.name, &t.cwd, &scr) {
+                    push(&mut s, InboxKind::Info, t, format!("{kind} auto-answered · {p}"), done, vec![]);
+                    changed = true;
+                    continue;
+                }
                 let opts = options(&scr);
                 push(&mut s, InboxKind::NeedsYou, t, format!("{kind} needs you · {p}"), tail(&scr, 12), opts);
                 changed = true;
@@ -210,6 +225,7 @@ pub fn reply(id: u64, text: &str) -> anyhow::Result<String> {
     }
     let is_choice = !it.options.is_empty() && text.len() <= 2 && text.chars().all(|c| c.is_ascii_digit());
     if is_choice {
+        crate::policy::record(&it.cwd, &screen(&name), text);
         crate::accounts::tmux(&["send-keys", "-t", &format!("={name}:"), text])
             .ok_or_else(|| anyhow::anyhow!("no tmux session {name}"))?;
     } else {

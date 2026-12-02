@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 28;
+pub const VERSION: u16 = 29;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -562,6 +562,49 @@ pub enum ClientMsg {
     },
     /// Subscribe to token/cost usage -> `Usage` now and every 30 s.
     WatchUsage(bool),
+    // ---- v29
+    /// Auto-approve rules for a project dir ("" = global) -> `Policy`.
+    GetPolicy {
+        scope: String,
+    },
+    /// Replace the rules of `policy.scope` -> `Policy`.
+    SetPolicy(Policy),
+    /// Rules worth adding, from what you approved by hand -> `RuleSuggestions`.
+    SuggestRules {
+        scope: String,
+    },
+    /// Recorded sessions -> `Recordings`.
+    ListRecordings,
+    /// Play back a recording between two unix times (0 = start/end) at
+    /// `speed` (1.0 real time, 0 = as fast as possible) -> `ReplayStart`,
+    /// `ReplayFrame`s, `ReplayEnd`.
+    Replay {
+        tmux: String,
+        from: i64,
+        to: i64,
+        speed: f32,
+    },
+    ReplayStop {
+        stream: u32,
+    },
+    /// What happened since `ts` (unix s) -> `Since`.
+    Since {
+        ts: i64,
+    },
+    /// Paired devices -> `Devices`.
+    ListDevices,
+    SetRole {
+        id: String,
+        role: DeviceRole,
+    },
+    RevokeDevice {
+        id: String,
+    },
+    /// Audit log, newest first, entries older than `before` (0 = now) -> `Audit`.
+    GetAudit {
+        before: i64,
+        limit: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -929,6 +972,118 @@ pub enum ServerMsg {
         msg: String,
     },
     Usage(UsageReport),
+    // ---- v29
+    Policy(Policy),
+    RuleSuggestions {
+        scope: String,
+        /// Rule and how many times you approved something it covers.
+        rules: Vec<(PermRule, u32)>,
+    },
+    Recordings(Vec<Recording>),
+    ReplayStart {
+        stream: u32,
+        cols: u16,
+        rows: u16,
+        /// unix ms of the first frame
+        start: i64,
+    },
+    ReplayFrame {
+        stream: u32,
+        /// ms since `start`
+        t_ms: u32,
+        data: Vec<u8>,
+    },
+    ReplayEnd {
+        stream: u32,
+    },
+    Since {
+        ts: i64,
+        items: Vec<SinceItem>,
+    },
+    Devices(Vec<Device>),
+    Audit(Vec<AuditEntry>),
+}
+
+/// v29 auto-approve. Rules use Claude Code's permission syntax
+/// (`Bash(cargo test:*)`, `Edit`, `WebFetch(domain:docs.rs)`) and are written to the
+/// project's `.claude/settings.local.json` (global: `~/.claude/settings.json`), so
+/// Claude Code itself applies them; the server also answers prompts that slip through.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleAction {
+    Allow,
+    Deny,
+    Ask,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PermRule {
+    pub rule: String,
+    pub action: RuleAction,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    /// Project dir, "" for global.
+    pub scope: String,
+    pub rules: Vec<PermRule>,
+    /// Server answers matching permission prompts on screen (and logs an Info item).
+    pub auto_answer: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    pub tmux: String,
+    /// unix s of the oldest and newest frame kept
+    pub start: i64,
+    pub end: i64,
+    pub bytes: u64,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SinceItem {
+    pub tmux: String,
+    pub state: AgentStatus,
+    /// prompts run since ts
+    pub turns: u32,
+    /// tracked files changed since ts
+    pub files: u32,
+    pub usd: f64,
+    pub last_prompt: String,
+    pub last_lines: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceRole {
+    Full,
+    /// Can watch everything, can't type, run, write or kill.
+    ViewOnly,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// iroh endpoint id
+    pub id: String,
+    pub name: String,
+    pub role: DeviceRole,
+    /// unix s
+    pub paired: i64,
+    pub last_seen: i64,
+    pub online: bool,
+    /// "direct" / "relay" / "" while offline
+    pub path: String,
+    /// the device asking
+    pub me: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub ts: i64,
+    /// device name (or "local")
+    pub device: String,
+    pub action: String,
+    pub detail: String,
 }
 
 /// v26 account slot as clients see it: no secrets, no paths.
@@ -1657,6 +1812,8 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::WorktreeRemove { repo: String::new(), path: String::new(), force: false }), 73);
         assert_eq!(idx(&ClientMsg::WatchFiles { paths: vec![] }), 74);
         assert_eq!(idx(&ClientMsg::Blame { repo: String::new(), path: String::new() }), 76);
+        assert_eq!(idx(&ClientMsg::WatchUsage(true)), 91);
+        assert_eq!(idx(&ClientMsg::GetAudit { before: 0, limit: 0 }), 102);
         assert_eq!(idx(&ClientMsg::AttachTmuxView { name: String::new(), ignore_size: true }), 77);
         assert_eq!(idx(&ClientMsg::PairLink), 78);
         assert_eq!(idx(&ClientMsg::WatchAccounts(true)), 79);

@@ -88,6 +88,112 @@ fn save_devices(all: &[(String, String)]) -> Result<()> {
     crate::write_private(&dir().join("devices"), body.as_bytes())
 }
 
+// ---- v29: roles, last seen, live connections -------------------------------
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+struct Meta {
+    #[serde(default)]
+    view_only: bool,
+    #[serde(default)]
+    paired: i64,
+    #[serde(default)]
+    last_seen: i64,
+}
+
+static META: parking_lot::Mutex<Option<std::collections::HashMap<String, Meta>>> = parking_lot::Mutex::new(None);
+/// endpoint id -> live connections (for online + path)
+static LIVE: parking_lot::Mutex<Vec<(String, iroh::endpoint::Connection)>> = parking_lot::Mutex::new(Vec::new());
+
+fn with_meta<T>(f: impl FnOnce(&mut std::collections::HashMap<String, Meta>) -> T, save: bool) -> T {
+    let mut g = META.lock();
+    let m = g.get_or_insert_with(|| {
+        std::fs::read_to_string(dir().join("devices.meta")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    });
+    let r = f(m);
+    if save {
+        if let Ok(b) = serde_json::to_vec_pretty(&*m) {
+            let _ = crate::write_private(&dir().join("devices.meta"), &b);
+        }
+    }
+    r
+}
+
+pub fn is_view_only(id: &str) -> bool {
+    with_meta(|m| m.get(id).is_some_and(|x| x.view_only), false)
+}
+
+fn touch(id: &str, new_pair: bool) {
+    let t = now() as i64;
+    with_meta(
+        |m| {
+            let e = m.entry(id.to_string()).or_default();
+            if new_pair || e.paired == 0 {
+                e.paired = t;
+            }
+            e.last_seen = t;
+        },
+        true,
+    );
+}
+
+pub fn name_of(id: &str) -> String {
+    devices().into_iter().find(|(d, _)| d == id).map(|(_, n)| if n.is_empty() { id[..8.min(id.len())].to_string() } else { n }).unwrap_or_else(|| id.to_string())
+}
+
+pub fn list_devices(me: &str) -> Vec<bramble_proto::Device> {
+    let live: Vec<(String, String)> = LIVE.lock().iter().map(|(i, c)| (i.clone(), path_desc(c))).collect();
+    devices()
+        .into_iter()
+        .map(|(id, name)| {
+            let m = with_meta(|m| m.get(&id).cloned().unwrap_or_default(), false);
+            let path = live.iter().find(|(i, _)| *i == id).map(|(_, p)| p.split(' ').next().unwrap_or("").to_string()).unwrap_or_default();
+            bramble_proto::Device {
+                me: id == me,
+                online: !path.is_empty(),
+                role: if m.view_only { bramble_proto::DeviceRole::ViewOnly } else { bramble_proto::DeviceRole::Full },
+                paired: m.paired,
+                last_seen: if path.is_empty() { m.last_seen } else { now() as i64 },
+                id,
+                name,
+                path,
+            }
+        })
+        .collect()
+}
+
+pub fn set_role(id: &str, role: bramble_proto::DeviceRole) -> Result<()> {
+    if !devices().iter().any(|(d, _)| d == id) {
+        anyhow::bail!("no such device");
+    }
+    with_meta(|m| m.entry(id.to_string()).or_default().view_only = role == bramble_proto::DeviceRole::ViewOnly, true);
+    Ok(())
+}
+
+/// Revoke: unpair and drop its live connections now.
+pub fn revoke(id: &str) -> Result<usize> {
+    let n = unpair(id)?;
+    with_meta(|m| m.remove(id), true);
+    for (i, c) in LIVE.lock().iter() {
+        if i == id {
+            c.close(3u32.into(), b"revoked");
+        }
+    }
+    Ok(n)
+}
+
+/// Handshake rate limit: at most 20 new connections a minute per source IP.
+fn allow_handshake(ip: std::net::IpAddr) -> bool {
+    static HITS: parking_lot::Mutex<Vec<(std::net::IpAddr, std::time::Instant)>> = parking_lot::Mutex::new(Vec::new());
+    let mut h = HITS.lock();
+    let now = std::time::Instant::now();
+    h.retain(|(_, t)| now.duration_since(*t).as_secs() < 60);
+    if h.iter().filter(|(i, _)| *i == ip).count() >= 20 {
+        return false;
+    }
+    h.push((ip, now));
+    true
+}
+
 /// A one-time pairing token, valid 10 minutes, for `brambled pair-qr`.
 pub fn new_token() -> Result<String> {
     let mut b = [0u8; 16];
@@ -196,6 +302,13 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
             let from = format!("{:?}", incoming.remote_addr());
+            if let iroh::endpoint::IncomingAddr::Ip(a) = incoming.remote_addr() {
+                if !allow_handshake(a.ip()) {
+                    eprintln!("quic: rate limited {a}");
+                    incoming.refuse();
+                    return;
+                }
+            }
             let conn = match async { incoming.accept()?.await }.await {
                 Ok(c) => c,
                 Err(e) => return eprintln!("quic: handshake failed from {from}: {e:#}"),
@@ -227,7 +340,11 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
                             return;
                         }
                         eprintln!("quic: device {id} paired by token");
+                        crate::audit::log_by(&name_of(&id), "pair", "paired by token");
+                        touch(&id, true);
                     }
+                    touch(&id, false);
+                    LIVE.lock().push((id.clone(), conn.clone()));
                     eprintln!("quic: device {id} connected");
                     let revoked = async {
                         loop {
@@ -238,7 +355,7 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
                         }
                     };
                     tokio::select! {
-                        r = crate::client(hub, events, recv, send) => if let Err(e) = r {
+                        r = crate::client(hub, events, recv, send, Some(id.clone())) => if let Err(e) = r {
                             eprintln!("quic client ended: {e:#}");
                         },
                         _ = revoked => eprintln!("quic: device {id} unpaired, dropped"),
@@ -246,6 +363,8 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
                 }
                 Err(e) => eprintln!("quic: no stream from {id}: {e:#}"),
             }
+            LIVE.lock().retain(|(_, c)| c.stable_id() != conn.stable_id());
+            touch(&id, false);
             conn.close(0u32.into(), b"bye");
         });
     }

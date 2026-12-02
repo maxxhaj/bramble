@@ -116,6 +116,7 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
                     tokio::task::spawn_blocking(move || {
                         crate::checkpoints::on_change(&p2, &t2);
                         crate::inbox::on_change(&p2, &t2);
+                        crate::rec::ensure(&t2.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
                     });
                 }
                 let _ = events.send(ServerMsg::Tmux(t));
