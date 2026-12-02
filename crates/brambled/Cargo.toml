@@ -8,6 +8,7 @@ license.workspace = true
 bramble-proto.workspace = true
 anyhow.workspace = true
 iroh.workspace = true
+iroh-relay = { version = "1.5", features = ["server"] }
 tokio.workspace = true
 alacritty_terminal = "0.26"
 portable-pty = "0.9"

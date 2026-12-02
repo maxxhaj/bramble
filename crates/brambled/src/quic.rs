@@ -155,7 +155,21 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
     // (a random port lands behind REJECT and every client falls back to a far relay).
     // 60010 is the top of the mosh range (60001-60010), mosh takes the lowest free one.
     let port: u16 = std::env::var("BRAMBLE_QUIC_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(60010);
-    let ep = Endpoint::builder(presets::N0)
+    // Our own relay (ADR 049 in herd-vm): when UDP is blocked, clients hop to the VM over
+    // TCP instead of n0's Frankfurt relay (~300 ms each way from India).
+    let relay = match std::env::var("BRAMBLE_RELAY_URL") {
+        Ok(u) if !u.is_empty() => Some(start_relay(&u).await?),
+        _ => None,
+    };
+    let mut b = Endpoint::builder(presets::N0);
+    if let Some(u) = &relay {
+        // ours first; n0's stay as a fallback home if ours ever fails
+        let map = iroh::RelayMap::from(u.clone());
+        map.extend(&iroh::defaults::prod::default_relay_map());
+        b = b.relay_mode(iroh::RelayMode::Custom(map));
+        let _ = RELAY.set(u.to_string());
+    }
+    let ep = b
         .secret_key(load_key("server.key")?)
         .alpns(vec![ALPN.to_vec(), bramble_proto::ALPN_FWD.to_vec()])
         .clear_ip_transports()
@@ -174,7 +188,7 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
             // the direct addresses iroh found (tailscale0's 100.x should be among them)
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             let ips: Vec<_> = ep.addr().ip_addrs().cloned().collect();
-            eprintln!("quic: direct addrs {ips:?}");
+            eprintln!("quic: direct addrs {ips:?}, home relay {:?}", ep.addr().relay_urls().collect::<Vec<_>>());
             let _ = ADDRS.set(ips.iter().filter(|a| !a.ip().is_loopback()).map(|a| a.to_string()).collect());
         });
     }
@@ -301,7 +315,50 @@ fn watch_path(conn: iroh::endpoint::Connection, who: String) {
 }
 
 /// This endpoint's direct addresses, for clients to dial without discovery.
+/// Plus our relay's URL (starts with http), so clients can use it as their home relay.
 pub fn direct_addrs() -> Vec<String> {
-    ADDRS.get().cloned().unwrap_or_default()
+    let mut v = ADDRS.get().cloned().unwrap_or_default();
+    v.extend(RELAY.get().cloned());
+    v
 }
+static RELAY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 static ADDRS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Who may use our relay: this server, paired devices, and anyone while a pair link is live
+/// (a new phone on a UDP-blocked network has to reach us to pair at all).
+#[derive(Debug)]
+struct RelayAccess(EndpointId);
+
+impl iroh_relay::server::AccessControl for RelayAccess {
+    async fn on_connect(&self, req: &iroh_relay::server::ClientRequest) -> iroh_relay::server::Access {
+        let id = req.endpoint_id();
+        let ok = id == self.0
+            || devices().iter().any(|(d, _)| *d == id.to_string())
+            || tokens().iter().any(|(_, exp)| *exp > now());
+        if ok {
+            iroh_relay::server::Access::Allow
+        } else {
+            eprintln!("relay: denied {}", id.fmt_short());
+            iroh_relay::server::Access::Deny { reason: Some("not paired with this bramble".into()) }
+        }
+    }
+}
+
+/// Serve the iroh relay protocol on BRAMBLE_RELAY_BIND (default 0.0.0.0:8443), plain http:
+/// what crosses it is already end-to-end QUIC between client and server.
+async fn start_relay(url: &str) -> Result<iroh::RelayUrl> {
+    let url: iroh::RelayUrl = url.parse().context("BRAMBLE_RELAY_URL")?;
+    let bind: std::net::SocketAddr = std::env::var("BRAMBLE_RELAY_BIND")
+        .unwrap_or_else(|_| "0.0.0.0:8443".into())
+        .parse()
+        .context("BRAMBLE_RELAY_BIND")?;
+    let mut rc = iroh_relay::server::RelayConfig::new(bind);
+    rc.access = Arc::new(RelayAccess(server_id()?));
+    let mut cfg = iroh_relay::server::ServerConfig::default();
+    cfg.relay = Some(rc);
+    let srv = iroh_relay::server::Server::spawn(cfg).await.context("start relay")?;
+    eprintln!("relay: serving {url} on tcp/{bind}");
+    // keep it alive for the life of the process
+    Box::leak(Box::new(srv));
+    Ok(url)
+}
