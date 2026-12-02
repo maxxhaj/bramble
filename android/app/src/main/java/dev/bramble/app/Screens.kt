@@ -788,6 +788,7 @@ fun SettingsScreen() {
             }
             Key("forget this vm", danger = true, icon = "log-out") { Link.forget(ctx) }
         }
+        AccountsPanel()
         Panel(title = "other devices") {
             T("offer to continue what another device (the Mac) had open", H.FAINT, 11.sp)
             Key(if (WS.restoreOn) "continue banner: on" else "continue banner: off", primary = WS.restoreOn, needsVm = false) {
@@ -803,5 +804,61 @@ fun SettingsScreen() {
             }
         }
         T("bramble ${BuildConfig.VERSION_NAME}", H.FAINT, 10.5.sp)
+    }
+}
+
+/** v26: Claude accounts on the VM (secrets stay there). Add, log in, rename, remove. */
+@Composable
+fun AccountsPanel() {
+    val ctx = LocalContext.current
+    var id by remember { mutableStateOf("") }
+    var edit by remember { mutableStateOf<String?>(null) }
+    var label by remember { mutableStateOf("") }
+    Panel(title = "accounts") {
+        if (Link.serverVersion in 1..25) { T("update the vm server to use accounts (needs v26)", H.FAINT, 11.sp); return@Panel }
+        if (Link.accounts.isEmpty()) T(if (Link.up) "loading…" else "offline", H.FAINT, 11.sp)
+        for (a in Link.accounts) {
+            val aid = a.str("id")
+            val n = a.optJSONArray("sessions")?.length() ?: 0
+            Row1(
+                a.str("label").ifEmpty { aid },
+                sub = listOf(a.str("email"), a.str("plan"), if (a.optBoolean("logged_in")) "" else "not logged in", if (n > 0) "$n running" else "", if (a.optBoolean("limited")) "limit hit" else "")
+                    .filter { it.isNotEmpty() }.joinToString("  ·  "),
+                icon = "users", pip = if (!a.optBoolean("logged_in")) H.FAINT else if (a.optBoolean("limited")) H.AMBER else H.GREEN,
+                selected = edit == aid,
+            ) { edit = if (edit == aid) null else aid; label = a.str("label") }
+            if (edit == aid) Column(Modifier.padding(start = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field(label, { label = it }, "label", Modifier.weight(1f))
+                    Key("save", enabled = label.isNotBlank(), why = "type a label") { Link.msg("AccountLabel", JSONObject().put("id", aid).put("label", label)); edit = null }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key(if (a.optBoolean("logged_in")) "log in again" else "log in", primary = !a.optBoolean("logged_in"), icon = "link") { Link.msg("AccountLogin", JSONObject().put("id", aid)) }
+                    if (aid != "default") Key("remove", danger = true, icon = "trash", enabled = n == 0, why = "switch its sessions to another account first") {
+                        Link.msg("AccountRemove", JSONObject().put("id", aid)); edit = null
+                    }
+                }
+            }
+        }
+        Label("add an account")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field(id, { id = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '-' }.take(24) }, "name, e.g. work", Modifier.weight(1f))
+            Key("add + log in", primary = true, icon = "plus", enabled = id.isNotBlank() && Link.accounts.none { it.str("id") == id }, why = "type a new name") {
+                Link.msg("AccountAdd", JSONObject().put("id", id).put("label", id)); id = ""
+            }
+        }
+        Link.loginUrl?.let { u ->
+            Note("log in to ${u.str("id")}: open the link, sign in, then paste the code into the login session", H.ACCENT, "link")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key("open link", primary = true, icon = "external-link", needsVm = false) {
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.str("url")))) }
+                }
+                Key("copy link", icon = "copy", needsVm = false) {
+                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("login", u.str("url"))); Link.say("link copied")
+                }
+                Key("paste code", icon = "square-terminal") { Link.attach(u.str("tmux")); Nav.go(Tab.Live); Link.loginUrl = null }
+            }
+        }
     }
 }

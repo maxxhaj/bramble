@@ -57,6 +57,8 @@ object WS {
     }
 
     /** Solo or team start, mirroring launch.rs start(). kind: "" shell, Claude, Agy. */
+    /** Account slot for the next Claude session from the launcher ("" = default). */
+    var account by androidx.compose.runtime.mutableStateOf("")
     fun start(cwd: String, base: String, kind: String, model: Int, team: Int, workerKind: String, prompt: String) {
         val agentCmd = { k: String, m: Int ->
             when (k) {
@@ -69,7 +71,7 @@ object WS {
             val name = free("$base-${if (kind.isEmpty()) "sh" else kind.lowercase()}")
             val cmd = agentCmd(kind, model).toMutableList()
             if (kind == "Claude" && prompt.isNotBlank()) cmd.add(prompt) else if (kind == "Agy") promptLater(name, prompt)
-            Link.newTmux(name, cwd, cmd)
+            Link.newTmux(name, cwd, cmd, if (kind == "Claude") account else "")
         } else {
             val name = free(base)
             fun member(k: String, m: Int) = JSONObject().put("kind", if (k.isEmpty()) JSONObject.NULL else k).put("model", if (m > 0) MODELS[m] else "").put("cwd", "")
@@ -236,6 +238,18 @@ private fun SessionActions(s: JSONObject) {
             for (t in team) Link.msg("TmuxPrompt", JSONObject().put("name", t.str("name")).put("text", text).put("from", Link.name())); text = ""
         }
     }
+    val acct = Link.accountOf(name)
+    if (acct != null) {
+        val others = Link.accounts.filter { it.optBoolean("logged_in") && it.str("id") != acct.str("id") }
+        Label("account: " + acct.str("label").ifEmpty { acct.str("id") } + if (acct.optBoolean("limited")) "  (hit its limit)" else "")
+        if (acct.optBoolean("limited")) Note("this account hit its usage limit; switch to keep going, the conversation comes along", H.AMBER, "triangle-alert")
+        if (others.isEmpty()) T("only one account logged in; add one in settings → accounts", H.FAINT, 11.sp)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (o in others) Key("switch to " + o.str("label").ifEmpty { o.str("id") }, primary = acct.optBoolean("limited"), icon = "refresh-cw") {
+                Link.msg("AccountSwitch", JSONObject().put("tmux", name).put("to", o.str("id"))); Link.say("switching $name to ${o.str("id")}…"); WS.menu = null
+            }
+        }
+    }
     Label("rename")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Field(rename, { rename = it }, "new name", Modifier.weight(1f))
@@ -292,6 +306,11 @@ fun LaunchSheet() {
             Label("who")
             Chips(listOf("shell" to "shell", "Claude" to "claude", "Agy" to "agy"), kind) { kind = it }
             if (kind == "Claude") Chips(WS.MODELS.mapIndexed { i, m -> i.toString() to m }, model.toString()) { model = it.toInt() }
+            val logged = Link.accounts.filter { it.optBoolean("logged_in") }
+            if (kind == "Claude" && logged.size > 1) {
+                Label("account")
+                Chips(logged.map { it.str("id").let { id -> (if (id == "default") "" else id) to it.str("label").ifEmpty { id } } }, WS.account) { WS.account = it }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Label("team")
                 Chips((0..4).map { it.toString() to if (it == 0) "solo" else "lead + $it" }, team.toString()) { team = it.toInt() }

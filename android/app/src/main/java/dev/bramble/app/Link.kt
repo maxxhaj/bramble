@@ -168,6 +168,8 @@ object Link {
     }
 
     fun msg(kind: String, body: JSONObject) = raw(JSONObject().put(kind, body).toString())
+    /** Newtype variants like WatchAccounts(bool). */
+    fun msg(kind: String, body: Boolean) = raw(JSONObject().put(kind, body).toString())
     /** A variant with no fields, e.g. "ListRepos". */
     fun unit(kind: String) = raw("\"$kind\"")
     /** Round trip in ms, measured with Ping/Pong every Health tick (5 s). */
@@ -237,7 +239,14 @@ object Link {
                     if (i < blocks.size) blocks[i] = b else if (i == blocks.size) blocks.add(b)
                 }
             }
-            "Welcome" -> serverVersion = (v as JSONObject).optInt("version")
+            "Welcome" -> {
+                serverVersion = (v as JSONObject).optInt("version")
+                // v26: Claude account slots, pushed on every change
+                if (serverVersion >= 26) msg("WatchAccounts", true)
+            }
+            "AccountList" -> accounts = (v as JSONArray).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+            "AccountLoginUrl" -> loginUrl = v as JSONObject
+            "AccountDone" -> { val o = v as JSONObject; say(o.str("msg"), bad = !o.optBoolean("ok")) }
             "Machine" -> { machine = v as? JSONObject; lastSeen = System.currentTimeMillis() / 1000; cache(k, v) }
             "Tmux" -> { tmux = arr(v); tmuxLoaded = true; cache(k, v) }
             "Repos" -> { repos = arr(v); cache(k, v) }
@@ -337,10 +346,19 @@ object Link {
         if (openSession != null && name.isNotEmpty()) { closeTerm(); attach(name) }
     }
 
-    fun newTmux(name: String, cwd: String, cmd: List<String>) {
+    fun newTmux(name: String, cwd: String, cmd: List<String>, account: String = "") {
         wantOpen = name
-        msg("NewTmux", JSONObject().put("name", name).put("cwd", cwd).put("cmd", JSONArray(cmd)))
+        if (account.isNotEmpty() && account != "default" && serverVersion >= 26)
+            msg("NewTmuxAs", JSONObject().put("name", name).put("cwd", cwd).put("cmd", JSONArray(cmd)).put("account", account))
+        else msg("NewTmux", JSONObject().put("name", name).put("cwd", cwd).put("cmd", JSONArray(cmd)))
     }
+
+    // ---- v26 accounts ----
+    var accounts by mutableStateOf(listOf<JSONObject>())
+    /** {id, url, tmux}: an OAuth link the login tmux printed. */
+    var loginUrl by mutableStateOf<JSONObject?>(null)
+    fun accountOf(tmux: String) = accounts.firstOrNull { a -> a.optJSONArray("sessions")?.let { s -> (0 until s.length()).any { s.optString(it) == tmux } } == true }
+    fun label(id: String) = accounts.firstOrNull { it.str("id") == id }?.str("label")?.ifEmpty { id } ?: id
 
     /** Leave the terminal. Killing our PTY only detaches the tmux client. */
     fun closeTerm() {
