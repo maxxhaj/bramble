@@ -50,6 +50,23 @@ fn emit(s: String) {
     let _ = core().ev_tx.send(s);
 }
 
+/// {"Path":{"direct":true,"addr":"1.2.3.4:60010","rtt":41,"dial":812}} — which route the
+/// link uses now; dial is the connect time in ms on the first one after a dial, else 0.
+fn path_event(conn: &iroh::endpoint::Connection, dial: u64) {
+    for p in conn.paths().iter() {
+        if p.is_selected() {
+            let addr = match p.remote_addr() {
+                iroh::TransportAddr::Ip(a) => a.to_string(),
+                iroh::TransportAddr::Relay(u) => u.to_string(),
+                a => format!("{a:?}"),
+            };
+            let rtt = p.rtt().as_millis() as u64;
+            emit(serde_json::json!({"Path": {"direct": p.is_ip(), "addr": addr, "rtt": rtt, "dial": dial}}).to_string());
+            return;
+        }
+    }
+}
+
 fn conn_event(up: bool, err: &str) {
     emit(serde_json::json!({"Conn": {"up": up, "err": err}}).to_string());
 }
@@ -97,7 +114,8 @@ pub fn parse_pair_link(link: &str) -> Option<(String, String)> {
 pub fn connect(key_dir: &str, server: &str, token: &str, name: &str) -> Result<()> {
     let c = core();
     let server: iroh::EndpointId = server.trim().parse().context("bad server id")?;
-    let key = device_key(&PathBuf::from(key_dir))?;
+    let dir = PathBuf::from(key_dir);
+    let key = device_key(&dir)?;
     // A second connect to the same server without a pairing token while the link task is
     // still alive (it retries on its own) must not tear the live connection down: that
     // showed up on the vm as "connected, connected, closed by peer: 0".
@@ -110,7 +128,7 @@ pub fn connect(key_dir: &str, server: &str, token: &str, name: &str) -> Result<(
     *c.out.lock() = Some(tx);
     let (token, name) = (token.trim().to_string(), name.to_string());
     c.rt.spawn(async move {
-        if let Err(e) = link(key, server, token, name, rx).await {
+        if let Err(e) = link(key, dir, server, token, name, rx).await {
             conn_event(false, &format!("{e:#}"));
         }
     });
@@ -119,6 +137,7 @@ pub fn connect(key_dir: &str, server: &str, token: &str, name: &str) -> Result<(
 
 async fn link(
     key: iroh::SecretKey,
+    dir: PathBuf,
     server: iroh::EndpointId,
     mut token: String,
     name: String,
@@ -139,11 +158,30 @@ async fn link(
     let mut backoff = 1u64;
     loop {
         let r: Result<()> = async {
-            let conn = tokio::time::timeout(Duration::from_secs(20), ep.connect(server, ALPN))
+            // Dial the server's last known direct addresses too (saved from its Addrs
+            // message): with them QUIC goes straight to udp/60010 instead of waiting for
+            // relay discovery and holepunching to find a direct path.
+            let known: Vec<iroh::TransportAddr> = std::fs::read_to_string(dir.join("addrs.txt"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .map(iroh::TransportAddr::Ip)
+                .collect();
+            let addr = iroh::EndpointAddr::from_parts(server, known);
+            let t0 = std::time::Instant::now();
+            let conn = tokio::time::timeout(Duration::from_secs(20), ep.connect(addr, ALPN))
                 .await
                 .context("connect timed out")?
                 .context("connect")?;
             let (mut w, mut r) = conn.open_bi().await?;
+            path_event(&conn, t0.elapsed().as_millis() as u64);
+            let pc = conn.clone();
+            let _paths = AbortOnDrop(tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    path_event(&pc, 0);
+                }
+            }));
             if !token.is_empty() {
                 write_msg(&mut w, &ClientMsg::Pair { token: token.clone(), name: name.clone() }).await?;
             }
@@ -179,6 +217,9 @@ async fn link(
                             backoff = 1;
                             conn_event(true, "");
                         }
+                        if let ServerMsg::Addrs(a) = &m {
+                            let _ = std::fs::write(dir.join("addrs.txt"), a.join("\n"));
+                        }
                         emit(serde_json::to_string(&m)?);
                     }
                     m = rx.recv() => match m {
@@ -197,8 +238,9 @@ async fn link(
         if rx.is_closed() {
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_secs(backoff)).await;
-        backoff = (backoff * 2).min(15);
+        // First retry is quick (a dropped wifi→mobile handover usually just needs a redial).
+        tokio::time::sleep(Duration::from_millis(250 * backoff)).await;
+        backoff = (backoff * 2).min(32);
     }
 }
 

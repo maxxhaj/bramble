@@ -173,7 +173,9 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
         tokio::spawn(async move {
             // the direct addresses iroh found (tailscale0's 100.x should be among them)
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            eprintln!("quic: direct addrs {:?}", ep.addr().ip_addrs().collect::<Vec<_>>());
+            let ips: Vec<_> = ep.addr().ip_addrs().cloned().collect();
+            eprintln!("quic: direct addrs {ips:?}");
+            let _ = ADDRS.set(ips.iter().filter(|a| !a.ip().is_loopback()).map(|a| a.to_string()).collect());
         });
     }
     while let Some(incoming) = ep.accept().await {
@@ -185,6 +187,7 @@ pub async fn run(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) -> Result<
                 Err(e) => return eprintln!("quic: handshake failed from {from}: {e:#}"),
             };
             let id = conn.remote_id().to_string();
+            watch_path(conn.clone(), id[..8].to_string());
             if conn.alpn() == bramble_proto::ALPN_FWD {
                 return forward(conn, id).await;
             }
@@ -265,3 +268,40 @@ async fn forward(conn: iroh::endpoint::Connection, id: String) {
         });
     }
 }
+
+/// "direct 1.2.3.4:5 41ms" / "relay https://… 290ms" for the path carrying data now.
+pub fn path_desc(conn: &iroh::endpoint::Connection) -> String {
+    for p in conn.paths().iter() {
+        if p.is_selected() {
+            let rtt = p.rtt().as_millis();
+            return match p.remote_addr() {
+                iroh::TransportAddr::Ip(a) => format!("direct {a} {rtt}ms"),
+                iroh::TransportAddr::Relay(u) => format!("relay {u} {rtt}ms"),
+                a => format!("{a:?} {rtt}ms"),
+            };
+        }
+    }
+    "none".into()
+}
+
+/// Log every change of route (relay → direct and back) for one connection.
+fn watch_path(conn: iroh::endpoint::Connection, who: String) {
+    tokio::spawn(async move {
+        let mut last = String::new();
+        while conn.close_reason().is_none() {
+            let d = path_desc(&conn);
+            let kind = d.split(' ').next().unwrap_or("").to_string();
+            if kind != last {
+                eprintln!("quic: {who} path {d}");
+                last = kind;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+
+/// This endpoint's direct addresses, for clients to dial without discovery.
+pub fn direct_addrs() -> Vec<String> {
+    ADDRS.get().cloned().unwrap_or_default()
+}
+static ADDRS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();

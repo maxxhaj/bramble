@@ -115,6 +115,11 @@ object Link {
     // ---- timings (Settings diagnostics) and the last-known UI shown before the link is up
     var connectAt = 0L
     var firstUpMs by mutableIntStateOf(-1)
+    /** Route the link uses now (from core's Path event): direct udp or the n0 relay. */
+    var direct by mutableStateOf(false)
+    var pathAddr by mutableStateOf("")
+    var pathRtt by mutableIntStateOf(-1)
+    var dialMs by mutableIntStateOf(-1)
     var attachAt = 0L
     var frameMs by mutableIntStateOf(-1)
     private var prefs: android.content.SharedPreferences? = null
@@ -214,6 +219,12 @@ object Link {
                 if (connErr.contains("not paired")) notPaired = true
                 if (up) { bye = ""; openRun?.let { msg("OpenRun", JSONObject().put("run", it)) } }
             }
+            "Path" -> {
+                val p = v as JSONObject
+                direct = p.optBoolean("direct"); pathAddr = p.optString("addr"); pathRtt = p.optInt("rtt", -1)
+                p.optInt("dial", 0).let { if (it > 0) dialMs = it }
+            }
+            "Addrs" -> {}
             "Health" -> { health = v as? JSONObject; ping() }
             "Pong" -> { val t = (v as? Number)?.toLong() ?: v.toString().toLongOrNull() ?: 0L; if (t > 0) rtt = (System.nanoTime() / 1_000_000 - t).toInt() }
             "Bye" -> bye = (v as? JSONObject)?.str("reason") ?: "restarting"
@@ -412,6 +423,7 @@ object Link {
     /** One line: what the phone sees right now. */
     fun diag(): String = "app ${BuildConfig.VERSION_NAME} · server v$serverVersion · " +
         (if (up) "link up" else if (connecting) "connecting" else "offline") + (if (rtt >= 0) " · ${rtt}ms" else "") +
+        (if (pathAddr.isNotEmpty()) " · ${if (direct) "direct" else "relay"} $pathAddr ${pathRtt}ms" else "") + (if (dialMs >= 0) " · dial ${dialMs}ms" else "") +
         (if (lastSeen > 0) " · last msg ${ago(lastSeen).ifEmpty { "now" }}" else "") +
         (if (firstUpMs >= 0) " · link up in ${firstUpMs}ms" else "") + (if (frameMs >= 0) " · first frame ${frameMs}ms" else "")
 

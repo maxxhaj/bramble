@@ -485,6 +485,9 @@ where
                         .await?;
                     }
                     ver.store(version, Ordering::Relaxed);
+                    if version >= 27 {
+                        tx.send(ServerMsg::Addrs(quic::direct_addrs())).await?;
+                    }
                     device = d;
                     tx.send(ServerMsg::Sessions(hub.list())).await?;
                     for m in hub.world.snapshot() {
