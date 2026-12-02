@@ -5,7 +5,7 @@
 ## TL;DR
 - **Server (brambled): done and deployed.** Master `15af5bb`, protocol v31. `scripts/e2e/sweep.sh`: every check passes (40 engines + restart survives).
 - **Mac client (brambler, owned by mac-claude):** uses v28–v31 (policy, devices, audit, mission control, since, replay verified).
-- **Android:** inbox, push, Control and Devices are written on branch `android-scroll-test`, but not merged and not released yet. Last release is android-v0.1.21.
+- **Android:** **android-v0.1.27** is released. It adds inbox, UnifiedPush push, the Control screen (since/usage/rewind) and Devices; the tap sweep found 330 taps and 0 dead.
 - **Relay:** on. Oracle VCN TCP 8443 is open, reachable from outside (Mac curl 200), and only paired devices may use it.
 
 ## Server: what is live (crates/brambled)
@@ -30,11 +30,12 @@
   - TermView scroll OOM fix: android-shots green.
   - Inbox screen + UnifiedPush (Push.kt, PushServiceImpl, ReplyReceiver; notification buttons and inline reply → InboxReply). android-shots run 46979772393 green.
   - Control screen (since, usage, rewind) + Devices panel in Settings. Compile check green; android-shots run 46981688694 was running at the time of writing.
-- **To finish:** shots green → check screenshots phone-inbox/phone-control → merge to master → run `.github/workflows/android.yml` with `release` → release android-v0.1.<run>.
+- Merged to master (310cff9), then released as android-v0.1.27.
+- `BRAMBLE_FORCE_RELAY=1` (bramble-core, 4b2f345) forces the own-relay path. From the VM, brambled logged the path as the relay.
 - **Still missing on the phone:** policy editor, replay viewer (ReplayStart/Frame/ReplayResize), Path display (direct vs relay), predictive local echo like the Mac (`predict.rs`), review-queue prompt.
 
 ## Next, in order
-1. Merge android-scroll-test and cut the APK. Minhaj installs ntfy, then turns push on (Settings → phone push) and taps "test".
+1. Minhaj installs v0.1.27 and ntfy, then turns push on (Settings → phone push) and taps "test".
 2. Phone: Path display, replay viewer, policy editor. Next APK.
 3. Real-world checks: push via ntfy, forced relay, account switch (needs a second Claude login).
 4. VISION.md items left for vm-claude: FanOut, scheduler / issue → worktree.
