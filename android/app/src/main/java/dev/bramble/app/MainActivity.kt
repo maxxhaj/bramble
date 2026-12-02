@@ -183,7 +183,9 @@ private fun TopBar(menu: (() -> Unit)?) {
         T(
             " " + when {
                 Link.bye.isNotEmpty() -> "restarting"
-                Link.up -> (if (wide) m?.str("host")?.ifEmpty { null } ?: "online" else "") + if (Link.rtt >= 0) "  ${Link.rtt}ms" else ""
+                Link.up -> (if (wide) m?.str("host")?.ifEmpty { null } ?: "online" else "") +
+                    (if (Link.pathAddr.isNotEmpty()) "  " + (if (Link.direct) "direct" else "relay") else "") +
+                    if (Link.rtt >= 0) "  ${Link.rtt}ms" else ""
                 Link.connecting -> "connecting"
                 else -> "offline"
             },

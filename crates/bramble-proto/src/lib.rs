@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 26;
+pub const VERSION: u16 = 27;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -884,6 +884,9 @@ pub enum ServerMsg {
         ok: bool,
         msg: String,
     },
+    /// v27: the server's direct UDP addresses ("ip:port"), sent after Welcome so a client
+    /// can dial them next time instead of waiting on relay discovery + holepunching.
+    Addrs(Vec<String>),
 }
 
 /// v26 account slot as clients see it: no secrets, no paths.
