@@ -89,6 +89,8 @@ object Link {
     fun name() = "android-" + Build.MODEL.replace(' ', '-')
 
     fun connect(ctx: Context, server: String, token: String) {
+        // already linked (or retrying) to this vm: a second connect would drop the live link
+        if (token.isEmpty() && server == this.server && (up || connecting)) return
         ctx.getSharedPreferences("bramble", 0).edit().putString("server", server).apply()
         this.server = server
         notPaired = false

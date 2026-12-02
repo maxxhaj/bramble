@@ -98,6 +98,13 @@ pub fn connect(key_dir: &str, server: &str, token: &str, name: &str) -> Result<(
     let c = core();
     let server: iroh::EndpointId = server.trim().parse().context("bad server id")?;
     let key = device_key(&PathBuf::from(key_dir))?;
+    // A second connect to the same server without a pairing token while the link task is
+    // still alive (it retries on its own) must not tear the live connection down: that
+    // showed up on the vm as "connected, connected, closed by peer: 0".
+    let same = c.link.lock().as_ref().map(|(_, s)| *s == server).unwrap_or(false);
+    if token.trim().is_empty() && same && c.out.lock().as_ref().is_some_and(|t| !t.is_closed()) {
+        return Ok(());
+    }
     let (tx, rx) = tmpsc::unbounded_channel();
     // Dropping the old sender ends the old link task.
     *c.out.lock() = Some(tx);
