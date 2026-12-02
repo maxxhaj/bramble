@@ -277,16 +277,16 @@ impl Brambler {
                     cx.notify();
                 })));
             }
-            right = right.child(bar);
+            right = right.child(bar).children(self.review_bar(cx));
             if diffs.is_empty() {
                 right = right.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("loading the diff, or there is nothing to show"));
             }
             for d in diffs {
-                right = right.child(div().flex_none().child(crate::cc::diff(d)));
+                right = right.child(div().flex_none().child(self.review_diff(d, cx)));
             }
         } else {
             right = match &self.git.file {
-                Some((_, _, Some(d))) => right.child(div().flex_none().child(crate::cc::diff(d))),
+                Some((_, _, Some(d))) => right.children(self.review_bar(cx)).child(div().flex_none().child(self.review_diff(d, cx))),
                 Some((path, _, None)) => right.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("no text diff for {path} (new, binary, or still loading)"))),
                 None => right.child(div().text_size(px(11.5)).text_color(rgb(FAINT)).child("pick a changed file or a task to read its diff")),
             };

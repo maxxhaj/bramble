@@ -20,7 +20,11 @@ fn status_of(s: AgentStatus, agent: bool) -> (u32, &'static str) {
 
 /// "agentdeck_herd-vm-claude_f90bbed7" → "herd-vm"; "home2" → "home2".
 pub fn pretty(t: &TmuxSession) -> String {
-    let n = t.name.strip_prefix("agentdeck_").unwrap_or(&t.name);
+    pretty_name(&t.name)
+}
+
+pub fn pretty_name(name: &str) -> String {
+    let n = name.strip_prefix("agentdeck_").unwrap_or(name);
     let n = match n.rsplit_once('_') {
         Some((a, b)) if b.len() >= 6 && b.chars().all(|c| c.is_ascii_hexdigit()) => a,
         _ => n,

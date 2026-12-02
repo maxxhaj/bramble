@@ -16,6 +16,7 @@ mod lsp;
 mod pair;
 mod palette;
 mod predict;
+mod review;
 mod pr;
 mod radial;
 mod restore;
@@ -131,6 +132,7 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    review: review::Review,
     accts: accounts::Accounts,
     /// language server for the file open in the editor, and the last id we gave one
     lsp: Option<lsp::Client>,
@@ -407,6 +409,7 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            review: review::Review::new(window, cx),
             accts: accounts::Accounts::new(window, cx),
             lsp: None,
             lsp_n: 0,
@@ -460,6 +463,7 @@ impl Brambler {
             _rx: rx,
         };
         s._home_tick = Some(Self::home_ticker(cx));
+        s.review_subscribe(window, cx);
         // --home: open on the dashboard instead of filling the grid with running agents
         if std::env::args().any(|a| a == "--home" || a.starts_with("--edit=") || a.starts_with("--mode=")) {
             s.auto_opened = true;
@@ -527,6 +531,14 @@ impl Brambler {
         if let Some(k) = std::env::args().find_map(|a| a.strip_prefix("--radial=").map(String::from)) {
             s.mouse = (700.0, 420.0);
             s.open_radial(if k == "go" { radial::Kind::Go } else { radial::Kind::Start });
+        }
+        // --review-demo shows the review screen on a made-up diff (used to check screens)
+        if std::env::args().any(|a| a == "--review-demo") {
+            use bramble_proto::{FileDiff, Hunk};
+            s.git.file = Some(("src/lib.rs".into(), false, Some(FileDiff { path: "src/lib.rs".into(), added: 2, removed: 1, hunks: vec![Hunk { header: "@@ -10,3 +10,4 @@".into(), lines: vec![(' ', "fn total(xs: &[u32]) -> u32 {".into()), ('-', "    xs.iter().sum()".into()), ('+', "    let mut t = 0;".into()), ('+', "    for x in xs { t += x }".into()), (' ', "}".into())] }] })));
+            s.review.comments.push(review::Comment { path: "src/lib.rs".into(), line: 10, tag: '+', code: "let mut t = 0;".into(), text: "sum() was fine, why the loop?".into() });
+            s.review.sel = Some(("src/lib.rs".into(), 11, '+'));
+            s.set_mode(sys::Mode::Git);
         }
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {

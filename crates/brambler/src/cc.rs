@@ -14,8 +14,8 @@ const SIZE: f32 = 13.0;
 const LH: f32 = 20.0;
 const ORANGE: u32 = 0xd77757; // Claude's spinner colour
 const CODE: u32 = 0xe0a878; // inline code, Caelestia tertiary
-const ADD_BG: u32 = 0x233a1e;
-const DEL_BG: u32 = 0x4d1a1a;
+pub(crate) const ADD_BG: u32 = 0x233a1e;
+pub(crate) const DEL_BG: u32 = 0x4d1a1a;
 
 fn mono() -> Div {
     div().font_family(MONO).text_size(px(SIZE)).line_height(px(LH))
