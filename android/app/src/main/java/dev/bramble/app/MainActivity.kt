@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 enum class Tab(val label: String, val icon: String) {
     Home("home", "layout-grid"),
     Live("live", "users"),
+    Inbox("inbox", "message-square"),
     Files("files", "folder"),
     Git("git", "git-branch"),
     Preview("preview", "globe"),
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         enableEdgeToEdge()
         pairLink = intent?.data
+        if (intent?.hasExtra("inbox") == true) Nav.tab = Tab.Inbox
         Link.resume(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = H.BG, surface = H.PANEL, primary = H.ACCENT, onSurface = H.FG)) {
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         i.data?.let { pairLink = it }
+        if (i.hasExtra("inbox")) Nav.tab = Tab.Inbox
     }
 
     @Composable
@@ -265,6 +268,7 @@ fun Content(compact: Boolean) = Nav.tab.let { tab ->
     when (tab) {
         Tab.Home -> HomeScreen(compact)
         Tab.Live -> LiveScreen()
+        Tab.Inbox -> InboxScreen()
         Tab.Files -> FilesScreen()
         Tab.Git -> GitScreen()
         Tab.Preview -> PreviewScreen()

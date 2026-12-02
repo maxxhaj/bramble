@@ -61,6 +61,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     // QR pairing: camera scan screen + permission handling, pure java, no play services
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("org.unifiedpush.android:connector:3.3.6")
 
     testImplementation(bom)
     testImplementation("junit:junit:4.13.2")
