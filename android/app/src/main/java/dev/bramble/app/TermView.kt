@@ -14,6 +14,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -99,6 +100,26 @@ class TermView(ctx: Context) : View(ctx) {
         val fit = if (t.cols > 0 && t.rows > 0) minOf(1f, width / (t.cols * cw), height / (t.rows * ch)) else 1f
         c.save()
         c.scale(fit, fit)
+        if (scroller.computeScrollOffset()) { histPx = scroller.currY.toFloat(); postInvalidateOnAnimation() }
+        histPx = histPx.coerceIn(0f, maxHistPx())
+        val shift = histPx
+        val up = (shift / ch).toInt()
+        if (Link.histUp != up) post { Link.histUp = up }
+        if (shift > 0f) {
+            // history wrapped to our width, bottom line sits right above the live screen
+            val wrapped = wrappedHist()
+            paint.typeface = regular; paint.textSkewX = 0f; paint.isUnderlineText = false; paint.isStrikeThruText = false
+            paint.color = 0xFFB9B2AB.toInt(); paint.alpha = 0xFF
+            val first = floor(shift / ch).toInt() + 1
+            for (k in 1..first) {
+                val idx = wrapped.size - k
+                if (idx < 0) break
+                val y = shift - k * ch
+                if (y + ch < 0 || y > height) continue
+                c.drawText(wrapped[idx], 0f, y + ascent, paint)
+            }
+        }
+        c.translate(0f, shift)
         for (r in 0 until t.rows) {
             val line = t.lines.getOrNull(r) ?: continue
             val y = r * ch
@@ -134,6 +155,34 @@ class TermView(ctx: Context) : View(ctx) {
         }
     }
 
+    // ---- local scrollback: pixels scrolled up into Link.hist (0 = live)
+    private var histPx = 0f
+    private val scroller = OverScroller(ctx)
+    private var wrapKey: Any? = null
+    private var wrapCache: List<String> = emptyList()
+    private fun cols() = if (cw > 0) floor(width / cw).toInt().coerceAtLeast(20) else 80
+    private fun wrappedHist(): List<String> {
+        val h = Link.hist; val n = cols()
+        val key = System.identityHashCode(h) to n
+        if (key != wrapKey) {
+            val out = ArrayList<String>(h.size)
+            for (l in h) { val s = l.trimEnd(); if (s.isEmpty()) out.add("") else s.chunked(n).forEach { out.add(it) } }
+            wrapCache = out; wrapKey = key
+        }
+        return wrapCache
+    }
+    private fun maxHistPx() = wrappedHist().size * ch
+    val scrolled get() = histPx > 0f
+    fun toLive() { scroller.forceFinished(true); histPx = 0f; invalidate() }
+    private fun scrollBy(dy: Float) {
+        // finger down (dy < 0) = older lines
+        if (histPx == 0f && dy < 0 && System.currentTimeMillis() - Link.histAt > 3000) Link.fetchHistory()
+        histPx = (histPx - dy).coerceIn(0f, maxHistPx())
+        // near the top of what we have: ask for more (tmux keeps up to its history-limit)
+        if (histPx > maxHistPx() - height && System.currentTimeMillis() - Link.histAt > 3000) Link.fetchHistory()
+        invalidate()
+    }
+
     // ---- touch: tap = keyboard, drag = scrollback (or arrows in full-screen apps), pinch = font size
     private var scrollAcc = 0f
     private val scale = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -148,10 +197,17 @@ class TermView(ctx: Context) : View(ctx) {
         }
     })
     private val gestures = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent) = true
+        override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); return true }
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (Link.term.altScreen || scale.isInProgress) return false
+            scroller.fling(0, histPx.toInt(), 0, vy.toInt(), 0, 0, 0, maxHistPx().toInt())
+            postInvalidateOnAnimation()
+            return true
+        }
         override fun onSingleTapUp(e: MotionEvent): Boolean { showKeyboard(); return true }
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scale.isInProgress) return true
+            if (!Link.term.altScreen) { scrollBy(dy); return true }
             scrollAcc += dy
             val n = (scrollAcc / ch).toInt()
             if (n == 0) return true
@@ -184,6 +240,7 @@ class TermView(ctx: Context) : View(ctx) {
     fun send(s: String) {
         // Typing jumps back to live output.
         if (Link.term.offset != 0) Link.scroll(0)
+        if (histPx > 0f) toLive()
         Link.input(s.toByteArray())
     }
 

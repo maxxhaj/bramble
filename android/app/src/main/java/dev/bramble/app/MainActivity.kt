@@ -51,6 +51,8 @@ object Nav {
     var repo by mutableStateOf("")
     var web by mutableStateOf<Pair<String, String>?>(null) // title, url
     var file by mutableStateOf<String?>(null)
+    /** Procs sort, set by the home gauges: "cpu" or "mem". */
+    var procSort by mutableStateOf("cpu")
     val back = ArrayDeque<Tab>()
     fun go(t: Tab) { if (t != tab) { back.addLast(tab); if (back.size > 20) back.removeFirst() }; tab = t }
     fun repoName(): String = Link.repos.firstOrNull { it.str("path") == repo }?.str("name") ?: repo.substringAfterLast('/').ifEmpty { "~" }

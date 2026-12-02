@@ -508,8 +508,13 @@ fun ProcsScreen() {
     var sel by remember { mutableStateOf<JSONObject?>(null) }
     Column(Modifier.fillMaxSize()) {
         Head("processes", "${Link.procs.size} running")
-        Box(Modifier.padding(10.dp)) { Field(filter, { filter = it }, "filter") }
-        val ps = Link.procs.filter { filter.isBlank() || it.str("command").contains(filter, true) }.sortedByDescending { it.optDouble("cpu") }
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { Field(filter, { filter = it }, "filter") }
+            Key("cpu", primary = Nav.procSort == "cpu", needsVm = false) { Nav.procSort = "cpu" }
+            Key("mem", primary = Nav.procSort == "mem", needsVm = false) { Nav.procSort = "mem" }
+        }
+        val ps = Link.procs.filter { filter.isBlank() || it.str("command").contains(filter, true) }
+            .sortedByDescending { if (Nav.procSort == "mem") it.optLong("mem").toDouble() else it.optDouble("cpu") }
         if (ps.isEmpty()) Note(if (Link.up) "loading…" else "offline")
         LazyColumn {
             items(ps, key = { it.optInt("pid") }) { p ->
@@ -782,6 +787,14 @@ fun SettingsScreen() {
                 Link.say("report copied, paste it to Claude")
             }
             Key("forget this vm", danger = true, icon = "log-out") { Link.forget(ctx) }
+        }
+        Panel(title = "other devices") {
+            T("offer to continue what another device (the Mac) had open", H.FAINT, 11.sp)
+            Key(if (WS.restoreOn) "continue banner: on" else "continue banner: off", primary = WS.restoreOn, needsVm = false) {
+                WS.restoreOn = !WS.restoreOn
+                ctx.getSharedPreferences("bramble", 0).edit().putBoolean("restoreOn", WS.restoreOn).apply()
+                if (!WS.restoreOn) WS.restoreOffer = null
+            }
         }
         Panel(title = "notifications") {
             if (Link.notes.isEmpty()) T("none yet", H.FAINT, 11.sp)

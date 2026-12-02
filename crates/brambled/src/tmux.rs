@@ -18,6 +18,19 @@ fn tmux(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Phone and Mac attached to one session must not fight over its size: the
+/// windows follow whichever client typed last (`window-size latest`), and
+/// `aggressive-resize` sizes each window by the clients that look at it.
+/// Set per window of the session, so other tmux users keep their defaults.
+pub fn follow_latest(name: &str) {
+    let t = format!("={name}");
+    let Some(ws) = tmux(&["list-windows", "-t", &t, "-F", "#{window_id}"]) else { return };
+    for w in ws.lines().filter(|l| !l.is_empty()) {
+        let _ = tmux(&["set-option", "-w", "-t", w, "window-size", "latest"]);
+        let _ = tmux(&["set-option", "-w", "-t", w, "aggressive-resize", "on"]);
+    }
+}
+
 /// What the pane really runs: tmux reports `node`/`bash` for wrappers, so
 /// look at the pane process and its children too.
 fn agent_of(command: &str, pane_pid: u32) -> Option<AgentKind> {

@@ -1386,6 +1386,10 @@ async fn attach_tmux(
         .iter()
         .find(|t| t.name == name)
         .map(|t| t.cwd.clone());
+    if !ignore_size {
+        let n = name.clone();
+        let _ = tokio::task::spawn_blocking(move || tmux::follow_latest(&n)).await;
+    }
     // `=name` is an exact match; killing this PTY only detaches.
     let mut cmd: Vec<String> = vec!["tmux".into(), "attach-session".into()];
     if ignore_size {

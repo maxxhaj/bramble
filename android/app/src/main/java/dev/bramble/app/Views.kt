@@ -31,6 +31,18 @@ import org.json.JSONObject
 @Composable
 fun PairScreen(act: Activity) {
     var text by remember { mutableStateOf("") }
+    // zxing-android-embedded asks for the camera itself and hands back the QR text
+    val scan = androidx.activity.compose.rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
+        val s = r.contents?.trim().orEmpty()
+        val u = runCatching { Uri.parse(s) }.getOrNull()
+        val srv = u?.takeIf { it.scheme == "bramble" }?.getQueryParameter("server")
+        val tok = u?.getQueryParameter("token")
+        when {
+            s.isEmpty() -> Link.say(if (r.originalIntent?.hasExtra(com.google.zxing.client.android.Intents.Scan.MISSING_CAMERA_PERMISSION) == true) "camera permission denied, paste the link instead" else "scan cancelled")
+            srv.isNullOrBlank() || tok.isNullOrBlank() -> { text = s; Link.say("that QR isn't a bramble pair link", bad = true) }
+            else -> { text = s; Link.connect(act, srv, tok) }
+        }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -45,6 +57,11 @@ fun PairScreen(act: Activity) {
             Step("1", "On the Mac: ⌘K → Pair phone. A QR shows up.")
             Step("2", "Scan it with the camera. The link opens this app and pairs.")
             Step("3", "No camera? On the vm run  bramble pairlink  and paste the link here.")
+            Key("scan the QR", primary = true, icon = "qr-code", needsVm = false) {
+                scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+                    .setPrompt("point at the QR on the Mac").setBeepEnabled(false).setOrientationLocked(false))
+            }
+            T("or paste the link:", H.FAINT, 11.sp)
             Field(text, { text = it }, "bramble://pair?server=…&token=…", singleLine = false, minHeight = 64.dp)
             val u = runCatching { Uri.parse(text.trim()) }.getOrNull()
             val ok = u?.scheme == "bramble" && !u.getQueryParameter("server").isNullOrBlank() && !u.getQueryParameter("token").isNullOrBlank()
@@ -89,7 +106,8 @@ fun TermScreen() {
             Pip(if (Link.up) H.GREEN else H.AMBER)
             Spacer(Modifier.width(8.dp))
             T(listOf(Link.term.title, Link.openTitle).firstOrNull { it.isNotBlank() && it != "null" } ?: "session", H.FG, 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
-            if (Link.term.offset > 0) T("↑${Link.term.offset}  live ↓", H.ACCENT, 11.sp, modifier = Modifier.clickable { Link.scroll(0) }.padding(horizontal = 8.dp))
+            if (Link.histUp > 0) T("↑${Link.histUp}  live ↓", H.ACCENT, 11.sp, modifier = Modifier.clickable { view?.toLive() }.padding(horizontal = 8.dp))
+            else if (Link.term.offset > 0) T("↑${Link.term.offset}  live ↓", H.ACCENT, 11.sp, modifier = Modifier.clickable { Link.scroll(0) }.padding(horizontal = 8.dp))
             Box(Modifier.size(44.dp).clickable { view?.showKeyboard() }, contentAlignment = Alignment.Center) { Ico("keyboard", 16.dp) }
         }
         Divider()

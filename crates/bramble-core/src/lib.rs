@@ -124,11 +124,17 @@ async fn link(
     name: String,
     mut rx: tmpsc::UnboundedReceiver<ClientMsg>,
 ) -> Result<()> {
-    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
-        .secret_key(key)
-        .bind()
-        .await
-        .context("bind endpoint")?;
+    // One endpoint for the life of the app: a fresh one re-does relay discovery and
+    // loses the direct paths the old one already found (slow reconnects on the phone).
+    let old = core().link.lock().as_ref().map(|(e, _)| e.clone());
+    let ep = match old {
+        Some(e) if !e.is_closed() && e.id() == key.public() => e,
+        _ => iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+            .secret_key(key)
+            .bind()
+            .await
+            .context("bind endpoint")?,
+    };
     *core().link.lock() = Some((ep.clone(), server));
     let mut backoff = 1u64;
     loop {

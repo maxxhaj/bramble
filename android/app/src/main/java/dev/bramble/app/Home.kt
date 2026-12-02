@@ -63,9 +63,9 @@ private fun Dial(compact: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val g: Dp = if (compact) (maxWidth / 3.4f).coerceAtMost(130.dp) else 150.dp
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            Gauge(cpu, "cpu", "${m?.optInt("cores") ?: 0} cores", g, H.STEEL)
-            Wolf(g * 1.15f)
-            Gauge(mem, "memory", "${human(memU)} of ${human(memT)}", g, H.COPPER)
+            Gauge(cpu, "cpu", "${m?.optInt("cores") ?: 0} cores", g, H.STEEL) { Nav.procSort = "cpu"; Nav.go(Tab.Procs) }
+            Wolf(g * 1.15f) { Nav.go(Tab.Live) }
+            Gauge(mem, "memory", "${human(memU)} of ${human(memT)}", g, H.COPPER) { Nav.procSort = "mem"; Nav.go(Tab.Procs) }
         }
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -83,9 +83,9 @@ private fun Dial(compact: Boolean) {
 
 /** 270° ring like the Mac's, value in the middle. */
 @Composable
-private fun Gauge(pct: Float, label: String, sub: String, size: Dp, color: androidx.compose.ui.graphics.Color) {
+private fun Gauge(pct: Float, label: String, sub: String, size: Dp, color: androidx.compose.ui.graphics.Color, open: () -> Unit) {
   // the detail line sits under the ring: inside it, "3.8 G of 23.4 G" ran into the arc on narrow phones
-  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+  Column(Modifier.clickable(onClickLabel = "processes by $label", onClick = open), horizontalAlignment = Alignment.CenterHorizontally) {
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val sw = size.toPx() * .035f
@@ -115,8 +115,8 @@ private fun Gauge(pct: Float, label: String, sub: String, size: Dp, color: andro
 }
 
 @Composable
-private fun Wolf(size: Dp) {
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+private fun Wolf(size: Dp, open: () -> Unit) {
+    Box(Modifier.size(size).clickable(onClickLabel = "live sessions", onClick = open), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = this.size.width / 2
             for (i in 0 until 60) {

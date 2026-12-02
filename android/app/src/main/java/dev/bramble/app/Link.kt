@@ -81,6 +81,16 @@ object Link {
     var viewOnly by mutableStateOf(false)
 
     val term = Term()
+    /** Local scrollback (plain lines from tmux, oldest first), so scrolling never waits on the network. */
+    @Volatile var hist: List<String> = emptyList()
+    var histAt = 0L
+    /** Lines the terminal view is scrolled up locally (shown in the header). */
+    var histUp by mutableIntStateOf(0)
+    fun fetchHistory() {
+        val n = openTitle.ifEmpty { return }
+        histAt = System.currentTimeMillis() // one request in flight at a time
+        msg("TmuxRead", JSONObject().put("name", n).put("lines", 3000).put("ansi", false))
+    }
     var termTick by mutableIntStateOf(0)
 
     private var nextId = 1000
@@ -96,12 +106,43 @@ object Link {
         notPaired = false
         connErr = ""
         connecting = true
+        if (connectAt == 0L) connectAt = System.currentTimeMillis()
         val err = Core.connect(ctx.filesDir.absolutePath, server, token, name())
         if (err.isNotEmpty()) { connErr = err; connecting = false }
         startPolling()
     }
 
+    // ---- timings (Settings diagnostics) and the last-known UI shown before the link is up
+    var connectAt = 0L
+    var firstUpMs by mutableIntStateOf(-1)
+    var attachAt = 0L
+    var frameMs by mutableIntStateOf(-1)
+    private var prefs: android.content.SharedPreferences? = null
+    private val cached = HashMap<String, Long>()
+    private fun cache(k: String, v: Any?) {
+        val p = prefs ?: return
+        val now = System.currentTimeMillis()
+        if (now - (cached[k] ?: 0) < 10_000) return
+        cached[k] = now
+        p.edit().putString("cache.$k", v.toString()).apply()
+    }
+    private fun restoreCache() {
+        val p = prefs ?: return
+        for (k in listOf("Machine", "Tmux", "Repos", "Ports")) {
+            val s = p.getString("cache.$k", null) ?: continue
+            val v: Any = runCatching { if (s.startsWith("[")) JSONArray(s) else JSONObject(s) }.getOrNull() ?: continue
+            when (k) {
+                "Machine" -> if (machine == null) machine = v as? JSONObject
+                "Tmux" -> if (tmux.isEmpty()) tmux = arr(v)
+                "Repos" -> if (repos.isEmpty()) repos = arr(v)
+                "Ports" -> if (ports.isEmpty()) ports = arr(v)
+            }
+        }
+    }
+
     fun resume(ctx: Context): Boolean {
+        if (prefs == null) { prefs = ctx.getSharedPreferences("bramble", 0); restoreCache() }
+        WS.restoreOn = ctx.getSharedPreferences("bramble", 0).getBoolean("restoreOn", true)
         viewOnly = false; ctx.getSharedPreferences("bramble", 0).edit().remove("fitMode").remove("viewOnly").apply()
         // // new key: old installs saved viewOnly=true and got cut-off 190-col sessions
         val s = ctx.getSharedPreferences("bramble", 0).getString("server", null) ?: return false
@@ -144,7 +185,10 @@ object Link {
                 // Frames are parsed off the main thread; the grid is applied on it.
                 if (k == "Frame") {
                     val f = o.getJSONObject(k)
-                    main.post { if (f.optInt("session") == openSession) { term.apply(f); termTick++ } }
+                    main.post { if (f.optInt("session") == openSession) {
+                        term.apply(f); termTick++
+                        if (attachAt > 0) { frameMs = (System.currentTimeMillis() - attachAt).toInt(); attachAt = 0 }
+                    } }
                 } else {
                     main.post { handle(k, o.opt(k)) }
                 }
@@ -162,6 +206,7 @@ object Link {
             "Conn" -> {
                 val c = v as JSONObject
                 up = c.optBoolean("up")
+                if (up && connectAt > 0 && firstUpMs < 0) firstUpMs = (System.currentTimeMillis() - connectAt).toInt()
                 connecting = false
                 connErr = c.optString("err")
                 if (connErr.contains("not paired")) notPaired = true
@@ -193,10 +238,10 @@ object Link {
                 }
             }
             "Welcome" -> serverVersion = (v as JSONObject).optInt("version")
-            "Machine" -> { machine = v as? JSONObject; lastSeen = System.currentTimeMillis() / 1000 }
-            "Tmux" -> { tmux = arr(v); tmuxLoaded = true }
-            "Repos" -> repos = arr(v)
-            "Ports" -> ports = arr(v)
+            "Machine" -> { machine = v as? JSONObject; lastSeen = System.currentTimeMillis() / 1000; cache(k, v) }
+            "Tmux" -> { tmux = arr(v); tmuxLoaded = true; cache(k, v) }
+            "Repos" -> { repos = arr(v); cache(k, v) }
+            "Ports" -> { ports = arr(v); cache(k, v) }
             "Procs" -> procs = arr(v)
             "Units" -> units = arr(v)
             "Net" -> net = v as? JSONObject
@@ -209,6 +254,17 @@ object Link {
                 openTitle = want
                 openSession = id
                 msg("Subscribe", JSONObject().put("session", id))
+                fetchHistory()
+            }
+            "TmuxHistory" -> {
+                val o = v as JSONObject
+                if (o.str("name") == openTitle) {
+                    // drop the visible screen at the end: the live frame draws that part
+                    val l = o.str("text").split('\n')
+                    hist = l.dropLast(term.rows.coerceAtMost(l.size)); histAt = System.currentTimeMillis()
+                    termTick++
+                }
+                last[k] = o
             }
             "Exited" -> {
                 if ((v as JSONObject).optInt("session") == openSession) term.exited = true
@@ -268,6 +324,7 @@ object Link {
 
     fun attach(name: String) {
         wantOpen = name
+        attachAt = System.currentTimeMillis()
         // the phone always sets its own size: "view only" made tmux crop a 190-column window to our 45 columns
         msg("AttachTmux", JSONObject().put("name", name))
     }
@@ -292,6 +349,7 @@ object Link {
             msg("Kill", JSONObject().put("session", it))
         }
         openSession = null
+        hist = emptyList()
     }
 
     fun input(bytes: ByteArray) {
@@ -336,7 +394,8 @@ object Link {
     /** One line: what the phone sees right now. */
     fun diag(): String = "app ${BuildConfig.VERSION_NAME} · server v$serverVersion · " +
         (if (up) "link up" else if (connecting) "connecting" else "offline") + (if (rtt >= 0) " · ${rtt}ms" else "") +
-        (if (lastSeen > 0) " · last msg ${ago(lastSeen).ifEmpty { "now" }}" else "")
+        (if (lastSeen > 0) " · last msg ${ago(lastSeen).ifEmpty { "now" }}" else "") +
+        (if (firstUpMs >= 0) " · link up in ${firstUpMs}ms" else "") + (if (frameMs >= 0) " · first frame ${frameMs}ms" else "")
 
     /** Everything worth pasting into a bug report (no tokens or keys). */
     fun report(ctx: android.content.Context): String {

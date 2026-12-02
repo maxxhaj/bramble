@@ -31,6 +31,8 @@ object WS {
     var menu by mutableStateOf<JSONObject?>(null) // session the action sheet is for
     var restoreOffer by mutableStateOf<Pair<String, List<String>>?>(null) // from, panes
     var restoreAsked = false
+    /** Settings switch: show "the mac had X open" at all (off = phone never looks at other devices). */
+    var restoreOn by androidx.compose.runtime.mutableStateOf(true)
 
     /** Every repo's worktrees, from Worktrees{repo:""}. root -> list */
     fun trees(): Map<String, List<JSONObject>> {
@@ -325,6 +327,7 @@ fun Chips(opts: List<Pair<String, String>>, sel: String, pick: (String) -> Unit)
 /** "Continue on the phone": the Mac (or another device) saved what it had open. */
 @Composable
 fun RestoreBanner() {
+    if (!WS.restoreOn) return
     LaunchedEffect(Link.up, Link.tmuxLoaded) {
         if (Link.up && Link.tmuxLoaded && !WS.restoreAsked) { WS.restoreAsked = true; Link.msg("GetState", JSONObject().put("key", "ws.last").put("shared", true)) }
     }
