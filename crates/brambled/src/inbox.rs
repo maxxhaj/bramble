@@ -132,6 +132,7 @@ fn push(s: &mut State, kind: InboxKind, t: &TmuxSession, title: String, body: St
         InboxItem { id, ts: now(), kind, title, body, tmux: Some(t.name.clone()), cwd: t.cwd.clone(), options },
     );
     s.items.truncate(MAX);
+    crate::push::notify(&s.items[0]);
 }
 
 /// Feed every tmux snapshot change. Blocking (captures panes).

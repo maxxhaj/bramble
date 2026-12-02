@@ -173,6 +173,7 @@ pub fn set_role(id: &str, role: bramble_proto::DeviceRole) -> Result<()> {
 pub fn revoke(id: &str) -> Result<usize> {
     let n = unpair(id)?;
     with_meta(|m| m.remove(id), true);
+    crate::push::forget(id);
     for (i, c) in LIVE.lock().iter() {
         if i == id {
             c.close(3u32.into(), b"revoked");

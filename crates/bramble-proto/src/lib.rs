@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 29;
+pub const VERSION: u16 = 30;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -605,6 +605,14 @@ pub enum ClientMsg {
         before: i64,
         limit: u32,
     },
+    // ---- v30: push (UnifiedPush / Web Push, RFC 8291)
+    /// This device's push setup -> `Push`.
+    GetPush,
+    /// Register (or, with an empty endpoint, remove) this device's push
+    /// endpoint -> `Push`.
+    SetPush(PushConfig),
+    /// Send a test notification to this device -> `PushResult`.
+    TestPush,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1002,6 +1010,9 @@ pub enum ServerMsg {
     },
     Devices(Vec<Device>),
     Audit(Vec<AuditEntry>),
+    // ---- v30
+    Push(PushConfig),
+    PushResult { ok: bool, msg: String },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -1814,12 +1825,36 @@ mod wire_order {
         assert_eq!(idx(&ClientMsg::Blame { repo: String::new(), path: String::new() }), 76);
         assert_eq!(idx(&ClientMsg::WatchUsage(true)), 91);
         assert_eq!(idx(&ClientMsg::GetAudit { before: 0, limit: 0 }), 102);
+        assert_eq!(idx(&ClientMsg::TestPush), 105);
         assert_eq!(idx(&ClientMsg::AttachTmuxView { name: String::new(), ignore_size: true }), 77);
         assert_eq!(idx(&ClientMsg::PairLink), 78);
         assert_eq!(idx(&ClientMsg::WatchAccounts(true)), 79);
         assert_eq!(idx(&ClientMsg::AccountSwitch { tmux: String::new(), to: String::new() }), 85);
         assert_eq!(idx(&ClientMsg::NewTeam2 { name: String::new(), cwd: String::new(), lead: Member { kind: None, model: String::new(), cwd: String::new() }, workers: vec![] }), 66);
     }
+}
+
+// ---- v30 types
+
+/// Where and when to push a device. The endpoint comes from the phone's
+/// UnifiedPush distributor (ntfy app, self-hosted ntfy, ...); payloads are
+/// Web Push encrypted (aes128gcm) to `p256dh`/`auth`, so the distributor
+/// never sees them. Payload: JSON `InboxItem`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct PushConfig {
+    /// Empty: push off.
+    pub endpoint: String,
+    /// base64url, uncompressed P-256 public key (65 bytes).
+    pub p256dh: String,
+    /// base64url, 16 bytes.
+    pub auth: String,
+    /// Inbox kinds to push. Empty: NeedsYou, Limit, Failed.
+    pub kinds: Vec<InboxKind>,
+    /// Quiet hours in the device's local time, [from, to); equal = none.
+    pub quiet_from: u8,
+    pub quiet_to: u8,
+    /// Device UTC offset in minutes.
+    pub tz_min: i16,
 }
 
 // ---- v28 types

@@ -380,6 +380,38 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // push [off | test | ENDPOINT P256DH AUTH [quiet FROM TO]]  (v30)
+        "push" => {
+            let m = match args.get(1).map(|s| s.as_str()) {
+                None => ClientMsg::GetPush,
+                Some("test") => ClientMsg::TestPush,
+                Some("off") => ClientMsg::SetPush(Default::default()),
+                Some(ep) => ClientMsg::SetPush(bramble_proto::PushConfig {
+                    endpoint: ep.into(),
+                    p256dh: args.get(2).cloned().unwrap_or_default(),
+                    auth: args.get(3).cloned().unwrap_or_default(),
+                    quiet_from: args.get(5).and_then(|x| x.parse().ok()).unwrap_or(0),
+                    quiet_to: args.get(6).and_then(|x| x.parse().ok()).unwrap_or(0),
+                    ..Default::default()
+                }),
+            };
+            write_msg(&mut w, &m).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Push(c)) => {
+                        if c.endpoint.is_empty() { println!("push off") } else { println!("push → {}  kinds {:?}  quiet {}-{}", c.endpoint, c.kinds, c.quiet_from, c.quiet_to) }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::PushResult { ok, msg }) => {
+                        println!("{} {msg}", if ok { "ok" } else { "FAILED" });
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         // recordings | replay TMUX [SECS_AGO [SPEED]] | since [SECS_AGO]  (v29)
         "recordings" | "replay" | "since" => {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;

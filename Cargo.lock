@@ -1020,6 +1020,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "base64 0.22.1",
  "bramble-proto",
  "iroh",
  "iroh-relay",
@@ -1028,6 +1029,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

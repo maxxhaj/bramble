@@ -27,6 +27,7 @@ mod policy;
 mod audit;
 mod rec;
 mod since;
+mod push;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -105,7 +106,7 @@ fn read_only(m: &ClientMsg) -> bool {
         "TmuxRead", "TeamLog", "GetAccounts", "Artifacts", "ReadChunk", "Tail", "TailStop", "Prs", "PrGet", "GetState",
         "Worktrees", "WatchFiles", "ProjectTasks", "Blame", "AttachTmuxView", "WatchAccounts", "WatchInbox",
         "ListCheckpoints", "WatchUsage", "GetPolicy", "SuggestRules", "ListRecordings", "Replay", "ReplayStop", "Since",
-        "ListDevices", "GetAudit", "ClipGet",
+        "ListDevices", "GetAudit", "ClipGet", "GetPush", "SetPush", "TestPush",
     ];
     OK.contains(&name)
 }
@@ -1120,6 +1121,23 @@ where
                     let s2 = scope.clone();
                     let rules = tokio::task::spawn_blocking(move || policy::suggest(&s2)).await?;
                     tx.send(ServerMsg::RuleSuggestions { scope, rules }).await?;
+                }
+                ClientMsg::GetPush => {
+                    let me = peer.clone().unwrap_or_else(|| "local".into());
+                    tx.send(ServerMsg::Push(push::get(&me))).await?;
+                }
+                ClientMsg::SetPush(c) => {
+                    let me = peer.clone().unwrap_or_else(|| "local".into());
+                    tx.send(match push::set(&me, c) {
+                        Ok(c) => ServerMsg::Push(c),
+                        Err(e) => ServerMsg::Error(format!("push: {e:#}")),
+                    })
+                    .await?;
+                }
+                ClientMsg::TestPush => {
+                    let me = peer.clone().unwrap_or_else(|| "local".into());
+                    let (ok, msg) = push::test(&me).await;
+                    tx.send(ServerMsg::PushResult { ok, msg }).await?;
                 }
                 ClientMsg::GetAudit { before, limit } => {
                     let v = tokio::task::spawn_blocking(move || audit::read(before, limit)).await?;
