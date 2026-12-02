@@ -1148,6 +1148,7 @@ where
                     tx.send(ServerMsg::Recordings(v)).await?;
                 }
                 ClientMsg::Replay { tmux, from, to, speed } => {
+                    let rv = ver.load(Ordering::Relaxed);
                     replay_next += 1;
                     let stream = replay_next;
                     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1155,7 +1156,7 @@ where
                     replays.insert(stream, stop.clone());
                     let t2 = tx.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = rec::replay(t2.clone(), stream, tmux, from, to, speed, stop).await {
+                        if let Err(e) = rec::replay(t2.clone(), stream, tmux, from, to, speed, stop, rv >= 31).await {
                             let _ = t2.send(ServerMsg::Error(format!("replay: {e:#}"))).await;
                             let _ = t2.send(ServerMsg::ReplayEnd { stream }).await;
                         }

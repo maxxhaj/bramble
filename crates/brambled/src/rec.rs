@@ -3,6 +3,7 @@
 //! `<dir>/<name>/<start_ms>.rec`:
 //!   header line `BRREC1 <start_ms> <cols> <rows>\n`, then frames
 //!   `[t_ms u32 le][len u32 le][bytes]` (t_ms since the segment start).
+//!   A len with the top bit set is a resize: 4 bytes `cols u16 le, rows u16 le`.
 //! Each segment opens with a snapshot of the screen (`capture-pane -e`), so
 //! playback can start at any segment. Segments roll at 2 MB or 10 min; each
 //! session keeps 16 MB, all sessions 64 MB (oldest dropped first).
@@ -80,18 +81,26 @@ struct Seg {
     start: i64,
     opened: Instant,
     bytes: u64,
+    size: (u16, u16),
+    checked: Instant,
+}
+
+const RESIZE: u32 = 0x8000_0000;
+
+fn pane_size(target: &str) -> (u16, u16) {
+    let size = tmux_out(&["display", "-p", "-t", target, "#{pane_width} #{pane_height}"]);
+    let mut it = size.split_whitespace().map(|x| x.parse::<u16>().unwrap_or(0));
+    (it.next().unwrap_or(80).max(1), it.next().unwrap_or(24).max(1))
 }
 
 fn open_seg(d: &Path, name: &str) -> Result<Seg> {
     std::fs::create_dir_all(d)?;
     let start = now_ms();
     let target = format!("={name}:");
-    let size = tmux_out(&["display", "-p", "-t", &target, "#{pane_width} #{pane_height}"]);
-    let mut it = size.split_whitespace().map(|x| x.parse::<u16>().unwrap_or(0));
-    let (cols, rows) = (it.next().unwrap_or(80).max(1), it.next().unwrap_or(24).max(1));
+    let (cols, rows) = pane_size(&target);
     let mut f = std::io::BufWriter::new(std::fs::File::create(d.join(format!("{start}.rec")))?);
     writeln!(f, "BRREC1 {start} {cols} {rows}")?;
-    let mut seg = Seg { f, start, opened: Instant::now(), bytes: 0 };
+    let mut seg = Seg { f, start, opened: Instant::now(), bytes: 0, size: (cols, rows), checked: Instant::now() };
     // screen snapshot: clear, home, the visible screen with colours, cursor
     let snap = tmux_out(&["capture-pane", "-p", "-e", "-t", &target]);
     let cur = tmux_out(&["display", "-p", "-t", &target, "#{cursor_y} #{cursor_x}"]);
@@ -126,6 +135,20 @@ pub fn record(d: &Path, name: &str) -> Result<()> {
             Err(_) => break,
         };
         let t = (now_ms() - seg.start).clamp(0, u32::MAX as i64) as u32;
+        // a resize redraws, so output follows it: check (at most 1/s) before writing
+        if seg.checked.elapsed() >= Duration::from_secs(1) {
+            seg.checked = Instant::now();
+            let sz = pane_size(&format!("={name}:"));
+            if sz != seg.size {
+                seg.size = sz;
+                let mut d = sz.0.to_le_bytes().to_vec();
+                d.extend(sz.1.to_le_bytes());
+                seg.f.write_all(&t.to_le_bytes())?;
+                seg.f.write_all(&(RESIZE | 4).to_le_bytes())?;
+                seg.f.write_all(&d)?;
+                seg.bytes += 12;
+            }
+        }
         frame(&mut seg, t, &buf[..n])?;
         seg.f.flush()?;
         if seg.bytes >= SEG_BYTES || seg.opened.elapsed() >= Duration::from_secs(SEG_SECS) {
@@ -197,24 +220,37 @@ fn prune() {
 
 fn last_frame_ms(s: &SegInfo) -> i64 {
     let mut end = s.start;
-    let _ = for_frames(&s.path, |t, _| {
+    let _ = for_frames(&s.path, |t, _e| {
         end = s.start + t as i64;
         true
     });
     end
 }
 
-fn for_frames(p: &Path, mut f: impl FnMut(u32, &[u8]) -> bool) -> Result<()> {
+#[derive(Debug, PartialEq)]
+enum Ev<'a> {
+    Out(&'a [u8]),
+    Size(u16, u16),
+}
+
+fn for_frames(p: &Path, mut f: impl FnMut(u32, Ev) -> bool) -> Result<()> {
     let (_, _, _, skip) = header(p).context("not a recording")?;
     let b = std::fs::read(p)?;
     let mut i = skip;
     while i + 8 <= b.len() {
         let t = u32::from_le_bytes(b[i..i + 4].try_into()?);
-        let n = u32::from_le_bytes(b[i + 4..i + 8].try_into()?) as usize;
+        let raw = u32::from_le_bytes(b[i + 4..i + 8].try_into()?);
+        let n = (raw & !RESIZE) as usize;
         if i + 8 + n > b.len() {
             break; // partial tail while being written
         }
-        if !f(t, &b[i + 8..i + 8 + n]) {
+        let d = &b[i + 8..i + 8 + n];
+        let ev = if raw & RESIZE != 0 && n == 4 {
+            Ev::Size(u16::from_le_bytes([d[0], d[1]]), u16::from_le_bytes([d[2], d[3]]))
+        } else {
+            Ev::Out(d)
+        };
+        if !f(t, ev) {
             break;
         }
         i += 8 + n;
@@ -251,10 +287,13 @@ pub async fn replay(
     to: i64,
     speed: f32,
     stop: Arc<AtomicBool>,
+    resize: bool,
 ) -> Result<()> {
+    // unix seconds, or ms when it is obviously ms
+    let ms = |x: i64, end: bool| if x > 100_000_000_000 { x } else if end { x * 1000 + 999 } else { x * 1000 };
     let d = dir().join(safe(&tmux));
     let segs = tokio::task::spawn_blocking(move || segments(&d)).await?;
-    let (from_ms, to_ms) = (from * 1000, if to <= 0 { i64::MAX } else { to * 1000 + 999 });
+    let (from_ms, to_ms) = (ms(from.max(0), false), if to <= 0 { i64::MAX } else { ms(to, true) });
     // the last segment starting at or before `from`, so its snapshot sets the screen
     let first = segs.iter().rposition(|s| s.start <= from_ms).unwrap_or(0);
     let Some(s0) = segs.get(first) else {
@@ -263,53 +302,84 @@ pub async fn replay(
         return Ok(());
     };
     let base = from_ms.max(s0.start);
-    tx.send(ServerMsg::ReplayStart { stream, cols: s0.cols, rows: s0.rows, start: base }).await?;
-    let clock = Instant::now();
+    enum F {
+        Out(Vec<u8>),
+        Size(u16, u16),
+    }
+    // ReplayStart carries the size at `base`; work out what that is first
+    let mut size = (s0.cols, s0.rows);
     let mut pre: Vec<u8> = vec![];
-    'outer: for s in &segs[first..] {
+    let mut queued: Vec<(i64, F)> = vec![];
+    for (k, s) in segs[first..].iter().enumerate() {
         if s.start > to_ms {
             break;
         }
-        let (start, p) = (s.start, s.path.clone());
+        let (start, p, hdr) = (s.start, s.path.clone(), (s.cols, s.rows));
         let frames = tokio::task::spawn_blocking(move || {
-            let mut v: Vec<(i64, Vec<u8>)> = vec![];
-            for_frames(&p, |t, d| {
-                v.push((start + t as i64, d.to_vec()));
+            let mut v: Vec<(i64, F)> = vec![(start, F::Size(hdr.0, hdr.1))];
+            for_frames(&p, |t, e| {
+                v.push((start + t as i64, match e {
+                    Ev::Out(d) => F::Out(d.to_vec()),
+                    Ev::Size(c, r) => F::Size(c, r),
+                }));
                 true
             })
             .map(|_| v)
         })
         .await??;
-        for (at, data) in frames {
-            if stop.load(Ordering::Relaxed) {
-                break 'outer;
-            }
+        for (at, f) in frames {
             if at > to_ms {
-                break 'outer;
+                break;
             }
-            if at < base {
-                pre.extend_from_slice(&data);
-                continue;
-            }
-            if !pre.is_empty() {
-                for c in std::mem::take(&mut pre).chunks(256 << 10) {
-                    tx.send(ServerMsg::ReplayFrame { stream, t_ms: 0, data: c.to_vec() }).await?;
+            if at < base || (k == 0 && queued.is_empty() && at == base && matches!(f, F::Size(..))) {
+                match f {
+                    F::Size(c, r) => size = (c, r),
+                    F::Out(d) => pre.extend_from_slice(&d),
                 }
+            } else {
+                queued.push((at, f));
             }
-            let rel = (at - base).max(0);
-            if speed > 0.0 {
-                let due = Duration::from_millis((rel as f64 / speed as f64) as u64);
-                let el = clock.elapsed();
-                if due > el {
-                    // long idle gaps collapse to 2 s
-                    tokio::time::sleep((due - el).min(Duration::from_secs(2))).await;
-                }
-            }
-            tx.send(ServerMsg::ReplayFrame { stream, t_ms: rel.min(u32::MAX as i64) as u32, data }).await?;
+        }
+        if stop.load(Ordering::Relaxed) {
+            break;
         }
     }
-    if !pre.is_empty() {
-        tx.send(ServerMsg::ReplayFrame { stream, t_ms: 0, data: pre }).await?;
+    tx.send(ServerMsg::ReplayStart { stream, cols: size.0, rows: size.1, start: base }).await?;
+    for c in pre.chunks(256 << 10) {
+        tx.send(ServerMsg::ReplayFrame { stream, t_ms: 0, data: c.to_vec() }).await?;
+    }
+    let clock = Instant::now();
+    let mut skew = Duration::ZERO;
+    for (at, f) in queued {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let rel = (at - base).max(0);
+        let t_ms = rel.min(u32::MAX as i64) as u32;
+        if speed > 0.0 {
+            let due = Duration::from_millis((rel as f64 / speed as f64) as u64);
+            let el = clock.elapsed() + skew;
+            if due > el {
+                // long idle gaps collapse to 2 s
+                let wait = due - el;
+                let cap = Duration::from_secs(2);
+                if wait > cap {
+                    skew += wait - cap;
+                }
+                tokio::time::sleep(wait.min(cap)).await;
+            }
+        }
+        match f {
+            F::Out(data) => tx.send(ServerMsg::ReplayFrame { stream, t_ms, data }).await?,
+            F::Size(c, r) => {
+                if (c, r) != size {
+                    size = (c, r);
+                    if resize {
+                        tx.send(ServerMsg::ReplayResize { stream, t_ms, cols: c, rows: r }).await?;
+                    }
+                }
+            }
+        }
     }
     tx.send(ServerMsg::ReplayEnd { stream }).await?;
     Ok(())
@@ -323,21 +393,27 @@ mod t {
         let d = std::env::temp_dir().join(format!("bramble-rec-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("1000.rec");
-        let mut seg = Seg { f: std::io::BufWriter::new(std::fs::File::create(&p).unwrap()), start: 1000, opened: Instant::now(), bytes: 0 };
+        let mut seg = Seg { f: std::io::BufWriter::new(std::fs::File::create(&p).unwrap()), start: 1000, opened: Instant::now(), bytes: 0, size: (100, 30), checked: Instant::now() };
         writeln!(seg.f, "BRREC1 1000 100 30").unwrap();
         frame(&mut seg, 0, b"snap").unwrap();
         frame(&mut seg, 500, b"hello").unwrap();
+        seg.f.write_all(&600u32.to_le_bytes()).unwrap();
+        seg.f.write_all(&(RESIZE | 4).to_le_bytes()).unwrap();
+        seg.f.write_all(&[120, 0, 40, 0]).unwrap();
         seg.f.flush().unwrap();
         let mut got = vec![];
-        for_frames(&p, |t, d| {
-            got.push((t, d.to_vec()));
+        for_frames(&p, |t, e| {
+            got.push(match e {
+                Ev::Out(d) => (t, String::from_utf8_lossy(d).into_owned()),
+                Ev::Size(c, r) => (t, format!("{c}x{r}")),
+            });
             true
         })
         .unwrap();
-        assert_eq!(got, vec![(0, b"snap".to_vec()), (500, b"hello".to_vec())]);
+        assert_eq!(got, vec![(0, "snap".into()), (500, "hello".into()), (600, "120x40".into())]);
         let s = segments(&d);
         assert_eq!((s[0].start, s[0].cols, s[0].rows), (1000, 100, 30));
-        assert_eq!(last_frame_ms(&s[0]), 1500);
+        assert_eq!(last_frame_ms(&s[0]), 1600);
         std::fs::remove_dir_all(&d).ok();
     }
 }

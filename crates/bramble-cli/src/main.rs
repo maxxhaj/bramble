@@ -421,13 +421,16 @@ async fn main() -> Result<()> {
                 "since" => ClientMsg::Since { ts: now - ago(1, 3600) },
                 _ => ClientMsg::Replay {
                     tmux: args.get(1).cloned().unwrap_or_default(),
-                    from: (now - ago(2, 300)) * 1000,
+                    from: now - ago(2, 300),
                     to: 0,
                     speed: args.get(3).and_then(|x| x.parse().ok()).unwrap_or(0.0),
                 },
             };
             write_msg(&mut w, &m).await?;
             let mut out = std::io::stdout();
+            // BRAMBLE_REPLAY_STATS=1: count frames instead of printing them
+            let stats = std::env::var_os("BRAMBLE_REPLAY_STATS").is_some();
+            let (mut nframes, mut bytes, mut last_t, mut mono) = (0u32, 0usize, 0u32, true);
             loop {
                 match read_msg(&mut r).await? {
                     Some(ServerMsg::Recordings(v)) => {
@@ -441,12 +444,26 @@ async fn main() -> Result<()> {
                         }
                         return Ok(());
                     }
-                    Some(ServerMsg::ReplayFrame { data, .. }) => {
+                    Some(ServerMsg::ReplayFrame { data, t_ms, .. }) => {
                         use std::io::Write;
-                        out.write_all(&data)?;
-                        out.flush()?;
+                        if stats {
+                            nframes += 1;
+                            mono &= t_ms >= last_t;
+                            last_t = t_ms;
+                            bytes += data.len();
+                        } else {
+                            out.write_all(&data)?;
+                            out.flush()?;
+                        }
                     }
-                    Some(ServerMsg::ReplayEnd { .. }) => return Ok(()),
+                    Some(ServerMsg::ReplayStart { cols, rows, .. }) if stats => println!("start {cols}x{rows}"),
+                    Some(ServerMsg::ReplayResize { t_ms, cols, rows, .. }) if stats => println!("resize at {t_ms}ms -> {cols}x{rows}"),
+                    Some(ServerMsg::ReplayEnd { .. }) => {
+                        if stats {
+                            println!("{nframes} frames, {bytes} bytes, last t_ms {last_t}, t_ms increasing: {mono}");
+                        }
+                        return Ok(());
+                    }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),
                     None => bail!("disconnected"),
                     _ => {}

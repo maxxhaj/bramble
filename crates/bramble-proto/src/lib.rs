@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 30;
+pub const VERSION: u16 = 31;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -577,7 +577,9 @@ pub enum ClientMsg {
     ListRecordings,
     /// Play back a recording between two unix times (0 = start/end) at
     /// `speed` (1.0 real time, 0 = as fast as possible) -> `ReplayStart`,
-    /// `ReplayFrame`s, `ReplayEnd`.
+    /// `ReplayFrame`s (v31+: `ReplayResize` when the pane changed size),
+    /// `ReplayEnd`. `from`/`to` are unix seconds; values above 10^11 are
+    /// taken as unix ms.
     Replay {
         tmux: String,
         from: i64,
@@ -1013,6 +1015,9 @@ pub enum ServerMsg {
     // ---- v30
     Push(PushConfig),
     PushResult { ok: bool, msg: String },
+    // ---- v31
+    /// The recorded pane changed size at `t_ms` (same clock as ReplayFrame).
+    ReplayResize { stream: u32, t_ms: u32, cols: u16, rows: u16 },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
