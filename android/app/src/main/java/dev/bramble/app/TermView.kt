@@ -74,8 +74,13 @@ class TermView(ctx: Context) : View(ctx) {
         // first run: pick the font that gives ~64 columns; later (rotation, fold): never fewer than 56
         if (!fontChosen && w > 0) { fontPx = (w / (64f * cw / fontPx)).coerceIn(6f * sp, 14f * sp); measureFont() }
         if (fontPx > maxFont(w)) { fontPx = maxFont(w); measureFont() }
-        sendSize()
+        // The keyboard slides in over ~250 ms and resizes us every frame: tell tmux once,
+        // after it settles, instead of reflowing the session 15 times mid-animation.
+        removeCallbacks(settle)
+        if (ow == 0 || w != ow) sendSize() else postDelayed(settle, 160)
     }
+
+    private val settle = Runnable { sendSize() }
 
     private fun sendSize() {
         if (width == 0 || height == 0 || Link.openSession == null) return
@@ -97,8 +102,12 @@ class TermView(ctx: Context) : View(ctx) {
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         val t = Link.term
         // the session can be wider than the screen (view-only next to the Mac): shrink to fit, never cut off
-        val fit = if (t.cols > 0 && t.rows > 0) minOf(1f, width / (t.cols * cw), height / (t.rows * ch)) else 1f
+        // Only the width may shrink the text. A shorter view (keyboard up, before tmux has
+        // answered the resize) keeps the font and keeps the bottom rows in view instead.
+        val fit = if (t.cols > 0) minOf(1f, width / (t.cols * cw)) else 1f
+        val over = t.rows * ch * fit - height
         c.save()
+        if (over > 0f) c.translate(0f, -over)
         c.scale(fit, fit)
         if (scroller.computeScrollOffset()) { histPx = scroller.currY.toFloat(); postInvalidateOnAnimation() }
         histPx = histPx.coerceIn(0f, maxHistPx())

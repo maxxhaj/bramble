@@ -152,12 +152,26 @@ async fn link(
                 &ClientMsg::Hello { version: VERSION, device: name.clone(), kind: DeviceKind::Phone },
             )
             .await?;
+            // Reads run in their own task: read_msg is not cancel-safe, and inside the
+            // select! below a send or ping winning the race dropped a half-read frame,
+            // desyncing the stream ("bad frame length …") and killing the link every second.
+            let (itx, mut irx) = tmpsc::unbounded_channel::<Result<Option<ServerMsg>>>();
+            let reader = tokio::spawn(async move {
+                loop {
+                    let m = read_msg::<_, ServerMsg>(&mut r).await;
+                    let stop = !matches!(m, Ok(Some(_)));
+                    if itx.send(m).is_err() || stop {
+                        break;
+                    }
+                }
+            });
+            let _abort = AbortOnDrop(reader);
             let mut up = false;
             let mut ping = tokio::time::interval(Duration::from_secs(15));
             loop {
                 tokio::select! {
-                    m = read_msg::<_, ServerMsg>(&mut r) => {
-                        let Some(m) = m? else { anyhow::bail!("server closed the link") };
+                    m = irx.recv() => {
+                        let Some(m) = m.transpose()? .flatten() else { anyhow::bail!("server closed the link") };
                         if let ServerMsg::Welcome { .. } = m {
                             // Paired now; the token is single-use.
                             token.clear();
@@ -303,5 +317,12 @@ mod jni_api {
         let d = s(&mut env, &dir);
         let r = super::device_id(&d).unwrap_or_default();
         out(&mut env, r)
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

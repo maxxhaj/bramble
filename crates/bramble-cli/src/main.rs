@@ -576,6 +576,7 @@ async fn main() -> Result<()> {
                     }
                 }
             });
+            let mut rd = reader(r);
             let mut out = tokio::io::stdout();
             loop {
                 tokio::select! {
@@ -583,7 +584,7 @@ async fn main() -> Result<()> {
                         Some(data) => write_msg(&mut w, &ClientMsg::LspIn { id: 1, data }).await?,
                         None => { write_msg(&mut w, &ClientMsg::LspStop { id: 1 }).await?; return Ok(()); }
                     },
-                    m = read_msg(&mut r) => match m? {
+                    m = rd.recv() => match m.transpose()?.flatten() {
                         Some(ServerMsg::LspOut { data, .. }) => {
                             use tokio::io::AsyncWriteExt;
                             out.write_all(&data).await?;
@@ -1223,7 +1224,7 @@ async fn follow(mut run: Option<u32>, r: &mut Rd, w: &mut Wr) -> Result<()> {
     }
 }
 
-async fn attach(id: u32, mut r: Rd, mut w: Wr) -> Result<()> {
+async fn attach(id: u32, r: Rd, mut w: Wr) -> Result<()> {
     let (cols, rows) = terminal::size()?;
     write_msg(
         &mut w,
@@ -1250,12 +1251,13 @@ async fn attach(id: u32, mut r: Rd, mut w: Wr) -> Result<()> {
             }
         }
     });
+    let mut rd = reader(r);
     let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
 
     let res: Result<()> = async {
         loop {
             tokio::select! {
-                m = read_msg::<_, ServerMsg>(&mut r) => match m? {
+                m = rd.recv() => match m.transpose()?.flatten() {
                     Some(ServerMsg::Frame(f)) if f.session == id => {
                         if f.full { queue!(out, terminal::Clear(terminal::ClearType::All))?; }
                         for (y, row) in &f.changed { draw_row(&mut out, *y, row)?; }
@@ -1369,4 +1371,20 @@ async fn forward(args: &[String]) -> Result<()> {
             tokio::join!(up, down);
         });
     }
+}
+
+/// Reads in their own task: read_msg is not cancel-safe, so racing it in a select!
+/// against stdin or a signal could drop half a frame and desync the stream.
+fn reader(mut r: Rd) -> mpsc::UnboundedReceiver<Result<Option<ServerMsg>>> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let m = read_msg::<_, ServerMsg>(&mut r).await;
+            let stop = !matches!(m, Ok(Some(_)));
+            if tx.send(m).is_err() || stop {
+                break;
+            }
+        }
+    });
+    rx
 }
