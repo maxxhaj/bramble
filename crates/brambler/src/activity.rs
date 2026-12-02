@@ -1,0 +1,447 @@
+//! Activity (v28): the attention inbox with quick replies, usage and cost per account and session,
+//! and checkpoints to rewind an agent to before one of its turns.
+
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use bramble_proto::{Checkpoint, ClientMsg, InboxItem, InboxKind, Tokens, UsageReport};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::*;
+
+use crate::view::{alpha, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
+use crate::Brambler;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tab {
+    Inbox,
+    Usage,
+    Rewind,
+}
+
+pub struct Activity {
+    pub open: bool,
+    pub tab: Tab,
+    pub inbox: Vec<InboxItem>,
+    pub usage: Option<UsageReport>,
+    pub cps: HashMap<String, Vec<Checkpoint>>,
+    /// Session whose checkpoints are shown.
+    pub pick: Option<String>,
+    pub reply: Entity<InputState>,
+    pub reply_to: Option<u64>,
+    pub note: Option<(bool, String)>,
+    armed: Option<String>,
+}
+
+impl Activity {
+    pub fn new(window: &mut Window, cx: &mut Context<Brambler>) -> Self {
+        Self {
+            open: false,
+            tab: Tab::Inbox,
+            inbox: vec![],
+            usage: None,
+            cps: HashMap::new(),
+            pick: None,
+            reply: cx.new(|cx| InputState::new(window, cx).placeholder("reply to the agent, enter sends")),
+            reply_to: None,
+            note: None,
+            armed: None,
+        }
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// "5m", "2h", "3d".
+pub fn age(ts: i64, now: i64) -> String {
+    let s = (now - ts).max(0);
+    match s {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{}m", s / 60),
+        3600..=86399 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86400),
+    }
+}
+
+/// "1h 20m", "45m", "30s": a duration in seconds.
+pub fn dur(s: i64) -> String {
+    let s = s.max(0);
+    match s {
+        0..=59 => format!("{s}s"),
+        60..=3599 => format!("{}m", s / 60),
+        _ => format!("{}h {}m", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// "12.3k", "1.4M".
+pub fn short(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=999_999 => format!("{:.1}k", n as f64 / 1e3),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+fn tok(t: &Tokens) -> u64 {
+    t.input + t.output + t.cache_write
+}
+
+/// The digit a menu option starts with ("2. Yes, and don't ask again" → "2").
+pub fn option_key(o: &str) -> String {
+    o.trim().chars().take_while(|c| c.is_ascii_digit()).collect()
+}
+
+impl Brambler {
+    pub(crate) fn open_activity(&mut self, tab: Tab) {
+        self.act.open = true;
+        self.act.tab = tab;
+        self.activity_watch();
+    }
+
+    /// (Re)subscribe to what the open tab needs. Subscriptions die with the connection.
+    pub(crate) fn activity_watch(&mut self) {
+        self.send(ClientMsg::WatchInbox(true));
+        self.send(ClientMsg::WatchUsage(self.act.open && self.act.tab == Tab::Usage));
+        if self.act.open && self.act.tab == Tab::Rewind {
+            if let Some(t) = self.act.pick.clone() {
+                self.send(ClientMsg::ListCheckpoints { tmux: t });
+            }
+        }
+    }
+
+    /// Called on every (re)connect.
+    pub(crate) fn activity_online(&mut self) {
+        if self.act.open || !self.act.inbox.is_empty() {
+            self.activity_watch();
+        }
+        if self.accts.open {
+            self.send(ClientMsg::WatchAccounts(true));
+        }
+    }
+
+    pub(crate) fn on_inbox(&mut self, v: Vec<InboxItem>) {
+        self.act.inbox = v;
+    }
+
+    pub(crate) fn on_checkpoints(&mut self, tmux: String, list: Vec<Checkpoint>) {
+        self.act.cps.insert(tmux, list);
+    }
+
+    pub(crate) fn on_checkpoint_done(&mut self, ok: bool, msg: String) {
+        self.act.note = Some((!ok, msg.clone()));
+        self.say(!ok, msg);
+        if let Some(t) = self.act.pick.clone() {
+            self.send(ClientMsg::ListCheckpoints { tmux: t });
+        }
+    }
+
+    pub(crate) fn inbox_count(&self) -> usize {
+        self.act.inbox.iter().filter(|i| matches!(i.kind, InboxKind::NeedsYou | InboxKind::Limit | InboxKind::Failed)).count()
+    }
+
+    pub(crate) fn activity_subscribe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.act.reply.clone();
+        cx.subscribe_in(&input, window, |this: &mut Self, st, ev: &InputEvent, window, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                let text = st.read(cx).value().to_string();
+                if let (Some(id), false) = (this.act.reply_to, text.trim().is_empty()) {
+                    this.send(ClientMsg::InboxReply { id, text });
+                    this.act.reply_to = None;
+                    st.update(cx, |s, cx| s.set_value("", window, cx));
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn armed_act(&mut self, what: String) -> bool {
+        if self.act.armed.as_deref() == Some(&what) {
+            self.act.armed = None;
+            true
+        } else {
+            self.act.armed = Some(what);
+            false
+        }
+    }
+
+    pub(crate) fn activity_view(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !self.act.open {
+            return None;
+        }
+        let a = &self.act;
+        let t_now = now();
+        let btn = |id: String, text: String, hot: bool| {
+            div()
+                .id(ElementId::Name(id.into()))
+                .h(px(24.))
+                .px(px(9.))
+                .flex()
+                .items_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(if hot { ACCENT } else { LINE }))
+                .text_size(px(11.))
+                .text_color(rgb(if hot { FG } else { MUTED }))
+                .cursor_pointer()
+                .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
+                .child(text)
+        };
+        let mut tabs = div().flex().gap(px(6.));
+        for (tab, name) in [(Tab::Inbox, format!("inbox {}", if a.inbox.is_empty() { String::new() } else { a.inbox.len().to_string() })), (Tab::Usage, "usage".into()), (Tab::Rewind, "rewind".into())] {
+            tabs = tabs.child(btn(format!("act-tab-{name}"), name.trim().to_string(), a.tab == tab).on_click(cx.listener(move |this, _, _, cx| {
+                this.act.tab = tab;
+                this.activity_watch();
+                cx.notify();
+            })));
+        }
+        let body = match a.tab {
+            Tab::Inbox => self.inbox_tab(&btn, t_now, cx),
+            Tab::Usage => self.usage_tab(t_now),
+            Tab::Rewind => self.rewind_tab(&btn, t_now, cx),
+        };
+        Some(
+            div()
+                .id("activity")
+                .absolute()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(alpha(BG, 0.82))
+                .font_family(UI)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.act.open = false;
+                    this.send(ClientMsg::WatchUsage(false));
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("activity-card")
+                        .w(px(640.))
+                        .max_h(px(680.))
+                        .p(px(20.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .rounded(px(12.))
+                        .bg(rgb(PANEL))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(div().flex().items_center().gap(px(12.)).child(div().text_size(px(15.)).text_color(rgb(FG)).child("Activity")).child(tabs))
+                        .child(div().id("activity-body").overflow_y_scroll().flex_1().child(body))
+                        .children(a.note.as_ref().map(|(err, t)| div().text_size(px(11.)).text_color(rgb(if *err { RED } else { MUTED })).child(t.clone())))
+                        .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
+                ),
+        )
+    }
+
+    fn inbox_tab(&self, btn: &dyn Fn(String, String, bool) -> Stateful<Div>, t_now: i64, cx: &mut Context<Self>) -> Div {
+        let a = &self.act;
+        let mut col = div().flex().flex_col().gap(px(8.));
+        if a.inbox.is_empty() {
+            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("Nothing needs you. Agents that ask, finish, fail or hit a limit show up here."));
+        }
+        for it in &a.inbox {
+            let (c, word) = match it.kind {
+                InboxKind::NeedsYou => (RED, "needs you"),
+                InboxKind::Done => (GREEN, "done"),
+                InboxKind::Limit => (AMBER, "limit"),
+                InboxKind::Failed => (RED, "failed"),
+                InboxKind::Info => (MUTED, "info"),
+            };
+            let id = it.id;
+            let tail: Vec<&str> = it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+            let mut card = div()
+                .p(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .rounded(px(8.))
+                .bg(rgb(PANEL_HI))
+                .border_1()
+                .border_color(rgb(if a.reply_to == Some(id) { ACCENT } else { LINE }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(7.)).bg(rgb(c)))
+                        .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(it.title.clone()))
+                        .child(div().text_size(px(10.5)).text_color(rgb(c)).child(word))
+                        .child(div().flex_1())
+                        .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(age(it.ts, t_now))),
+                )
+                .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(MUTED)).child(tail.join("\n")));
+            let mut row = div().flex().flex_wrap().gap(px(6.));
+            for o in &it.options {
+                let key = option_key(o);
+                if key.is_empty() {
+                    continue;
+                }
+                row = row.child(btn(format!("ib-o-{id}-{key}"), o.clone(), key == "1").on_click(cx.listener(move |this, _, _, cx| {
+                    this.send(ClientMsg::InboxReply { id, text: key.clone() });
+                    cx.notify();
+                })));
+            }
+            if it.tmux.is_some() {
+                row = row.child(btn(format!("ib-r-{id}"), "reply".into(), false).on_click(cx.listener(move |this, _, window, cx| {
+                    this.act.reply_to = Some(id);
+                    window.focus(&this.act.reply.focus_handle(cx), cx);
+                    cx.notify();
+                })));
+                let t = it.tmux.clone().unwrap_or_default();
+                row = row.child(btn(format!("ib-open-{id}"), "open".into(), false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.act.open = false;
+                    this.open_tmux(&t);
+                    cx.notify();
+                })));
+            }
+            row = row.child(btn(format!("ib-x-{id}"), "dismiss".into(), false).on_click(cx.listener(move |this, _, _, cx| {
+                this.send(ClientMsg::InboxDismiss { id });
+                cx.notify();
+            })));
+            card = card.child(row);
+            if a.reply_to == Some(id) {
+                card = card.child(div().h(px(28.)).px(px(8.)).flex().items_center().rounded(px(5.)).bg(rgb(BG)).border_1().border_color(rgb(ACCENT)).text_size(px(11.5)).child(Input::new(&a.reply).appearance(false)));
+            }
+            col = col.child(card);
+        }
+        col.child(div().flex().child(btn("ib-clear".into(), "clear all".into(), false).on_click(cx.listener(|this, _, _, cx| {
+            this.send(ClientMsg::InboxDismiss { id: 0 });
+            cx.notify();
+        }))))
+    }
+
+    fn usage_tab(&self, t_now: i64) -> Div {
+        let mut col = div().flex().flex_col().gap(px(10.));
+        let Some(u) = &self.act.usage else {
+            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("asking the VM..."));
+        };
+        let bar = |frac: f32, c: u32| div().h(px(4.)).w_full().bg(rgb(LINE)).child(div().h_full().w(relative(frac.clamp(0.0, 1.0))).bg(rgb(c)));
+        col = col.child(div().text_size(px(10.)).text_color(rgb(FAINT)).child("ACCOUNTS (cost is API list price, not your subscription bill)"));
+        for acc in &u.accounts {
+            let reset = acc.window_ends.filter(|e| *e > t_now).map(|e| format!("window resets in {}", dur(e - t_now))).unwrap_or_default();
+            let limited = acc.limited_until.map(|l| if l > t_now { format!("limited, back in {}", dur(l - t_now)) } else { "limited".into() });
+            col = col.child(
+                div()
+                    .p(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .rounded(px(8.))
+                    .bg(rgb(PANEL_HI))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(10.))
+                            .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(acc.id.clone()))
+                            .child(div().flex_1())
+                            .children(limited.map(|l| div().text_size(px(11.)).text_color(rgb(AMBER)).child(l)))
+                            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("5h ${:.2} · 7d ${:.2}", acc.usd_5h, acc.usd_7d))),
+                    )
+                    .child(bar((acc.usd_5h / (acc.usd_7d.max(0.01))) as f32, ACCENT))
+                    .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("5h: {} tokens ({} out)   7d: {}   {reset}", short(tok(&acc.w5h)), short(acc.w5h.output), short(tok(&acc.d7))))),
+            );
+        }
+        col = col.child(div().text_size(px(10.)).text_color(rgb(FAINT)).pt(px(6.)).child("SESSIONS, LAST 7 DAYS"));
+        // transcripts with no tmux session and pennies of spend (sub-agents, one-offs) are noise
+        let hexid = |n: &str| n.len() == 8 && n.bytes().all(|b| b.is_ascii_hexdigit());
+        for s in u.sessions.iter().filter(|s| !(hexid(&s.name) && s.usd < 1.0)).take(14) {
+            // bar against a 200k window: a guide for "context is filling up", not an exact limit
+            let frac = s.context as f32 / 200_000.0;
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().w(px(190.)).truncate().text_size(px(11.5)).text_color(rgb(FG)).child(crate::side::pretty_name(&s.name)))
+                    .child(div().w(px(70.)).truncate().text_size(px(10.5)).text_color(rgb(FAINT)).child(s.account.clone()))
+                    .child(div().w(px(90.)).child(bar(frac, if frac > 0.8 { RED } else if frac > 0.5 { AMBER } else { GREEN })))
+                    .child(div().w(px(84.)).whitespace_nowrap().text_size(px(10.5)).text_color(rgb(MUTED)).child(format!("ctx {}", short(s.context))))
+                    .child(div().flex_1().flex().justify_end().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("${:.2}", s.usd))),
+            );
+        }
+        col
+    }
+
+    fn rewind_tab(&self, btn: &dyn Fn(String, String, bool) -> Stateful<Div>, t_now: i64, cx: &mut Context<Self>) -> Div {
+        let a = &self.act;
+        let mut col = div().flex().flex_col().gap(px(8.));
+        let mut chips = div().flex().flex_wrap().gap(px(6.));
+        for t in self.tmux.iter().filter(|t| t.agent.is_some()) {
+            let name = t.name.clone();
+            chips = chips.child(btn(format!("rw-s-{}", t.name), crate::side::pretty(t), a.pick.as_deref() == Some(t.name.as_str())).on_click(cx.listener(move |this, _, _, cx| {
+                this.act.pick = Some(name.clone());
+                this.send(ClientMsg::ListCheckpoints { tmux: name.clone() });
+                cx.notify();
+            })));
+        }
+        col = col.child(chips);
+        let Some(pick) = &a.pick else {
+            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("Pick an agent. A checkpoint is taken before each of its turns; go back to any of them."));
+        };
+        let list = a.cps.get(pick).cloned().unwrap_or_default();
+        if list.is_empty() {
+            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("no checkpoints yet for this session"));
+        }
+        for c in list.iter().take(30) {
+            let id = c.id;
+            let mut row = div().flex().flex_wrap().gap(px(6.));
+            for (label, code, chat) in [("restore code", true, false), ("code + chat", true, true)] {
+                if chat && !c.chat {
+                    continue;
+                }
+                let key = format!("rw{id}{code}{chat}");
+                let hot = a.armed.as_deref() == Some(key.as_str());
+                row = row.child(btn(format!("rw-{key}"), if hot { format!("really {label}?") } else { label.to_string() }, hot).on_click(cx.listener(move |this, _, _, cx| {
+                    if this.armed_act(key.clone()) {
+                        this.send(ClientMsg::RestoreCheckpoint { id, code, chat });
+                        this.act.note = Some((false, "restoring...".into()));
+                    }
+                    cx.notify();
+                })));
+            }
+            col = col.child(
+                div()
+                    .p(px(9.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .rounded(px(8.))
+                    .bg(rgb(PANEL_HI))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().text_size(px(11.5)).text_color(rgb(FG)).flex_1().truncate().child(if c.prompt.is_empty() { "(no prompt)".into() } else { c.prompt.replace('\n', " ") }))
+                            .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{} files · {}", c.files, age(c.ts, t_now)))),
+                    )
+                    .child(row),
+            );
+        }
+        col
+    }
+
+    pub(crate) fn usage_closed(&mut self) {
+        self.act.open = false;
+        self.send(ClientMsg::WatchUsage(false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{age, dur, option_key, short};
+
+    #[test]
+    fn small_helpers() {
+        assert_eq!(age(100, 130), "now");
+        assert_eq!(age(0, 7200), "2h");
+        assert_eq!(short(12_340), "12.3k");
+        assert_eq!(dur(4_800), "1h 20m");
+        assert_eq!(option_key("2. Yes, and don't ask again"), "2");
+        assert_eq!(option_key("Yes"), "");
+    }
+}
