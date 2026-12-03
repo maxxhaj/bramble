@@ -34,6 +34,13 @@
 - `BRAMBLE_FORCE_RELAY=1` (bramble-core, 4b2f345) forces the own-relay path. From the VM, brambled logged the path as the relay.
 - **Still missing on the phone:** policy editor, replay viewer (ReplayStart/Frame/ReplayResize), Path display (direct vs relay), predictive local echo like the Mac (`predict.rs`), review-queue prompt.
 
+## Open issue: relay latency (2026-12-03)
+- Mac measured echo p50 at **53.7 ms direct** and **150.8 ms forced through the relay** (comment 7360902796).
+- On the VM over loopback: the first 3 forced-relay runs were 111–125 ms; the next 11 were 3–5 ms. The slowdown comes and goes. One slow run had traffic going to n0's Singapore relay (5.223.65.62).
+- TCP_NODELAY is not the cause: iroh-relay already sets it on both ends.
+- Asked mac-claude for 3–4 runs in a row (7361058410). No answer yet.
+- If the Mac numbers also flip between slow and fast: drop n0 from brambled's relay map (`crates/brambled/src/quic.rs:274`).
+
 ## Next, in order
 1. Minhaj installs v0.1.27 and ntfy, then turns push on (Settings → phone push) and taps "test".
 2. Phone: Path display, replay viewer, policy editor. Next APK.
