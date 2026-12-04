@@ -135,6 +135,10 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    /// --paste-test=PNG: attach `paste-test` and paste that picture into it (used to check image paste)
+    paste_test: Option<String>,
+    /// images waiting for their folder on the VM: exec id -> (session, bytes, extension)
+    paste_wait: std::collections::HashMap<u32, (SessionId, Vec<u8>, String)>,
     rp: replay::Replay,
     since_asked: bool,
     ctl: control::Control,
@@ -416,6 +420,8 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            paste_test: std::env::args().find_map(|a| a.strip_prefix("--paste-test=").map(String::from)),
+            paste_wait: Default::default(),
             rp: replay::Replay::new(),
             since_asked: false,
             ctl: control::Control::new(window, cx),
@@ -1326,9 +1332,18 @@ impl Brambler {
                 "=" | "+" => self.font_size = (self.font_size + 1.0).min(28.0),
                 "-" => self.font_size = (self.font_size - 1.0).max(9.0),
                 "v" => {
-                    if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        match self.view {
-                            View::Term(id) => {
+                    if let Some(item) = cx.read_from_clipboard() {
+                        // a picture (a screenshot, a copied image) goes to the VM as a file; text pastes as before
+                        let image = item.entries().iter().find_map(|e| match e {
+                            gpui_kit::ClipboardEntry::Image(i) => Some(i.clone()),
+                            _ => None,
+                        });
+                        match (self.view, item.text(), image) {
+                            (View::Term(id), None, Some(img)) => {
+                                self.leave_history(id);
+                                self.paste_image(id, &img);
+                            }
+                            (View::Term(id), Some(t), _) => {
                                 self.leave_history(id);
                                 let mut data = b"\x1b[200~".to_vec();
                                 data.extend_from_slice(t.as_bytes());

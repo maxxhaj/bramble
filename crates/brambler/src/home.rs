@@ -713,6 +713,19 @@ impl Brambler {
                         app.prefetch_history();
                         app.stamp_seen();
                     }
+                    if app.paste_test.is_some() && app.conn == crate::Conn::Online && !app.tmux.is_empty() {
+                        match app.view {
+                            crate::View::Term(id) if app.tmux_name(id).as_deref() == Some("paste-test") => {
+                                if let Some(p) = app.paste_test.take() {
+                                    if let Ok(bytes) = std::fs::read(&p) {
+                                        let img = gpui_kit::Image { format: gpui_kit::ImageFormat::Png, bytes, id: 1 };
+                                        app.paste_image(id, &img);
+                                    }
+                                }
+                            }
+                            _ => app.open_tmux("paste-test"),
+                        }
+                    }
                     if app.replay_tick() {
                         cx.notify();
                     }

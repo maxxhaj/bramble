@@ -50,6 +50,8 @@ pub enum Ask {
     Worktrees(String),
     /// A create/rename/remove from the workspace list, and what to say when done.
     Acted(String),
+    /// Making the folder for a pasted image; the image waits in `paste_wait`.
+    PasteDir,
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -204,6 +206,45 @@ impl Brambler {
         }
     }
 
+    /// ⌘V with a picture on the clipboard: the agent runs on the VM and cannot see our clipboard, so the
+    /// picture goes to a file there and the file's path is typed into the session (agents attach image paths).
+    pub(crate) fn paste_image(&mut self, session: SessionId, img: &gpui_kit::Image) {
+        const MAX: usize = 12 << 20;
+        if img.bytes.len() > MAX {
+            self.say(true, format!("that image is {} MB; the limit for pasting is 12 MB", img.bytes.len() >> 20));
+            return;
+        }
+        let ext = match img.format {
+            gpui_kit::ImageFormat::Png => "png",
+            gpui_kit::ImageFormat::Jpeg => "jpg",
+            gpui_kit::ImageFormat::Webp => "webp",
+            gpui_kit::ImageFormat::Gif => "gif",
+            _ => "png",
+        };
+        self.say(false, "sending the image to the VM...".into());
+        // old pastes are tidied after a week
+        self.ask_vm(Ask::PasteDir, "mkdir -p \"$HOME/.cache/bramble/paste\" && find \"$HOME/.cache/bramble/paste\" -type f -mtime +7 -delete; printf '%s' \"$HOME\"".into());
+        let exec = self.next_exec;
+        self.paste_wait.insert(exec, (session, img.bytes.clone(), ext.to_string()));
+    }
+
+    fn finish_paste(&mut self, exec: u32, home: &str) {
+        let Some((session, bytes, ext)) = self.paste_wait.remove(&exec) else { return };
+        if home.is_empty() {
+            self.say(true, "could not prepare the paste folder on the VM".into());
+            return;
+        }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let path = format!("{home}/.cache/bramble/paste/image-{stamp}.{ext}");
+        self.send(ClientMsg::WriteFile { path: path.clone(), data: bytes, expect_mtime: None });
+        // typed as a bracketed paste, so the agent treats it like a dropped file
+        let mut data = b"\x1b[200~".to_vec();
+        data.extend_from_slice(path.as_bytes());
+        data.extend_from_slice(b"\x1b[201~ ");
+        self.send(ClientMsg::Input { session, data });
+        self.say(false, "image pasted".into());
+    }
+
     pub(crate) fn exec_done(&mut self, id: u32) {
         let Some((ask, buf)) = self.execs.remove(&id) else { return };
         let text = String::from_utf8_lossy(&buf);
@@ -213,6 +254,7 @@ impl Brambler {
             Ask::Launch => self.on_prepared(&text),
             Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
             Ask::Acted(what) => self.on_acted(what, &text),
+            Ask::PasteDir => self.finish_paste(id, body.unwrap_or("").trim()),
             Ask::Info(pane) => {
                 let Some(body) = body else { return };
                 let mut f = body.split_whitespace();
