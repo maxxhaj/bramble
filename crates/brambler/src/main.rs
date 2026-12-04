@@ -540,6 +540,13 @@ impl Brambler {
             let who = if a.ends_with("team") { launch::Who::Team(AgentKind::Claude, vec![Some(AgentKind::Claude), None]) } else { launch::Who::Solo(Some(AgentKind::Claude)) };
             s.open_launcher(who, None);
         }
+        // --launch-wt opens the launcher on "new worktree" with that box focused (used to check typing)
+        if std::env::args().any(|a| a == "--launch-wt") {
+            s.open_launcher(launch::Who::Solo(Some(AgentKind::Claude)), None);
+            s.launch_new_worktree(None);
+            s.launch.focus = false;
+            s.launch.wt_name.update(cx, |st, cx| st.focus(window, cx));
+        }
         // --radial=start|go opens the ring in the middle (used to check screens)
         if let Some(k) = std::env::args().find_map(|a| a.strip_prefix("--radial=").map(String::from)) {
             s.mouse = (700.0, 420.0);
@@ -1113,19 +1120,21 @@ impl Brambler {
             cx.notify();
             return;
         }
+        // Overlays with text boxes (launcher, accounts, rules, inbox reply): only the keys we use are
+        // swallowed. Stopping every key would stop the text boxes from receiving typed characters.
         if self.new_menu {
             if k.key == "escape" {
                 self.close_launcher(window, cx);
+                cx.stop_propagation();
                 cx.notify();
             }
-            cx.stop_propagation();
             return;
         }
         if self.rp.open {
             match ev.keystroke.key.as_str() {
                 "escape" => self.replay_close(),
                 "space" => self.rp.playing = !self.rp.playing,
-                _ => {}
+                _ => return,
             }
             cx.stop_propagation();
             cx.notify();
@@ -1134,25 +1143,25 @@ impl Brambler {
         if self.ctl.open {
             if ev.keystroke.key == "escape" {
                 self.ctl.open = false;
+                cx.stop_propagation();
+                cx.notify();
             }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
         if self.act.open {
             if ev.keystroke.key == "escape" {
                 self.usage_closed();
+                cx.stop_propagation();
+                cx.notify();
             }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
         if self.accts.open {
             if ev.keystroke.key == "escape" {
                 self.accts.open = false;
+                cx.stop_propagation();
+                cx.notify();
             }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
         if self.pair.is_some() {
