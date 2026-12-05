@@ -30,6 +30,14 @@ pub struct Transfer {
     file: File,
     done: u64,
     size: u64,
+    /// A session to type the file's path into once it has arrived (dropped on a pane).
+    pub then: Option<bramble_proto::SessionId>,
+}
+
+impl Transfer {
+    pub fn up(remote: String, local: PathBuf, file: File, size: u64, then: Option<bramble_proto::SessionId>) -> Self {
+        Self { up: true, remote, local, file, done: 0, size, then }
+    }
 }
 
 /// The server answers with the expanded path ("~/x" becomes "/home/u/x").
@@ -112,7 +120,7 @@ impl Brambler {
         let local = free_name(&dir, &format!("{}.part", name_of(&remote)));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&local) {
             Err(e) => self.say(true, format!("cannot write to Downloads: {e}")),
-            Ok(file) => self.queue(Transfer { up: false, remote, local, file, done: 0, size: 0 }),
+            Ok(file) => self.queue(Transfer { up: false, remote, local, file, done: 0, size: 0, then: None }),
         }
     }
 
@@ -136,9 +144,13 @@ impl Brambler {
             self.replace_armed = None;
             match File::open(p) {
                 Err(e) => self.say(true, format!("{name}: {e}")),
-                Ok(file) => self.queue(Transfer { up: true, remote, local: p.clone(), file, done: 0, size: meta.map_or(0, |m| m.len()) }),
+                Ok(file) => self.queue(Transfer { up: true, remote, local: p.clone(), file, done: 0, size: meta.map_or(0, |m| m.len()), then: None }),
             }
         }
+    }
+
+    pub(crate) fn queue_upload(&mut self, t: Transfer) {
+        self.queue(t);
     }
 
     fn queue(&mut self, t: Transfer) {
@@ -200,7 +212,15 @@ impl Brambler {
     pub(crate) fn on_uploaded(&mut self, path: &str) -> bool {
         let Some(t) = self.transfers.front().filter(|t| t.up && t.done >= t.size && name_of(&t.remote) == name_of(path)) else { return false };
         let name = name_of(&t.remote).to_string();
+        let typed = t.then.map(|s| (s, t.remote.clone()));
         self.end_transfer(Ok(format!("uploaded {name}")));
+        if let Some((session, remote)) = typed {
+            // like a dropped file in Claude Code: the path, as a bracketed paste, spaces escaped
+            let mut data = b"\x1b[200~".to_vec();
+            data.extend_from_slice(remote.replace(' ', "\\ ").as_bytes());
+            data.extend_from_slice(b"\x1b[201~ ");
+            self.send(ClientMsg::Input { session, data });
+        }
         if let Some((dir, _)) = &self.sys.dir {
             self.send(ClientMsg::ListDir { path: dir.clone() });
         }

@@ -135,6 +135,8 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    /// dropped files waiting for their folder on the VM: exec id -> (session, paths, stamp)
+    drop_wait: std::collections::HashMap<u32, (SessionId, Vec<std::path::PathBuf>, u128)>,
     /// --paste-test=PNG: attach `paste-test` and paste that picture into it (used to check image paste)
     paste_test: Option<String>,
     /// images waiting for their folder on the VM: exec id -> (session, bytes, extension)
@@ -420,6 +422,7 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            drop_wait: Default::default(),
             paste_test: std::env::args().find_map(|a| a.strip_prefix("--paste-test=").map(String::from)),
             paste_wait: Default::default(),
             rp: replay::Replay::new(),
@@ -1338,6 +1341,17 @@ impl Brambler {
                             gpui_kit::ClipboardEntry::Image(i) => Some(i.clone()),
                             _ => None,
                         });
+                        // files copied in Finder paste like a drop
+                        let files: Vec<std::path::PathBuf> = item.entries().iter().filter_map(|e| match e {
+                            gpui_kit::ClipboardEntry::ExternalPaths(p) => Some(p.paths().to_vec()),
+                            _ => None,
+                        }).flatten().collect();
+                        if let (View::Term(id), false) = (self.view, files.is_empty()) {
+                            self.leave_history(id);
+                            self.drop_into(id, &files);
+                            cx.notify();
+                            return;
+                        }
                         match (self.view, item.text(), image) {
                             (View::Term(id), None, Some(img)) => {
                                 self.leave_history(id);

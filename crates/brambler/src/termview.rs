@@ -52,6 +52,8 @@ pub enum Ask {
     Acted(String),
     /// Making the folder for a pasted image; the image waits in `paste_wait`.
     PasteDir,
+    /// Making the folder for dropped files; they wait in `drop_wait`.
+    DropDir,
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -228,6 +230,51 @@ impl Brambler {
         self.paste_wait.insert(exec, (session, img.bytes.clone(), ext.to_string()));
     }
 
+    /// Files or folders dropped on a pane (or pasted from Finder): sent to the VM, then their paths are typed
+    /// into the session, which is what attaching a file in Claude Code does. Folders go up as a zip.
+    pub(crate) fn drop_into(&mut self, session: SessionId, paths: &[std::path::PathBuf]) {
+        let paths: Vec<_> = paths.iter().filter(|p| p.exists()).cloned().collect();
+        if paths.is_empty() {
+            return;
+        }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        self.say(false, format!("sending {} item{} to the VM...", paths.len(), if paths.len() == 1 { "" } else { "s" }));
+        self.ask_vm(Ask::DropDir, format!("mkdir -p \"$HOME/.cache/bramble/drop/{stamp}\" && printf '%s' \"$HOME\""));
+        let exec = self.next_exec;
+        self.drop_wait.insert(exec, (session, paths, stamp));
+    }
+
+    fn finish_drop(&mut self, exec: u32, home: &str) {
+        let Some((session, paths, stamp)) = self.drop_wait.remove(&exec) else { return };
+        if home.is_empty() {
+            self.say(true, "could not prepare the drop folder on the VM".into());
+            return;
+        }
+        for p in paths {
+            let Some(name) = p.file_name().and_then(|n| n.to_str()).map(String::from) else { continue };
+            let (local, name) = if p.is_dir() {
+                // a folder travels as one zip (macOS ditto keeps the folder name inside)
+                let zip = std::env::temp_dir().join(format!("bramble-drop-{stamp}-{name}.zip"));
+                let ok = std::process::Command::new("/usr/bin/ditto").args(["-c", "-k", "--keepParent"]).arg(&p).arg(&zip).status().map_or(false, |s| s.success());
+                if !ok {
+                    self.say(true, format!("{name}: could not zip the folder"));
+                    continue;
+                }
+                (zip, format!("{name}.zip"))
+            } else {
+                (p.clone(), name)
+            };
+            let size = std::fs::metadata(&local).map_or(0, |m| m.len());
+            match std::fs::File::open(&local) {
+                Err(e) => self.say(true, format!("{name}: {e}")),
+                Ok(file) => {
+                    let remote = format!("{home}/.cache/bramble/drop/{stamp}/{name}");
+                    self.queue_upload(crate::apps::Transfer::up(remote, local, file, size, Some(session)));
+                }
+            }
+        }
+    }
+
     fn finish_paste(&mut self, exec: u32, home: &str) {
         let Some((session, bytes, ext)) = self.paste_wait.remove(&exec) else { return };
         if home.is_empty() {
@@ -255,6 +302,7 @@ impl Brambler {
             Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
             Ask::Acted(what) => self.on_acted(what, &text),
             Ask::PasteDir => self.finish_paste(id, body.unwrap_or("").trim()),
+            Ask::DropDir => self.finish_drop(id, body.unwrap_or("").trim()),
             Ask::Info(pane) => {
                 let Some(body) = body else { return };
                 let mut f = body.split_whitespace();
@@ -718,6 +766,12 @@ impl Brambler {
                     .absolute()
                     .left(px(x - self.side_w()))
                     .top(px(y - oy))
+                    // files dragged from Finder onto a pane are sent to the VM and attached
+                    .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(alpha(ACCENT, 0.10)))
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                        this.drop_into(id, paths.paths());
+                        cx.notify();
+                    }))
                     .w(px(w))
                     .h(px(h))
                     .flex()

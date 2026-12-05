@@ -717,7 +717,10 @@ impl Brambler {
                         match app.view {
                             crate::View::Term(id) if app.tmux_name(id).as_deref() == Some("paste-test") => {
                                 if let Some(p) = app.paste_test.take() {
-                                    if let Ok(bytes) = std::fs::read(&p) {
+                                    if let Some(list) = p.strip_prefix("drop:") {
+                                        let paths: Vec<std::path::PathBuf> = list.split(',').map(Into::into).collect();
+                                        app.drop_into(id, &paths);
+                                    } else if let Ok(bytes) = std::fs::read(&p) {
                                         let img = gpui_kit::Image { format: gpui_kit::ImageFormat::Png, bytes, id: 1 };
                                         app.paste_image(id, &img);
                                     }
