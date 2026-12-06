@@ -1624,6 +1624,21 @@ async fn attach_tmux(
     name: String,
     ignore_size: bool,
 ) -> Result<Option<SessionId>> {
+    // Reuse a live attach of this tmux session (same size mode) instead of
+    // spawning another tmux client on every reconnect: dropped phone/Mac
+    // links used to leave a dozen idle clients behind, each running the
+    // status bar every 15 s (load 16 on 4 cores, 2026-12-06).
+    let label = if ignore_size { format!("tmux:{name} ~") } else { format!("tmux:{name}") };
+    let existing = hub
+        .sessions
+        .lock()
+        .values()
+        .find(|s| s.alive() && s.name == label)
+        .map(|s| s.id);
+    if let Some(id) = existing {
+        tx.send(ServerMsg::Spawned { session: id }).await?;
+        return Ok(Some(id));
+    }
     let id = {
         let mut n = hub.next_id.lock();
         *n += 1;
@@ -1647,7 +1662,7 @@ async fn attach_tmux(
         cmd.extend(["-f".into(), "ignore-size".into()]);
     }
     cmd.extend(["-t".into(), format!("={name}")]);
-    match Session::spawn(id, format!("tmux:{name}"), cwd, cmd) {
+    match Session::spawn(id, label, cwd, cmd) {
         Ok(s) => {
             hub.sessions.lock().insert(id, s.clone());
             watch_exit(s, events.clone());
