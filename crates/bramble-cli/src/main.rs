@@ -111,6 +111,7 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|s| s.as_str()) == Some("card") && args.get(1).map(|s| s.as_str()) == Some("wait") { args.remove(1); args[0] = "card-wait".into(); }
     let mut ssh = None;
     if args.first().map(|s| s.as_str()) == Some("--ssh") {
         args.remove(0);
@@ -535,9 +536,11 @@ async fn main() -> Result<()> {
             let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u64;
             let card = bramble_proto::AskCard { id, from, title: title.unwrap_or_default(), body, at: 0 };
             write_msg(&mut w, &ClientMsg::PostCard(card)).await?;
+            let mut seen = false;
             loop {
                 match read_msg(&mut r).await? {
                     Some(ServerMsg::Card(c)) if c.id == id && !wait => { println!("card {id} posted"); return Ok(()); }
+                    Some(ServerMsg::Card(c)) if c.id == id && !seen => { seen = true; eprintln!("card {id} is on every screen; waiting for the answer"); }
                     Some(ServerMsg::CardAnswered { id: got, answer, by }) if got == id => {
                         if answer.is_empty() { eprintln!("dismissed on {by}"); std::process::exit(2); }
                         eprintln!("answered on {by}");
@@ -545,7 +548,28 @@ async fn main() -> Result<()> {
                         return Ok(());
                     }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),
-                    None => bail!("disconnected"),
+                    None => { eprintln!("lost the connection; card {id} is still open. wait again with: bramble card wait {id}"); std::process::exit(3) }
+                    _ => {}
+                }
+            }
+        }
+        // card-wait is `card wait ID`, routed here so the posting code above stays simple
+        "card-wait" => {
+            let id: u64 = args.get(1).and_then(|s| s.parse().ok()).context("usage: bramble card wait ID")?;
+            let mut open = false;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Card(c)) if c.id == id => open = true,
+                    // Rails comes right after the open cards in the welcome burst
+                    Some(ServerMsg::Rails(_)) if !open => { eprintln!("card {id} is not open (answered or dismissed already)"); std::process::exit(4) }
+                    Some(ServerMsg::CardAnswered { id: got, answer, by }) if got == id => {
+                        if answer.is_empty() { eprintln!("dismissed on {by}"); std::process::exit(2); }
+                        eprintln!("answered on {by}");
+                        println!("{answer}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => { eprintln!("lost the connection; card {id} is still open. wait again with: bramble card wait {id}"); std::process::exit(3) }
                     _ => {}
                 }
             }
