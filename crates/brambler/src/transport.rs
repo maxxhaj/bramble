@@ -58,6 +58,11 @@ pub fn start(host: String, ui: UiTx<Event>) -> mpsc::UnboundedSender<ClientMsg> 
 /// What port forwards need, published once QUIC is set up.
 static LINK: OnceLock<(tokio::runtime::Handle, iroh::Endpoint, iroh::EndpointId)> = OnceLock::new();
 
+/// True once port forwards can be made (QUIC is set up, even while ssh carries the session).
+pub fn link_up() -> bool {
+    LINK.get().is_some()
+}
+
 /// A forwarded port; dropping it closes the listener and every connection.
 pub struct Forward(tokio::task::AbortHandle);
 

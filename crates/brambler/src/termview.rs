@@ -379,7 +379,11 @@ impl Brambler {
         let Some(row) = self.buffer(id).and_then(|b| b.get(c.0)).cloned() else { return };
         if ev.modifiers.platform {
             if let Some(url) = termrender::url_at(&row, c.1) {
-                cx.open_url(&url);
+                // a loopback link is a port on the VM: show it in the preview, through the tunnel
+                match crate::apps::loopback_target(&url).filter(|_| !self.demo) {
+                    Some((port, path)) => self.preview_port(port, path, cx),
+                    None => cx.open_url(&url),
+                }
             }
             return;
         }

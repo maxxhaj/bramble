@@ -24,6 +24,13 @@ pub struct Web {
     pub path: String,
     /// A page the VM asked us to show (JupyterLab), picked up after the event.
     pub jump: Option<(u16, String)>,
+    /// What the VM called the page it pushed (shown next to the address).
+    pub title: String,
+    /// Text for the address bar, applied on the next render (setting it needs the window).
+    pub show_address: Option<String>,
+    /// Page zoom, and the modification time of the artifact on screen when last listed (reload when it changes).
+    pub zoom: f32,
+    pub shown_mtime: Option<i64>,
     /// Recent viewable files on the VM, and the URL they are served under.
     pub files: Option<(String, Vec<Artifact>)>,
     building: bool,
@@ -31,7 +38,7 @@ pub struct Web {
 
 impl Web {
     pub fn new(address: Entity<InputState>) -> Self {
-        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), jump: None, files: None, building: false }
+        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), jump: None, title: String::new(), show_address: None, zoom: 1.0, shown_mtime: None, files: None, building: false }
     }
 }
 
@@ -66,6 +73,31 @@ pub fn artifact_target(base: &str, rel: &str) -> Option<(u16, String)> {
 }
 
 impl Brambler {
+    /// While the preview is open, ask for the file list every couple of seconds: it is how a changed page is noticed.
+    pub(crate) fn web_poll(&mut self) {
+        if self.mode == Mode::Web && self.conn == crate::Conn::Online && !self.web.url.is_empty() {
+            self.list_artifacts();
+        }
+    }
+
+    /// Reload the page when the artifact on screen was rewritten on the VM (an agent regenerating a report).
+    pub(crate) fn web_autoreload(&mut self, cx: &mut Context<Self>) {
+        let Some((_, items)) = &self.web.files else { return };
+        let now = items.iter().find(|a| self.web.url.split(['?', '#']).next().map_or(false, |u| u.ends_with(&url_path(&a.rel)))).map(|a| a.mtime);
+        if let (Some(old), Some(new)) = (self.web.shown_mtime, now) {
+            if new != old {
+                self.preview_script("location.reload()", cx);
+            }
+        }
+        self.web.shown_mtime = now;
+    }
+
+    pub(crate) fn web_zoom(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.web.zoom = (self.web.zoom + by).clamp(0.5, 3.0);
+        let z = self.web.zoom;
+        self.preview_script(&format!("document.documentElement.style.zoom='{z}'"), cx);
+    }
+
     pub(crate) fn list_artifacts(&mut self) {
         self.send(ClientMsg::Artifacts { days: 14, max: 80 });
     }
@@ -96,6 +128,7 @@ impl Brambler {
 
     pub(crate) fn preview_url(&mut self, url: String, cx: &mut Context<Self>) {
         self.web.url = url.clone();
+        self.web.show_address = Some(url.clone());
         if let Some(v) = &self.web.view {
             v.update(cx, |v, cx| {
                 v.load_url(&url);
@@ -133,6 +166,9 @@ impl Brambler {
     /// Called every render: create the view on first use and keep it hidden
     /// unless the preview is on screen with nothing over it.
     pub(crate) fn sync_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.web.show_address.take() {
+            self.web.address.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
         let want = self.mode == Mode::Web
             && !self.web.url.is_empty()
             && !self.drawer_open
@@ -289,6 +325,9 @@ impl Brambler {
             .child(button("w-forward", "arrow-right").on_click(cx.listener(|this, _, _, cx| this.preview_script("history.forward()", cx))))
             .child(button("w-reload", "rotate-cw").on_click(cx.listener(|this, _, _, cx| this.preview_script("location.reload()", cx))))
             .child(address)
+            .children((!self.web.title.is_empty()).then(|| div().flex_none().max_w(px(180.)).truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(self.web.title.clone())))
+            .child(button("w-zout", "minus").on_click(cx.listener(|this, _, _, cx| this.web_zoom(-0.1, cx))))
+            .child(button("w-zin", "plus").on_click(cx.listener(|this, _, _, cx| this.web_zoom(0.1, cx))))
             .child(keycap("w-inspect", "inspect".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(v) = &this.web.view {
                     v.read(cx).raw().open_devtools();

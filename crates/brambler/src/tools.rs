@@ -81,6 +81,31 @@ impl Brambler {
         .detach();
     }
 
+    /// Keep the VM's artifact server (:8421) on this Mac's 127.0.0.1:8421 for as long as the app runs, so artifact
+    /// links work in Safari or any terminal. Quiet: retried every 15 s until the QUIC link is there.
+    pub(crate) fn ensure_artifact_tunnel(&mut self, cx: &mut Context<Self>) {
+        const PORT: u16 = 8421;
+        if self.demo || self.conn != crate::Conn::Online || self.tunnels.contains_key(&PORT) || !crate::transport::link_up() {
+            return;
+        }
+        if self.art_next.map_or(false, |t| t > std::time::Instant::now()) {
+            return;
+        }
+        self.art_next = Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
+        let Ok((local, guard, ready)) = crate::transport::forward(PORT) else { return };
+        self.tunnels.insert(PORT, (guard, local));
+        cx.spawn(async move |this, cx| {
+            let up = ready.await.unwrap_or_else(|_| Err("stopped".into()));
+            let _ = this.update(cx, |app, cx| {
+                if up.is_err() && app.tunnels.get(&PORT).map(|t| t.1) == Some(local) {
+                    app.tunnels.remove(&PORT);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Run a project task in its own terminal pane (so its output stays and can be rerun).
     pub(crate) fn run_task(&mut self, label: String, command: String, cwd: String) {
         self.set_mode(crate::sys::Mode::Work);

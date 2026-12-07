@@ -712,6 +712,7 @@ impl Brambler {
                         app.save_layout();
                         app.prefetch_history();
                         app.stamp_seen();
+                        app.web_poll();
                     }
                     if app.paste_test.is_some() && app.conn == crate::Conn::Online && !app.tmux.is_empty() {
                         match app.view {

@@ -185,6 +185,7 @@ struct Brambler {
     run_title: String,
     /// VM port -> (local forwarder process, local port).
     tunnels: HashMap<u16, (transport::Forward, u16)>,
+    art_next: Option<std::time::Instant>,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -217,6 +218,11 @@ struct Brambler {
 
 impl Brambler {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // the red button hides the app instead of ending it: tunnels (artifact links) and sessions keep running; ⌘Q quits
+        window.on_window_should_close(cx, |_, cx| {
+            cx.hide();
+            false
+        });
         let host = std::env::args().skip(1).find(|a| !a.starts_with("--")).or_else(|| std::env::var("BRAMBLE_HOST").ok()).unwrap_or("bramble".into());
         let demo = std::env::var("BRAMBLER_DEMO").is_ok() || std::env::args().any(|a| a == "--demo");
         let (ui_tx, mut ui_rx) = futures::channel::mpsc::unbounded::<Event>();
@@ -231,6 +237,7 @@ impl Brambler {
                     .update(cx, |app, cx| {
                         app.on_event(ev, cx);
                         app.start_waiting_preview(cx);
+                        app.ensure_artifact_tunnel(cx);
                         cx.notify();
                     })
                     .is_err()
@@ -459,6 +466,7 @@ impl Brambler {
             running: None,
             run_title: String::new(),
             tunnels: HashMap::new(),
+            art_next: None,
             notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,
@@ -839,7 +847,10 @@ impl Brambler {
                 ServerMsg::Worktrees { all, repos } => self.on_trees(all, repos),
                 ServerMsg::WorktreeDone { ok, msg, path, .. } => self.on_worktree_done(ok, msg, path),
                 ServerMsg::TmuxDone { ok, msg, .. } => self.on_done(ok, msg),
-                ServerMsg::Artifacts { base, items } => self.web.files = Some((base, items)),
+                ServerMsg::Artifacts { base, items } => {
+                    self.web.files = Some((base, items));
+                    self.web_autoreload(cx);
+                }
                 ServerMsg::GitDiff { path, staged, diff, .. } => {
                     if self.git.file.as_ref().map_or(false, |f| f.0 == path && f.1 == staged) {
                         self.git.file = Some((path, staged, diff));
@@ -950,6 +961,14 @@ impl Brambler {
                 ServerMsg::Jupyter { url, .. } => match apps::loopback_target(&url) {
                     Some(target) => self.web.jump = Some(target),
                     None => self.say(true, "the VM sent a JupyterLab address this app does not understand".into()),
+                },
+                ServerMsg::Show { url, title, .. } => match apps::loopback_target(&url) {
+                    Some(target) => {
+                        self.web.jump = Some(target);
+                        self.web.title = title;
+                        cx.activate(true);
+                    }
+                    None => self.say(true, "the VM sent an artifact address this app does not understand".into()),
                 },
                 ServerMsg::Wrote { path, .. } if self.on_uploaded(&path) => {}
                 ServerMsg::Wrote { path, mtime } => {
@@ -1332,6 +1351,9 @@ impl Brambler {
                     Some(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
                     None => return,
                 },
+                "l" if self.mode == sys::Mode::Web => self.web.address.focus_handle(cx).focus(window, cx),
+                "=" | "+" if self.mode == sys::Mode::Web => self.web_zoom(0.1, cx),
+                "-" if self.mode == sys::Mode::Web => self.web_zoom(-0.1, cx),
                 "=" | "+" => self.font_size = (self.font_size + 1.0).min(28.0),
                 "-" => self.font_size = (self.font_size - 1.0).max(9.0),
                 "v" => {
