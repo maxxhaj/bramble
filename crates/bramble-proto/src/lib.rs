@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 31;
+pub const VERSION: u16 = 32;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -615,6 +615,10 @@ pub enum ClientMsg {
     SetPush(PushConfig),
     /// Send a test notification to this device -> `PushResult`.
     TestPush,
+    // ---- v32
+    /// Put a file under ~/work up on every connected screen (`bramble show`,
+    /// `herd-view web`). Broadcast as `Show`; v15..v31 clients get `Jupyter`.
+    Show { path: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1018,6 +1022,10 @@ pub enum ServerMsg {
     // ---- v31
     /// The recorded pane changed size at `t_ms` (same clock as ReplayFrame).
     ReplayResize { stream: u32, t_ms: u32, cols: u16, rows: u16 },
+    // ---- v32
+    /// Open `url` (on the VM's 127.0.0.1:`port`, so through the port tunnel)
+    /// in the preview. `title` is the file name. Sent to every client.
+    Show { port: u16, url: String, title: String },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax

@@ -16,6 +16,35 @@ pub fn base() -> String {
     format!("http://127.0.0.1:8421/{}/", tok.trim())
 }
 
+/// The artifact-server URL for `path` (absolute or ~/...), which must be an
+/// existing, non-hidden file or dir under ~/work. Returns (url, file name).
+pub fn url_for(path: &str) -> anyhow::Result<(String, String)> {
+    let p = match path.strip_prefix("~/") {
+        Some(r) => home().join(r),
+        None => PathBuf::from(path),
+    };
+    let work = home().join("work").canonicalize()?;
+    let p = p.canonicalize().map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    let rel = p.strip_prefix(&work).map_err(|_| anyhow::anyhow!("refused: only files under ~/work can be shown"))?;
+    let rel = rel.to_string_lossy().to_string();
+    if rel.split('/').any(|c| c.starts_with('.')) {
+        anyhow::bail!("refused: hidden path");
+    }
+    let mut enc = String::new();
+    for b in rel.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    if p.is_dir() && !enc.is_empty() {
+        enc.push('/');
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Ok((format!("{}{enc}", base()), name))
+}
+
 pub fn kind_of(p: &str) -> Option<&'static str> {
     let ext = Path::new(p).extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {

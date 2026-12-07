@@ -477,6 +477,16 @@ where
             if matches!(m, ServerMsg::RunMoved { .. }) && ver_fwd.load(Ordering::Relaxed) < 11 {
                 continue;
             }
+            // v32 Show: older clients that know Jupyter (v15+) open the same page through it.
+            let m = match m {
+                ServerMsg::Show { port, url, .. } if ver_fwd.load(Ordering::Relaxed) < 32 => {
+                    if ver_fwd.load(Ordering::Relaxed) < 15 {
+                        continue;
+                    }
+                    ServerMsg::Jupyter { port, url }
+                }
+                m => m,
+            };
             if matches!(m, ServerMsg::Notify { .. }) && ver_fwd.load(Ordering::Relaxed) < 9 {
                 continue;
             }
@@ -1415,6 +1425,12 @@ where
                         Err(e) => tx.send(ServerMsg::Error(format!("state: {e:#}"))).await?,
                     }
                 }
+                ClientMsg::Show { path } => match tokio::task::spawn_blocking(move || artifacts::url_for(&path)).await? {
+                    Ok((url, title)) => {
+                        let _ = events.send(ServerMsg::Show { port: 8421, url, title });
+                    }
+                    Err(e) => tx.send(ServerMsg::Error(format!("show: {e:#}"))).await?,
+                },
                 ClientMsg::Jupyter { path } => {
                     match tokio::task::spawn_blocking(move || apps::jupyter(&path)).await? {
                         Ok((port, url)) => tx.send(ServerMsg::Jupyter { port, url }).await?,

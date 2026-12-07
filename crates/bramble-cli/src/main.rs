@@ -381,6 +381,23 @@ async fn main() -> Result<()> {
             }
         }
         // push [off | test | ENDPOINT P256DH AUTH [quiet FROM TO]]  (v30)
+        // show FILE: open it on every connected screen (v32)
+        "show" => {
+            let f = args.get(1).context("usage: bramble show FILE")?;
+            let path = std::fs::canonicalize(f).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| f.clone());
+            write_msg(&mut w, &ClientMsg::Show { path }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Show { url, .. }) => {
+                        println!("{url}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "push" => {
             let m = match args.get(1).map(|s| s.as_str()) {
                 None => ClientMsg::GetPush,
