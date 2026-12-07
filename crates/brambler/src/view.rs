@@ -8,29 +8,29 @@ use gpui_kit::*;
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 
-// Hades: near-black with a red cast, bone text, crimson as the one accent, bronze and gold
-// for ornament, laurel green for "fine". No blue, no purple.
-pub const BG: u32 = 0x070707;
-pub const FG: u32 = 0xe6e1dc;
-pub(crate) const PANEL: u32 = 0x0e0e0e;
-pub(crate) const PANEL_HI: u32 = 0x181818;
-pub(crate) const LINE: u32 = 0x262626;
-pub(crate) const MUTED: u32 = 0x9a938e;
-pub(crate) const FAINT: u32 = 0x5e5955;
-pub(crate) const ACCENT: u32 = 0xc8443d; // crimson: focus, selection, primary action
-pub(crate) const GREEN: u32 = 0x8fb67a; // idle / live (laurel)
-pub(crate) const AMBER: u32 = 0xd9a441; // working (gold)
-pub(crate) const RED: u32 = 0xff6b3d; // needs you, errors (flame, so it stands out from the accent)
-pub(crate) const SLATE: u32 = 0xc98f5f; // memory (copper)
-/// Neutral bone-grey for things that are not focused: red is for focus only.
-pub(crate) const STEEL: u32 = 0xb9b2ac;
+// Indigo night: ink-blue black, ivory text, saffron as the one accent (focus, selection, primary),
+// jade for "fine", periwinkle for "working", vermilion for "needs you". Geometric wolf, Marcellus voice.
+pub const BG: u32 = 0x0b0d1a;
+pub const FG: u32 = 0xf1ebdd;
+pub(crate) const PANEL: u32 = 0x11142a;
+pub(crate) const PANEL_HI: u32 = 0x1b1f3d;
+pub(crate) const LINE: u32 = 0x262b4d;
+pub(crate) const MUTED: u32 = 0x9fa2bf;
+pub(crate) const FAINT: u32 = 0x5f6486;
+pub(crate) const ACCENT: u32 = 0xf2c14e; // saffron: focus, selection, primary action
+pub(crate) const GREEN: u32 = 0x6fd3a0; // idle / live (jade)
+pub(crate) const AMBER: u32 = 0x8cb4ff; // working (periwinkle)
+pub(crate) const RED: u32 = 0xff6a55; // needs you, errors (vermilion)
+pub(crate) const SLATE: u32 = 0xc4a8ff; // memory (lilac)
+/// Calm ivory-grey for things that are not focused: saffron is for focus only.
+pub(crate) const STEEL: u32 = 0xc6c8dc;
 #[allow(dead_code)]
-pub(crate) const GOLD: u32 = 0xc9a15b;
-pub(crate) const BRONZE: u32 = 0x3d3834;
-/// One nerdy face everywhere: Monaspace Krypton with Nerd Font icons (bundled, OFL).
+pub(crate) const GOLD: u32 = 0xf2c14e;
+pub(crate) const BRONZE: u32 = 0x3b4170;
+/// Marcellus (bundled, OFL) is the voice of the chrome; code and terminals stay in Monaspace Krypton.
 pub(crate) const MONO: &str = "Monaspace Krypton NF";
-pub(crate) const UI: &str = "Monaspace Krypton NF";
-pub(crate) const DISPLAY: &str = "Monaspace Krypton NF";
+pub(crate) const UI: &str = "Marcellus";
+pub(crate) const DISPLAY: &str = "Marcellus";
 pub const TOPBAR: f32 = 40.0; // the one bar: window buttons, surfaces, new, vitals
 pub const STATUS: f32 = 0.0; // nothing is reserved at the bottom
 

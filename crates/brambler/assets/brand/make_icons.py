@@ -10,6 +10,8 @@ the shape (alpha) matters.
 import math
 import sys
 
+import geo
+
 W = 6.5  # stroke width on the 100 x 100 field
 
 
@@ -32,11 +34,8 @@ def eyes(cx, cy, s=1.0):
 
 
 def head(x, y, s):
-    """A lean wolf head, eyes cut out."""
-    outline = [(14, 2), (36, 31), (50, 25), (64, 31), (86, 2), (82, 40), (95, 59), (76, 60), (68, 74),
-               (50, 98), (32, 74), (24, 60), (5, 59), (18, 40)]
-    holes = [[(25, 44), (45, 55), (41, 61), (29, 55)], [(75, 44), (55, 55), (59, 61), (71, 55)], [(43, 79), (57, 79), (50, 89)]]
-    return "".join(poly([(x + a * s, y + b * s) for a, b in part]) for part in [outline, *holes])
+    """The geometric wolf head (see geo.py), faceted, no eyes at this size."""
+    return geo.head(x, y, s, 1.8, False)
 
 
 def claude():

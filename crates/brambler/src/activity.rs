@@ -196,26 +196,30 @@ impl Brambler {
     }
 
     /// A banner for the newest agent that needs you, with its menu options as buttons.
-    pub(crate) fn ask_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn ask_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.act.open || self.palette.is_some() || self.new_menu {
             return None;
         }
         let it = self.act.inbox.iter().find(|i| i.kind == InboxKind::NeedsYou && !self.act.hidden.contains(&i.id))?;
         let id = it.id;
+        // a paper card: ivory with ink text, so the one thing that needs you cannot be missed
+        const INK: u32 = 0x12142a;
+        const PAPER: u32 = 0xf1ebdd;
         let btn = |key: String, text: String, hot: bool| {
             div()
                 .id(ElementId::Name(key.into()))
-                .h(px(24.))
-                .px(px(9.))
+                .h(px(34.))
+                .px(px(14.))
                 .flex()
                 .items_center()
-                .rounded(px(4.))
+                .rounded(px(10.))
                 .border_1()
-                .border_color(rgb(if hot { ACCENT } else { LINE }))
-                .text_size(px(11.))
-                .text_color(rgb(if hot { FG } else { MUTED }))
+                .border_color(rgb(INK))
+                .bg(if hot { alpha(INK, 1.0) } else { alpha(PAPER, 0.0) })
+                .text_size(px(13.))
+                .text_color(rgb(if hot { PAPER } else { INK }))
                 .cursor_pointer()
-                .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
+                .hover(|d| d.opacity(0.82))
                 .child(text)
         };
         let mut row = div().flex().flex_wrap().gap(px(6.));
@@ -246,22 +250,25 @@ impl Brambler {
         })));
         Some(
             div()
+                .id(ElementId::Name(format!("ask-card-{id}").into()))
                 .absolute()
-                .top(px(crate::view::TOPBAR + 8.))
-                .right(px(crate::radial::RAIL + 14.))
-                .w(px(400.))
-                .p(px(12.))
+                .top(px(crate::view::TOPBAR + 10.))
+                .right(px(crate::radial::RAIL + 16.))
+                .w(px(420.))
+                .p(px(18.))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
-                .rounded(px(10.))
-                .bg(rgb(PANEL))
-                .border_1()
-                .border_color(rgb(RED))
+                .gap(px(10.))
+                .rounded(px(18.))
+                .bg(rgb(PAPER))
+                .shadow(vec![BoxShadow { color: alpha(0x000000, 0.55), offset: point(px(0.), px(22.)), blur_radius: px(50.), spread_radius: px(0.), inset: false }])
                 .font_family(UI)
-                .child(div().flex().items_center().gap(px(8.)).child(div().size(px(7.)).bg(rgb(RED))).child(div().text_size(px(12.5)).text_color(rgb(FG)).truncate().child(it.title.clone())))
-                .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(MUTED)).child(it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")))
-                .child(row),
+                .child(div().flex().items_center().gap(px(8.)).text_size(px(11.)).text_color(rgb(0x5b5e7a)).child(div().size(px(8.)).rounded_full().bg(rgb(RED))).child("waiting on you"))
+                .child(div().text_size(px(20.)).line_height(px(25.)).text_color(rgb(INK)).child(it.title.clone()))
+                .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0xe0d9c7)).text_color(rgb(0x3a3d5c)).child(it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")))
+                .child(row)
+                .with_animation(crate::fx::id("ask", id as u32), crate::fx::ms(420, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * -24.0)))
+                .into_any_element(),
         )
     }
 

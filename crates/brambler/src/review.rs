@@ -208,7 +208,7 @@ impl Brambler {
                     .child(div().w(px(16.)).flex_none().child(mark))
                     .child(if text.is_empty() { " ".to_string() } else { text.replace('\t', "    ") });
                 if sel {
-                    row = row.border_l_2().border_color(rgb(ACCENT));
+                    row = row.bg(alpha(ACCENT, 0.14));
                 }
                 if let Some(b) = bg {
                     row = row.bg(rgb(b));

@@ -201,6 +201,21 @@ fn pulse(cpu: Vec<f32>, net: Vec<f32>, slide: f32) -> impl IntoElement {
     .size_full()
 }
 
+/// One sentence about what an agent did: "ran 12 turns, changed 4 files, spent $3.20".
+fn story_line(turns: u32, files: u32, usd: f64) -> String {
+    let mut parts = vec![];
+    if turns > 0 {
+        parts.push(format!("ran {turns} turn{}", if turns == 1 { "" } else { "s" }));
+    }
+    if files > 0 {
+        parts.push(format!("changed {files} file{}", if files == 1 { "" } else { "s" }));
+    }
+    if usd >= 0.01 {
+        parts.push(format!("spent ${usd:.2}"));
+    }
+    parts.join(", ")
+}
+
 pub fn rate(bps: u64) -> String {
     match bps {
         b if b >= 1 << 20 => format!("{:.1} MB/s", b as f64 / (1u64 << 20) as f64),
@@ -321,16 +336,47 @@ impl Brambler {
                     .child(div().w(px(36.)).flex().justify_end().text_color(rgb(FAINT)).child(format!("{:.0}%", p.cpu * 100.0))),
             );
         }
-        let mut feed = panel().child(heading("RECENT"));
-        for (k, (when, color, text)) in self.events.iter().take(3).enumerate() {
+        // the night, told: what each agent did while you were away, then live events
+        let mut feed = panel().gap(px(8.)).child(heading("THE NIGHT"));
+        let mut told = 0usize;
+        if let Some((_, items)) = &self.act.since {
+            for (k, it) in items.iter().filter(|i| i.turns > 0 || i.files > 0).take(4).enumerate() {
+                let color = match it.state {
+                    AgentStatus::NeedsYou => RED,
+                    AgentStatus::Working => AMBER,
+                    _ => GREEN,
+                };
+                let what = story_line(it.turns, it.files, it.usd);
+                let ask: String = it.last_prompt.chars().take(64).collect();
+                feed = feed.child(
+                    div()
+                        .id(ElementId::Name(format!("night{k}").into()))
+                        .flex()
+                        .gap(px(10.))
+                        .child(div().mt(px(5.)).size(px(7.)).flex_none().rounded_full().bg(rgb(color)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().text_size(px(13.5)).text_color(rgb(FG)).child(format!("{} {what}", it.tmux)))
+                                .children((!ask.is_empty()).then(|| div().truncate().text_size(px(11.5)).text_color(rgb(FAINT)).child(format!("asked: {ask}")))),
+                        )
+                        .with_animation(crate::fx::id("night", items.len() as u32 * 10 + k as u32), crate::fx::ms(380 + 110 * k as u64, crate::fx::out_quint), |el, e| el.opacity(e).ml(px((1.0 - e) * 18.0))),
+                );
+                told += 1;
+            }
+        }
+        for (k, (when, color, text)) in self.events.iter().take(if told > 0 { 2 } else { 4 }).enumerate() {
             let ago = (t - when).max(0.0) as u64;
             let ago = if ago < 60 { format!("{ago}s") } else { format!("{}m", ago / 60) };
             feed = feed.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .text_size(px(11.))
+                    .gap(px(10.))
+                    .text_size(px(12.))
                     .opacity(1.0 - k as f32 * 0.18)
                     .child(div().size(px(5.)).flex_none().rounded_full().bg(rgb(*color)))
                     .child(div().flex_1().min_w_0().truncate().text_color(rgb(MUTED)).child(text.clone()))
@@ -661,13 +707,14 @@ impl Brambler {
             let (left, extra) = if docked {
                 (None, Some(procs.flex_none()))
             } else {
-                (Some(column().w(px(side_w)).flex_none().child(projects.flex_1().min_h_0()).child(procs.flex_none()).child(feed.flex_none())), None)
+                (Some(column().w(px(side_w)).flex_none().child(projects.flex_1().min_h_0()).child(procs.flex_none())), None)
             };
             let center = column()
                 .flex_1()
                 .min_w_0()
                 .child(dials(cpu_dial, heart, mem_dial))
                 .child(strip)
+                .child(feed.flex_none())
                 .child(pack)
                 .child(bar)
                 .child(graph.flex_1().min_h_0());
@@ -690,9 +737,10 @@ impl Brambler {
                         .child(div().flex().justify_center().child(heart))
                         .child(div().flex().justify_center().gap(px(18.)).child(cpu_dial).child(mem_dial))
                         .child(strip)
+                        .child(feed)
                         .child(pack)
                         .child(bar)
-                        .child(div().flex().flex_wrap().gap(px(GAP)).child(tool(projects)).child(tool(console)).child(tool(ports)).child(tool(procs)).child(tool(feed)))
+                        .child(div().flex().flex_wrap().gap(px(GAP)).child(tool(projects)).child(tool(console)).child(tool(ports)).child(tool(procs)))
                         .child(graph.h(px(140.))),
                 )
                 .into_any_element()

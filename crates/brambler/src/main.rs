@@ -1561,6 +1561,7 @@ fn main() {
         gpui_kit::init(cx);
         // one font for everything ships inside the app (Monaspace Krypton NF, OFL, see assets/fonts)
         let _ = cx.text_system().add_fonts(vec![
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Marcellus-Regular.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Light.otf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Regular.otf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-SemiBold.otf").as_slice()),

@@ -28,14 +28,14 @@ NOSE = "43,77 50,75 50,84 45,82"
 
 # three tones per screen, dark to light
 SCREENS = {  # all neutral: the art is only a watermark
-    "home": ("#2c2c2c", "#444444", "#6a6a6a"),
-    "live": ("#262626", "#3a3a3a", "#585858"),
-    "git": ("#2c2c2c", "#444444", "#6a6a6a"),
-    "files": ("#2c2c2c", "#444444", "#6a6a6a"),
-    "procs": ("#2c2c2c", "#444444", "#6a6a6a"),
-    "units": ("#2c2c2c", "#444444", "#6a6a6a"),
-    "web": ("#2c2c2c", "#444444", "#6a6a6a"),
-    "boot": ("#3a3a3a", "#666666", "#aaaaaa"),
+    "home": ("#1a1e3a", "#2a3060", "#4a528c"),
+    "live": ("#171b36", "#262c58", "#434b84"),
+    "git": ("#1a1e3a", "#2a3060", "#4a528c"),
+    "files": ("#1a1e3a", "#2a3060", "#4a528c"),
+    "procs": ("#1a1e3a", "#2a3060", "#4a528c"),
+    "units": ("#1a1e3a", "#2a3060", "#4a528c"),
+    "web": ("#1a1e3a", "#2a3060", "#4a528c"),
+    "boot": ("#2a3060", "#4a528c", "#a9b0e0"),
 }
 STRENGTH = {"live": 0.07, "boot": 0.40}  # terminals sit on Live; boot is the hero
 DEFAULT_STRENGTH = 0.13
@@ -43,7 +43,7 @@ DEFAULT_STRENGTH = 0.13
 
 def face(tones, strength, background=""):
     half = "".join(f'<polygon points="{p}" fill="{tones[t]}"/>' for t, p in FACETS)
-    half += "".join(f'<polygon points="{p}" fill="#070707"/>' for p in (EYE, NOSE))
+    half += "".join(f'<polygon points="{p}" fill="#0b0d1a"/>' for p in (EYE, NOSE))
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="800" height="800">'
         f'{background}<g opacity="{strength}">{half}<g transform="matrix(-1 0 0 1 100 0)">{half}</g></g></svg>\n'
@@ -52,7 +52,7 @@ def face(tones, strength, background=""):
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        open(sys.argv[1], "w").write(face(SCREENS["procs"], 1.0, '<rect width="100" height="100" fill="#070707"/>'))
+        open(sys.argv[1], "w").write(face(SCREENS["procs"], 1.0, '<rect width="100" height="100" fill="#0b0d1a"/>'))
     else:
         for name, tones in SCREENS.items():
             open(f"art-{name}.svg", "w").write(face(tones, STRENGTH.get(name, DEFAULT_STRENGTH)))

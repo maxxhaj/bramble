@@ -553,9 +553,8 @@ impl Brambler {
                     .px(px(16.))
                     .gap(px(10.))
                     .cursor_pointer()
-                    .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
-                    .border_l_2()
-                    .border_color(if sel { hs(ACCENT) } else { alpha(BG, 0.0) })
+                    .bg(if sel { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                    .rounded(px(8.))
                     .hover(|d| d.bg(rgb(PANEL)))
                     .text_color(rgb(if p.locked { FAINT } else { FG }))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -639,9 +638,8 @@ impl Brambler {
                     .px(px(16.))
                     .gap(px(10.))
                     .cursor_pointer()
-                    .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
-                    .border_l_2()
-                    .border_color(if sel { hs(ACCENT) } else { alpha(BG, 0.0) })
+                    .bg(if sel { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                    .rounded(px(8.))
                     .hover(|d| d.bg(rgb(PANEL)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sys.unit_sel = Some((name.clone(), sys));
@@ -735,9 +733,8 @@ impl Brambler {
                     .px(px(16.))
                     .gap(px(10.))
                     .cursor_pointer()
-                    .bg(if sel { hs(PANEL_HI) } else { alpha(BG, 0.0) })
-                    .border_l_2()
-                    .border_color(if sel { hs(ACCENT) } else { alpha(BG, 0.0) })
+                    .bg(if sel { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                    .rounded(px(8.))
                     .hover(|d| d.bg(rgb(PANEL)))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         this.sys.file_sel = i;
