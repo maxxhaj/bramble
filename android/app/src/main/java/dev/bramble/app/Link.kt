@@ -49,6 +49,9 @@ object Link {
     var rails by mutableStateOf<Map<String, List<String>>>(emptyMap())
     /** Scheduled jobs, soonest first. */
     var schedules by mutableStateOf<List<JSONObject>>(emptyList())
+    /** v34: finished scheduled jobs (newest first) and the morning digest. */
+    var jobsDone by mutableStateOf<List<JSONObject>>(emptyList())
+    var digest by mutableStateOf<JSONObject?>(null)
     var beamDir by mutableStateOf("")
     var beam by mutableStateOf<List<JSONObject>>(emptyList())
     /** tmux -> unix seconds the agent last picked up a prompt. */
@@ -303,6 +306,7 @@ object Link {
                 if (serverVersion >= 26) msg("WatchAccounts", true)
                 if (serverVersion >= 28) msg("WatchInbox", true)
                 if (serverVersion >= 33) { unit("ListSchedules"); unit("BeamList"); unit("ExtList") }
+                if (serverVersion >= 34) { unit("ListDone"); msg("Digest", JSONObject().put("since", 0)) }
                 appCtx?.let { Push.sync(it) }
                 val q = onUp.toList(); onUp.clear(); q.forEach { runCatching { it() } }
             }
@@ -318,6 +322,13 @@ object Link {
             }
             "Rails" -> rails = arr(v).associate { r -> r.str("tmux") to (r.optJSONArray("rules")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()) }
             "Schedules" -> schedules = arr(v)
+            "JobsDone" -> jobsDone = arr(v)
+            "Digest" -> digest = v as JSONObject
+            "ScheduleDone" -> {
+                val d = v as JSONObject
+                jobsDone = (listOf(d) + jobsDone.filter { it.optLong("id") != d.optLong("id") }).take(100)
+                say((if (d.optBoolean("ok")) "done: " else "failed: ") + d.str("what"), bad = !d.optBoolean("ok"))
+            }
             "Beam" -> { val o = v as JSONObject; beamDir = o.str("dir"); beam = arr(o.opt("files")) }
             "Heard" -> { val o = v as JSONObject; heard = heard + (o.str("tmux") to o.optLong("at")) }
             "TaskExtras" -> taskExtras = arr(v).associateBy { it.optInt("id") }

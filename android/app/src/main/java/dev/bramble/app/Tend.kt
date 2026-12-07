@@ -72,6 +72,7 @@ fun TendScreen() {
             waiting == 0 -> "nothing needs you"
             else -> "$waiting waiting on you"
         })
+        Link.digest?.let { d -> if (d.str("headline").isNotEmpty()) Note(d.str("headline"), icon = "book-open") }
         if (Link.serverVersion in 1..32) { Note("this vm runs an older bramble; update it for cards, scheduling and file drop", icon = "circle-alert"); return@Page }
         for (c in Link.cards) CardView(c)
         if (Link.cards.isEmpty()) Note("no open cards. when an agent asks you something it lands here", icon = "check")
@@ -286,6 +287,10 @@ private fun ScheduleBlock() {
             Row1(what, sub = whenWord(s.optLong("at")) + "  ·  by " + s.str("by"), icon = "rotate-cw", trailing = "cancel") {
                 Link.unschedule(s.optLong("id"))
             }
+        }
+        for (d in Link.jobsDone.take(5)) {
+            Row1(d.str("what"), sub = (if (d.optBoolean("ok")) "done " else "failed ") + ago(d.optLong("at")) + (d.str("tail").lines().lastOrNull { it.isNotBlank() }?.let { "  ·  $it" } ?: ""),
+                icon = if (d.optBoolean("ok")) "check" else "circle-alert", iconColor = if (d.optBoolean("ok")) H.MUTED else Paper.EMBER)
         }
         if (!adding) Key("schedule something", icon = "plus") { adding = true }
         else ScheduleForm { adding = false }
