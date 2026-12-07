@@ -8,6 +8,7 @@ mod apps;
 mod boot;
 mod brand;
 mod cc;
+mod cod;
 mod control;
 mod client;
 mod demo;
@@ -105,7 +106,6 @@ struct Brambler {
     cpu_hist: VecDeque<f32>,
     net_hist: VecDeque<f32>,
     net_rate: Option<(u64, u64)>,
-    anim: home::Anim,
     /// When the last vitals sample arrived (the graph slides between samples).
     sampled: Option<std::time::Instant>,
     prev_status: HashMap<String, AgentStatus>,
@@ -190,8 +190,8 @@ struct Brambler {
     /// VM port -> (local forwarder process, local port).
     tunnels: HashMap<u16, (transport::Forward, u16)>,
     art_next: Option<std::time::Instant>,
-    /// Home shows the old vitals (rings, ports, console) instead of the Den story.
-    home_vitals: bool,
+    /// The project picked on the Den map.
+    den_sel: Option<usize>,
     welcome: Option<welcome::Welcome>,
     welcome_due: bool,
     notice_at: std::time::Instant,
@@ -409,7 +409,6 @@ impl Brambler {
             events: VecDeque::new(),
             cpu_hist: VecDeque::new(),
             net_hist: VecDeque::new(),
-            anim: home::Anim::default(),
             sampled: None,
             net_rate: None,
             prev_status: HashMap::new(),
@@ -475,7 +474,7 @@ impl Brambler {
             run_title: String::new(),
             tunnels: HashMap::new(),
             art_next: None,
-            home_vitals: false,
+            den_sel: None,
             welcome: None,
             welcome_due: !demo && (welcome::first_run() || std::env::args().any(|a| a == "--welcome")),
             notice_at: std::time::Instant::now(),

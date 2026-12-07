@@ -46,13 +46,13 @@ pub(crate) fn alpha(c: u32, a: f32) -> Hsla {
 
 /// A Lucide icon from the bundled set — never a text glyph.
 pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
-    let (path, size) = match crate::brand::wolf_for(name) {
-        // the wolf icons carry more detail than line icons, so they get more room
-        Some(w) => (format!("brand/ico/{w}.svg"), size * 1.18),
-        None => (format!("icons/{name}.svg"), size),
+    // the official VS Code icons (Codicons); the bundled Lucide set covers anything not mapped
+    let path = match crate::cod::codicon_for(name) {
+        Some(c) => format!("brand/cod/{c}.svg"),
+        None => format!("icons/{name}.svg"),
     };
     let color = crate::brand::own_color(name).unwrap_or(color);
-    svg().path(SharedString::from(path)).size(px(size)).flex_none().text_color(rgb(color))
+    svg().path(SharedString::from(path)).size(px(size * 1.08)).flex_none().text_color(rgb(color))
 }
 
 /// A solid square status pip.
@@ -415,7 +415,7 @@ impl Brambler {
         if let View::Run(id) = self.view {
             return self.cc_run(id, cx);
         }
-        self.home(cx)
+        self.den(cx)
     }
 
 }
