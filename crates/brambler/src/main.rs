@@ -517,7 +517,7 @@ impl Brambler {
             runner,
             steer,
             steer_tab: false,
-            chat_mode: true,
+            chat_mode: false,
             chats: HashMap::new(),
             chat_open: std::collections::HashSet::new(),
             chat_scroll: ScrollHandle::new(),
