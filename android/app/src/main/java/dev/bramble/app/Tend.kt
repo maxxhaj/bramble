@@ -67,20 +67,23 @@ fun TendScreen() {
     }
     Page {
         val waiting = Link.cards.size + Link.inbox.size
-        Head("tend", when {
+        Head("needs you", when {
             Link.serverVersion in 1..32 -> "needs server v33+"
             waiting == 0 -> "nothing needs you"
             else -> "$waiting waiting on you"
         })
-        if (Link.serverVersion in 1..32) { Note("this vm runs an older bramble; update it for cards, schedule and beam", icon = "circle-alert"); return@Page }
+        if (Link.serverVersion in 1..32) { Note("this vm runs an older bramble; update it for cards, scheduling and file drop", icon = "circle-alert"); return@Page }
         for (c in Link.cards) CardView(c)
-        if (Link.cards.isEmpty()) Note("no open cards. when an agent asks (bramble card ask/diff/plan) it lands here", icon = "check")
+        if (Link.cards.isEmpty()) Note("no open cards. when an agent asks you something it lands here", icon = "check")
         if (Link.inbox.isNotEmpty()) Row1("inbox", sub = "${Link.inbox.size} from agents", icon = "message-square") { Nav.go(Tab.Inbox) }
         ScheduleBlock()
         BeamBlock()
         RailsBlock()
     }
 }
+
+/** Never show absolute paths: the last two folders, e.g. RegenDyna/presentation. */
+fun short(p: String): String = p.trimEnd('/').split('/').filter { it.isNotEmpty() }.takeLast(2).joinToString("/")
 
 // ---- cards ----
 
@@ -151,7 +154,7 @@ private fun CardView(c: JSONObject) {
             }
             "Diff" -> {
                 if (b.str("note").isNotEmpty()) T(b.str("note"), Paper.INK, 14.sp, maxLines = 6)
-                T(b.str("dir").replace(Regex("^/home/[^/]+"), "~"), Paper.SOFT, 11.sp)
+                T(short(b.str("dir")), Paper.SOFT, 11.sp)
                 DiffFiles(b)
                 val opts = b.optJSONArray("options")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.takeIf { it.isNotEmpty() } ?: listOf("approve", "reject")
                 Choices(opts, send)
@@ -269,13 +272,13 @@ fun nextAt(h: Int, m: Int): Long {
 @Composable
 private fun ScheduleBlock() {
     var adding by remember { mutableStateOf(false) }
-    Panel(title = "night shift", sub = if (Link.schedules.isEmpty()) "nothing scheduled" else "${Link.schedules.size} scheduled · runs with the Mac asleep") {
+    Panel(title = "scheduled", sub = if (Link.schedules.isEmpty()) "nothing scheduled" else "${Link.schedules.size} scheduled · runs with the Mac asleep") {
         for (s in Link.schedules) {
             val job = s.optJSONObject("job") ?: JSONObject()
             val kind = job.keys().asSequence().firstOrNull() ?: ""
             val j = job.optJSONObject(kind) ?: JSONObject()
             val what = when (kind) {
-                "Task" -> "task in ${j.str("repo").substringAfterLast('/')}: ${j.str("title")}"
+                "Task" -> "task in ${short(j.str("repo"))}: ${j.str("title")}"
                 "Tell" -> "tell ${j.str("tmux")}: ${j.str("text")}"
                 "Run" -> "run ${j.str("cmd")}"
                 else -> kind
@@ -346,14 +349,14 @@ private fun BeamBlock() {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { u ->
         if (u != null && pending.isNotEmpty()) Transfer.download(ctx, pending, u)
     }
-    Panel(title = "beam", sub = Link.beamDir.replace(Regex("^/home/[^/]+"), "~").ifEmpty { "~/beam" } + " · shared by every screen") {
+    Panel(title = "send files", sub = "drop folder on the vm, shared by every screen") {
         for (f in Link.beam.take(12)) {
             Row1(f.str("name"), sub = human(f.optLong("size")) + "  ·  " + ago(f.optLong("mtime")), icon = fileIcon(f.str("name")), trailing = "save") {
                 pending = Link.beamDir + "/" + f.str("name")
                 save.launch(f.str("name"))
             }
         }
-        if (Link.beam.isEmpty()) Note("empty. share anything to bramble from any app, or tap send", icon = "upload")
+        if (Link.beam.isEmpty()) Note("empty. share anything to bramble from any app, or tap send files", icon = "upload")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Key("send files", icon = "upload", enabled = Link.beamDir.isNotEmpty() && !Transfer.busy) { pick.launch(arrayOf("*/*")) }
             Key("", icon = "refresh-cw") { Link.unit("BeamList") }
@@ -369,13 +372,13 @@ private fun BeamBlock() {
 private fun RailsBlock() {
     val agents = Link.tmux.filter { !it.isNull("agent") }
     var open by remember { mutableStateOf("") }
-    Panel(title = "rails", sub = "standing rules, re-sent after /clear") {
+    Panel(title = "rules", sub = "standing rules per agent, re-sent after /clear") {
         if (agents.isEmpty()) Note("no agent sessions on the vm", icon = "circle-alert")
         for (a in agents) {
             val name = a.str("name")
             val rules = Link.rails[name] ?: emptyList()
             val heard = Link.heard[name]
-            Row1(name, sub = (if (rules.isEmpty()) "no rails" else "${rules.size} rules") + (heard?.let { "  ·  heard you ${ago(it)}" } ?: ""),
+            Row1(name, sub = (if (rules.isEmpty()) "no rules" else "${rules.size} rules") + (heard?.let { "  ·  heard you ${ago(it)}" } ?: ""),
                 icon = "shield", pip = H.status(a.str("status")), selected = open == name) { open = if (open == name) "" else name }
             if (open == name) RailEditor(name, rules)
         }

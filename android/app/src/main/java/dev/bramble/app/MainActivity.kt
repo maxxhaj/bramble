@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 /** Screens, in the Mac rail's order (view.rs View + the rail extras). */
 enum class Tab(val label: String, val icon: String) {
     Home("home", "layout-grid"),
-    Tend("tend", "check"),
+    Tend("needs you", "check"),
     Live("live", "users"),
     Inbox("inbox", "message-square"),
     Control("control", "zap"),
