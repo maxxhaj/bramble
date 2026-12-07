@@ -1,0 +1,28 @@
+# cli: tests only this crate (and re-runs when something it depends on changes).
+# Linux runner on purpose (private repo: Linux minutes are 1x, macOS 10x).
+name: cli
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/bramble-cli/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+  push:
+    branches: [master]
+    paths:
+      - "crates/bramble-cli/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: cli }
+      - run: cargo test -p bramble-cli
