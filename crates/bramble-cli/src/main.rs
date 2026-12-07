@@ -482,12 +482,14 @@ async fn main() -> Result<()> {
         "card" => {
             let sub = args.get(1).cloned().unwrap_or_default();
             let mut opts = vec![];
+            let mut items = vec![];
             let (mut title, mut note, mut free, mut wait) = (None, String::new(), true, true);
             let mut pos = vec![];
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
                     "-o" | "--option" => { i += 1; opts.push(args.get(i).cloned().context("-o needs a value")?); }
+                    "-i" | "--item" => { i += 1; items.push(args.get(i).cloned().context("-i needs a value")?); }
                     "--title" => { i += 1; title = args.get(i).cloned(); }
                     "--note" => { i += 1; note = args.get(i).cloned().unwrap_or_default(); }
                     "--no-free" => free = false,
@@ -514,7 +516,21 @@ async fn main() -> Result<()> {
                     title.get_or_insert_with(|| format!("look at this diff ({})", dir.rsplit('/').next().unwrap_or("")));
                     bramble_proto::CardBody::Diff { dir, note, files: vec![], options: opts }
                 }
-                _ => bail!("usage: bramble card ask QUESTION [-o OPT]... | card diff [DIR] [--note TEXT]"),
+                // plan: items are "-i TEXT"; prefix "[x] " done, "[~] " in progress
+                "plan" => {
+                    let text = pos.join(" ");
+                    if items.is_empty() { bail!("usage: bramble card plan [TEXT] -i ITEM [-i ITEM]..."); }
+                    title.get_or_insert_with(|| if text.trim().is_empty() { "plan".into() } else { text.lines().next().unwrap_or("").chars().take(80).collect() });
+                    let items = items
+                        .into_iter()
+                        .map(|t| {
+                            let (state, t) = if let Some(r) = t.strip_prefix("[x] ") { ("completed", r) } else if let Some(r) = t.strip_prefix("[~] ") { ("in_progress", r) } else { ("pending", t.as_str()) };
+                            bramble_proto::PlanItem { text: t.to_string(), state: state.into() }
+                        })
+                        .collect();
+                    bramble_proto::CardBody::Plan { text, items }
+                }
+                _ => bail!("usage: bramble card ask QUESTION [-o OPT]... | card diff [DIR] [--note TEXT] | card plan [TEXT] -i ITEM..."),
             };
             let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u64;
             let card = bramble_proto::AskCard { id, from, title: title.unwrap_or_default(), body, at: 0 };
