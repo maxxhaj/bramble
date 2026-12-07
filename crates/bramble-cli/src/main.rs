@@ -398,6 +398,179 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // ---- v33
+        // ext: the VM's extension library
+        "ext" => {
+            write_msg(&mut w, &ClientMsg::ExtList).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Ext { exts }) => {
+                        if exts.is_empty() { println!("no extensions in ~/.config/bramble/ext"); }
+                        for e in exts {
+                            let n = e.toml.lines().filter(|l| l.trim_start().starts_with("[[")).count();
+                            println!("{:<20} {n} entries", e.name);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // beam: list the drop folder (~/beam)
+        "beam" => {
+            write_msg(&mut w, &ClientMsg::BeamList).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Beam { dir, files }) => {
+                        println!("{dir}");
+                        for f in files { println!("  {:>10}  {}  {}", f.size, f.mtime, f.name); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // cp-branch ID NAME: a branch with the files of checkpoint ID
+        "cp-branch" => {
+            let id: u64 = args.get(1).context("usage: bramble cp-branch ID NAME")?.parse()?;
+            let name = args.get(2).context("usage: bramble cp-branch ID NAME")?.clone();
+            write_msg(&mut w, &ClientMsg::CheckpointBranch { id, name }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::CheckpointDone { ok, msg }) => {
+                        println!("{msg}");
+                        if !ok { bail!("failed"); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // card ask QUESTION [-o OPTION]... [--title T] [--no-free] [--no-wait]
+        // card diff [DIR] [--note TEXT] [-o OPTION]... [--no-wait]
+        // Puts a card on every screen and (by default) waits for the answer, printed on stdout.
+        "card" => {
+            let sub = args.get(1).cloned().unwrap_or_default();
+            let mut opts = vec![];
+            let (mut title, mut note, mut free, mut wait) = (None, String::new(), true, true);
+            let mut pos = vec![];
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "-o" | "--option" => { i += 1; opts.push(args.get(i).cloned().context("-o needs a value")?); }
+                    "--title" => { i += 1; title = args.get(i).cloned(); }
+                    "--note" => { i += 1; note = args.get(i).cloned().unwrap_or_default(); }
+                    "--no-free" => free = false,
+                    "--no-wait" => wait = false,
+                    x => pos.push(x.to_string()),
+                }
+                i += 1;
+            }
+            let from = std::env::var("BRAMBLE_FROM").ok().or_else(|| {
+                std::env::var_os("TMUX")?;
+                let o = std::process::Command::new("tmux").args(["display", "-p", "#S"]).output().ok()?;
+                Some(String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty())
+            }).unwrap_or_else(|| "cli".into());
+            let body = match sub.as_str() {
+                "ask" => {
+                    let text = pos.join(" ");
+                    if text.trim().is_empty() { bail!("usage: bramble card ask QUESTION [-o OPTION]..."); }
+                    title.get_or_insert_with(|| text.lines().next().unwrap_or("").chars().take(80).collect());
+                    bramble_proto::CardBody::Question { text, options: opts, free }
+                }
+                "diff" => {
+                    let d = pos.first().cloned().unwrap_or_else(|| ".".into());
+                    let dir = std::fs::canonicalize(&d)?.to_string_lossy().into_owned();
+                    title.get_or_insert_with(|| format!("look at this diff ({})", dir.rsplit('/').next().unwrap_or("")));
+                    bramble_proto::CardBody::Diff { dir, note, files: vec![], options: opts }
+                }
+                _ => bail!("usage: bramble card ask QUESTION [-o OPT]... | card diff [DIR] [--note TEXT]"),
+            };
+            let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u64;
+            let card = bramble_proto::AskCard { id, from, title: title.unwrap_or_default(), body, at: 0 };
+            write_msg(&mut w, &ClientMsg::PostCard(card)).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Card(c)) if c.id == id && !wait => { println!("card {id} posted"); return Ok(()); }
+                    Some(ServerMsg::CardAnswered { id: got, answer, by }) if got == id => {
+                        if answer.is_empty() { eprintln!("dismissed on {by}"); std::process::exit(2); }
+                        eprintln!("answered on {by}");
+                        println!("{answer}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // at                         list scheduled jobs
+        // at rm ID                   drop one
+        // at WHEN tell TMUX TEXT...
+        // at WHEN run CMD...         (runs in the current directory)
+        // at WHEN task REPO TITLE -- PROMPT... [--agy]
+        // WHEN is anything `date -d` understands ("02:00", "tomorrow 7am", "+2 hours") or unix seconds.
+        "at" => {
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let m = match a(1).as_str() {
+                "" | "ls" => ClientMsg::ListSchedules,
+                "rm" => ClientMsg::Unschedule { id: a(2).parse().context("at rm ID")? },
+                when => {
+                    let at: u64 = match when.parse() {
+                        Ok(t) => t,
+                        Err(_) => {
+                            let o = std::process::Command::new("date").args(["-d", when, "+%s"]).output()?;
+                            if !o.status.success() { bail!("can't read the time {when:?}"); }
+                            let mut t: u64 = String::from_utf8_lossy(&o.stdout).trim().parse()?;
+                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+                            // a bare clock time already past today means tomorrow
+                            if t < now && when.contains(':') && !when.contains(' ') { t += 86400; }
+                            t
+                        }
+                    };
+                    let rest: Vec<String> = args.iter().skip(3).cloned().collect();
+                    let job = match a(2).as_str() {
+                        "tell" => bramble_proto::Job::Tell { tmux: a(3), text: rest[1.min(rest.len())..].join(" ") },
+                        "run" => bramble_proto::Job::Run { cwd: std::env::current_dir()?.to_string_lossy().into_owned(), cmd: rest.join(" ") },
+                        "task" => {
+                            let repo = std::fs::canonicalize(a(3)).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| a(3));
+                            let prompt: Vec<String> = args.iter().skip_while(|x| *x != "--").skip(1).filter(|x| *x != "--agy").cloned().collect();
+                            let kind = if args.iter().any(|x| x == "--agy") { AgentKind::Agy } else { AgentKind::Claude };
+                            bramble_proto::Job::Task { repo, title: a(4), prompt: prompt.join(" "), kind }
+                        }
+                        _ => bail!("usage: bramble at WHEN tell TMUX TEXT | run CMD | task REPO TITLE -- PROMPT"),
+                    };
+                    ClientMsg::Schedule { at, job }
+                }
+            };
+            write_msg(&mut w, &m).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Schedules(v)) => {
+                        if v.is_empty() { println!("nothing scheduled"); }
+                        for s in v {
+                            let when = std::process::Command::new("date").args(["-d", &format!("@{}", s.at), "+%a %H:%M"]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+                            let what = match s.job {
+                                bramble_proto::Job::Task { title, repo, .. } => format!("task \"{title}\" in {repo}"),
+                                bramble_proto::Job::Tell { tmux, text } => format!("tell {tmux}: {}", text.chars().take(60).collect::<String>()),
+                                bramble_proto::Job::Run { cwd, cmd } => format!("run `{cmd}` in {cwd}"),
+                            };
+                            println!("#{:<3} {when:<10} {what}  (by {})", s.id, s.by);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "push" => {
             let m = match args.get(1).map(|s| s.as_str()) {
                 None => ClientMsg::GetPush,

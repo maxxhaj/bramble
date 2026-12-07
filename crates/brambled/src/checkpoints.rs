@@ -216,6 +216,41 @@ fn fork(src: &Path, lines: u64) -> Result<String> {
     Ok(new)
 }
 
+/// Blocking. A branch `name` holding the files as they were at checkpoint
+/// `id`: one commit (the snapshot's tree) on top of the HEAD of that moment.
+/// Nothing is checked out; the working tree is untouched.
+pub fn branch(id: u64, name: &str) -> Result<String> {
+    let r = load().into_iter().find(|r| r.cp.id == id).with_context(|| format!("no checkpoint {id}"))?;
+    let cp = &r.cp;
+    if cp.snap.is_empty() || cp.head.is_empty() {
+        bail!("checkpoint {id} is not in a git repo");
+    }
+    if !Path::new(&cp.cwd).is_dir() {
+        bail!("{} is gone", cp.cwd);
+    }
+    let name = name.trim();
+    let ok = Command::new("git").args(["check-ref-format", "--branch", name]).current_dir(&cp.cwd).output()?;
+    if name.is_empty() || !ok.status.success() {
+        bail!("{name:?} is not a valid branch name");
+    }
+    let run = |args: &[&str]| -> Result<String> {
+        let o = Command::new("git").args(args).current_dir(&cp.cwd).output()?;
+        if !o.status.success() {
+            bail!("git {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let commit = if cp.snap == cp.head {
+        cp.head.clone()
+    } else {
+        let tree = format!("{}^{{tree}}", cp.snap);
+        let msg = format!("checkpoint #{id} of {}: {}", cp.tmux, cp.prompt.lines().next().unwrap_or(""));
+        run(&["-c", "user.name=bramble", "-c", "user.email=bramble@localhost", "commit-tree", &tree, "-p", &cp.head, "-m", &msg])?
+    };
+    run(&["branch", name, &commit])?;
+    Ok(format!("branch {name} at checkpoint #{id} ({}) in {}", &commit[..8.min(commit.len())], cp.cwd))
+}
+
 /// Blocking.
 pub fn restore(id: u64, code: bool, chat: bool) -> Result<String> {
     if !code && !chat {
