@@ -11,6 +11,7 @@ mod cc;
 mod control;
 mod client;
 mod demo;
+mod den;
 mod home;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
@@ -186,6 +187,8 @@ struct Brambler {
     /// VM port -> (local forwarder process, local port).
     tunnels: HashMap<u16, (transport::Forward, u16)>,
     art_next: Option<std::time::Instant>,
+    /// Home shows the old vitals (rings, ports, console) instead of the Den story.
+    home_vitals: bool,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -467,6 +470,7 @@ impl Brambler {
             run_title: String::new(),
             tunnels: HashMap::new(),
             art_next: None,
+            home_vitals: false,
             notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,

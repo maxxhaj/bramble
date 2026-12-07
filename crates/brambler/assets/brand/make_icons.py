@@ -35,7 +35,7 @@ def eyes(cx, cy, s=1.0):
 
 def head(x, y, s):
     """The geometric wolf head (see geo.py), faceted, no eyes at this size."""
-    return geo.head(x, y, s, 1.8, False)
+    return geo.mini(x, y, s, False)
 
 
 def claude():

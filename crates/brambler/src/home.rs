@@ -9,14 +9,14 @@ use bramble_proto::{AgentKind, AgentStatus};
 use gpui_kit::*;
 
 use crate::sys::Mode;
-use crate::view::{STEEL, alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, SLATE, TOPBAR, UI};
+use crate::view::{keycap, STEEL, alpha, human_bytes, icon, uptime, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, SLATE, TOPBAR, UI};
 use crate::Brambler;
 
 pub const HIST: usize = 90;
 const PAD: f32 = 14.0;
 const GAP: f32 = 10.0;
 /// Space the floating dock covers at the bottom.
-const DOCK_ROOM: f32 = 12.0;
+pub(crate) const DOCK_ROOM: f32 = 12.0;
 
 /// Displayed values chase the real ones, so dials sweep instead of snapping.
 #[derive(Default)]
@@ -202,7 +202,7 @@ fn pulse(cpu: Vec<f32>, net: Vec<f32>, slide: f32) -> impl IntoElement {
 }
 
 /// One sentence about what an agent did: "ran 12 turns, changed 4 files, spent $3.20".
-fn story_line(turns: u32, files: u32, usd: f64) -> String {
+pub(crate) fn story_line(turns: u32, files: u32, usd: f64) -> String {
     let mut parts = vec![];
     if turns > 0 {
         parts.push(format!("ran {turns} turn{}", if turns == 1 { "" } else { "s" }));
@@ -254,6 +254,9 @@ impl Brambler {
     }
 
     pub(crate) fn home(&self, cx: &mut Context<Self>) -> Div {
+        if !self.home_vitals {
+            return self.den(cx);
+        }
         let t = self.started.elapsed().as_secs_f32();
         // wide: three columns that fill the window; otherwise one scrolling stack
         let avail = self.win_h - TOPBAR - 12.0 - DOCK_ROOM;
@@ -745,7 +748,11 @@ impl Brambler {
                 )
                 .into_any_element()
         };
-        div().size_full().font_family(UI).child(body)
+        let back = keycap("den-back", "den".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
+            this.home_vitals = false;
+            cx.notify();
+        }));
+        div().size_full().relative().font_family(UI).child(body).child(div().absolute().top(px(10.)).left(px(14.)).child(back))
     }
 
     /// Redraw at ~30 fps while Home is on screen (and ease the dials).

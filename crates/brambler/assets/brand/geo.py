@@ -70,8 +70,20 @@ def svg(d):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="{d}" fill="#fff" fill-rule="evenodd"/></svg>\n'
 
 
+def mini(ox=0.0, oy=0.0, s=1.0, eyes=True):
+    """The minimal mark: one solid head, two slit eyes."""
+    left = [(24, 0), (40, 24), (50, 28)]
+    out = left + [(100 - x, y) for x, y in reversed(left)]
+    out += [(90, 38), (99, 62), (84, 66), (68, 74), (57, 92), (50, 100), (43, 92), (32, 74), (16, 66), (1, 62), (10, 38)]
+    t = lambda pts: [(ox + x * s, oy + y * s) for x, y in pts]
+    d = poly(t(out))
+    if eyes:
+        eye = [(20, 47), (44, 55), (32, 58)]
+        d += poly(t(eye)) + poly(t([(100 - x, y) for x, y in eye]))
+    return d
+
+
 if __name__ == "__main__":
-    open("ico/wolf-howl.svg", "w").write(svg(head()))
-    # a pack of three for the small mark: one large, two flanking, no eyes
-    open("ico/direwolf.svg", "w").write(svg(head(0, 4, 0.42, 1.6, False) + head(58, 4, 0.42, 1.6, False) + head(19, 34, 0.62, 1.6, False)))
+    open("ico/wolf-howl.svg", "w").write(svg(mini()))
+    open("ico/direwolf.svg", "w").write(svg(mini()))
     print("ok")

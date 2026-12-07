@@ -196,8 +196,16 @@ impl Brambler {
     }
 
     /// A banner for the newest agent that needs you, with its menu options as buttons.
+    /// The floating card, on every screen but the Den home (which shows it inline).
     pub(crate) fn ask_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.act.open || self.palette.is_some() || self.new_menu {
+        if self.mode == crate::sys::Mode::Work && self.view == crate::View::Board && !self.home_vitals {
+            return None;
+        }
+        self.ask_card(cx, false)
+    }
+
+    pub(crate) fn ask_card(&self, cx: &mut Context<Self>, inline: bool) -> Option<AnyElement> {
+        if !inline && (self.act.open || self.palette.is_some() || self.new_menu) {
             return None;
         }
         let it = self.act.inbox.iter().find(|i| i.kind == InboxKind::NeedsYou && !self.act.hidden.contains(&i.id))?;
@@ -249,12 +257,8 @@ impl Brambler {
             cx.notify();
         })));
         Some(
-            div()
+            (if inline { div() } else { div().absolute().top(px(crate::view::TOPBAR + 10.)).right(px(crate::radial::RAIL + 16.)).w(px(420.)) })
                 .id(ElementId::Name(format!("ask-card-{id}").into()))
-                .absolute()
-                .top(px(crate::view::TOPBAR + 10.))
-                .right(px(crate::radial::RAIL + 16.))
-                .w(px(420.))
                 .p(px(18.))
                 .flex()
                 .flex_col()
