@@ -793,6 +793,13 @@ impl Brambler {
                         app.notice = None;
                         cx.notify();
                     }
+                    if app.welcome_due && app.boot.is_none() && app.conn == crate::Conn::Online {
+                        app.welcome_due = false;
+                        app.welcome = Some(crate::welcome::Welcome::new());
+                    }
+                    if app.welcome.is_some() {
+                        cx.notify();
+                    }
                     if app.mode == crate::sys::Mode::Work && app.view == crate::View::Board && app.boot.is_none() {
                         if let Some(m) = &app.machine {
                             let (cpu, mem) = (m.cpu, m.mem_used as f32 / m.mem_total.max(1) as f32);

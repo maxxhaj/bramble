@@ -304,6 +304,9 @@ impl Brambler {
         if self.boot.is_some() {
             root = root.child(self.boot_view());
         }
+        if let Some(w) = self.welcome_view(cx) {
+            root = root.child(w);
+        }
         root.into_any_element()
     }
 

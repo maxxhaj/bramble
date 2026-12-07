@@ -218,7 +218,23 @@ impl Brambler {
                 cx.notify();
             })));
 
+        // what the line will do, read live as you type
+        let names: Vec<String> = agents.iter().map(|t| t.name.clone()).collect();
+        let hint = if self.draft.trim().is_empty() {
+            "a task starts a hunt   ·   @name tells one agent   ·   @all tells everyone   ·   /best 3 task races three   ·   ! runs on the VM".to_string()
+        } else {
+            match crate::intent::parse(&self.draft, &names) {
+                Ok(crate::intent::Intent::Hunt(_)) => format!("a new {} hunt in {repo}, in its own worktree", kind),
+                Ok(crate::intent::Intent::Tell { to, .. }) => format!("tell {to}; if it is busy it gets this when it goes idle"),
+                Ok(crate::intent::Intent::All(_)) => format!("tell all {} agents", names.len()),
+                Ok(crate::intent::Intent::Race { n, .. }) => format!("{n} {kind} hunts race this in {repo}; keep the best"),
+                Ok(crate::intent::Intent::Run(_)) => "run on the VM (output in vitals)".to_string(),
+                Err(e) => e,
+            }
+        };
+        let hint_bad = !self.draft.trim().is_empty() && crate::intent::parse(&self.draft, &names).is_err();
+        let hint = div().flex_none().px(px(22.)).text_size(px(12.5)).text_color(rgb(if hint_bad { RED } else { FAINT })).child(hint);
         let body = if wide { div().flex().flex_1().min_h_0().gap(px(48.)).child(div().id("den-night").flex_1().min_w_0().overflow_y_scroll().child(night)).child(right).into_any_element() } else { div().id("den-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(28.)).child(right).child(night).into_any_element() };
-        div().size_full().flex().flex_col().gap(px(30.)).px(px(pad)).pt(px(34.)).pb(px(crate::home::DOCK_ROOM)).font_family(UI).child(head).child(body).child(bar)
+        div().size_full().flex().flex_col().gap(px(30.)).px(px(pad)).pt(px(34.)).pb(px(crate::home::DOCK_ROOM)).font_family(UI).child(head).child(body).child(div().flex_none().flex().flex_col().gap(px(8.)).child(bar).child(hint))
     }
 }

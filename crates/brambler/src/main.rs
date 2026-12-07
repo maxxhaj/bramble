@@ -13,6 +13,7 @@ mod client;
 mod demo;
 mod den;
 mod home;
+mod intent;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
 mod lsp;
@@ -38,6 +39,7 @@ mod tools;
 mod transport;
 mod view;
 mod web;
+mod welcome;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -189,6 +191,8 @@ struct Brambler {
     art_next: Option<std::time::Instant>,
     /// Home shows the old vitals (rings, ports, console) instead of the Den story.
     home_vitals: bool,
+    welcome: Option<welcome::Welcome>,
+    welcome_due: bool,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -471,6 +475,8 @@ impl Brambler {
             tunnels: HashMap::new(),
             art_next: None,
             home_vitals: false,
+            welcome: None,
+            welcome_due: !demo && (welcome::first_run() || std::env::args().any(|a| a == "--welcome")),
             notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,
@@ -1090,17 +1096,46 @@ impl Brambler {
                 self.scroll.scroll_to_bottom();
             }
             View::Board => {
-                // A task, never a bare run: the agent works in its own worktree and branch,
-                // so the real checkout is untouched until a merge.
-                match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
-                    Some(repo) => {
-                        let title: String = text.lines().next().unwrap_or("").chars().take(70).collect();
-                        self.send(ClientMsg::NewTask { repo, title, prompt: text, kind: self.new_kind });
-                        self.say(false, format!("starting a {} task...", if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" }));
-                    }
-                    None => {
-                        self.say(true, "No repository known yet. Waiting for the server's repo list.".into());
+                let names: Vec<String> = self.tmux.iter().filter(|t| t.agent.is_some()).map(|t| t.name.clone()).collect();
+                match intent::parse(&text, &names) {
+                    Err(e) => {
+                        self.say(true, e);
                         return false;
+                    }
+                    Ok(intent::Intent::Run(cmd)) => self.run_command(cmd),
+                    Ok(intent::Intent::Tell { to, text }) => {
+                        self.send(ClientMsg::TmuxPrompt { name: to.clone(), text, from: None });
+                        self.say(false, format!("told {to}"));
+                    }
+                    Ok(intent::Intent::All(text)) => {
+                        for n in &names {
+                            self.send(ClientMsg::TmuxPrompt { name: n.clone(), text: text.clone(), from: None });
+                        }
+                        self.say(false, format!("told {} agents", names.len()));
+                    }
+                    Ok(i @ (intent::Intent::Hunt(_) | intent::Intent::Race { .. })) => {
+                        let (n, prompt) = match i {
+                            intent::Intent::Race { n, text } => (n, text),
+                            intent::Intent::Hunt(text) => (1, text),
+                            _ => unreachable!(),
+                        };
+                        // A task, never a bare run: each agent works in its own worktree and branch,
+                        // so the real checkout is untouched until a merge. A race is N of them on one prompt.
+                        match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
+                            Some(repo) => {
+                                let title: String = prompt.lines().next().unwrap_or("").chars().take(70).collect();
+                                for k in 1..=n {
+                                    let title = if n > 1 { format!("{title} (race {k}/{n})") } else { title.clone() };
+                                    self.send(ClientMsg::NewTask { repo: repo.clone(), title, prompt: prompt.clone(), kind: self.new_kind });
+                                }
+                                let kind = if self.new_kind == AgentKind::Agy { "agy" } else { "Claude" };
+                                self.say(false, if n > 1 { format!("racing {n} {kind} hunts...") } else { format!("starting a {kind} task...") });
+                            }
+                            None => {
+                                self.say(true, "No repository known yet. Waiting for the server's repo list.".into());
+                                return false;
+                            }
+                        }
                     }
                 }
             }
@@ -1146,6 +1181,14 @@ impl Brambler {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        if self.welcome.is_some() {
+            if matches!(k.key.as_str(), "escape" | "enter") {
+                self.close_welcome();
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         if self.radial.is_some() {
             self.radial_key(&k.key, window, cx);
             cx.stop_propagation();
