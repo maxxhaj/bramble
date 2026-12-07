@@ -2049,16 +2049,11 @@ pub enum CardBody {
     Question { text: String, options: Vec<String>, free: bool },
     /// A diff to look at; `options` default to approve / reject when empty.
     Diff { dir: String, note: String, files: Vec<FileDiff>, options: Vec<String> },
-    /// A plan the human may edit (reorder, strike, add, tick). The answer is
-    /// the edited plan, one item per line: `[x] text` done, `[ ] text` to do,
+    /// A plan the human may edit (reorder, strike, add, tick). Items reuse
+    /// `PlanItem` (state pending / in_progress / completed). The answer is the
+    /// edited plan, one item per line: `[x] text` done, `[ ] text` to do,
     /// `[-] text` struck; or empty to dismiss.
     Plan { text: String, items: Vec<PlanItem> },
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct PlanItem {
-    pub text: String,
-    pub done: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

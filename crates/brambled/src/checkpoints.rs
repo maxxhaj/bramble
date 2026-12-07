@@ -101,6 +101,9 @@ fn transcript(account: &str, cwd: &str) -> Option<(PathBuf, u64, String)> {
                 .join("\n"),
             _ => continue,
         };
+        // Background-task events and reminders aren't prompts either; a real
+        // prompt that carries them keeps only its own text.
+        let text = strip_auto(&text);
         // local command echoes and caveats aren't prompts
         if text.is_empty() || text.starts_with("<local-command") || text.starts_with("<command-") {
             continue;
@@ -109,6 +112,29 @@ fn transcript(account: &str, cwd: &str) -> Option<(PathBuf, u64, String)> {
     }
     let (n, text) = at?;
     Some((p, n, text))
+}
+
+/// Drop `<task-notification>` and `<system-reminder>` blocks (harness
+/// events, not the human typing) and trim what is left.
+fn strip_auto(text: &str) -> String {
+    let mut s = text.to_string();
+    for tag in ["task-notification", "system-reminder"] {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        while let Some(i) = s.find(&open) {
+            match s[i..].find(&close) {
+                Some(j) => s.replace_range(i..i + j + close.len(), ""),
+                None => s.truncate(i),
+            }
+        }
+    }
+    s.trim().to_string()
+}
+
+#[test]
+fn strip_auto_events() {
+    assert_eq!(strip_auto("<task-notification>\n<id>x</id>\n</task-notification>"), "");
+    assert_eq!(strip_auto("<system-reminder>r</system-reminder>\nfix the bug"), "fix the bug");
+    assert_eq!(strip_auto("plain"), "plain");
 }
 
 fn next_id(all: &[Rec]) -> u64 {
