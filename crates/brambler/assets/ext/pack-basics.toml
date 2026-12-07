@@ -97,3 +97,28 @@ title = "Commit it"
 trigger = "commit"
 about = "save the good state"
 text = "Commit what works with a clear message. Do not commit anything broken."
+
+# {clipboard} is whatever you last copied: an error, a stack trace, a snippet.
+[[tell]]
+title = "Fix the error I copied"
+trigger = "fixit"
+about = "paste-free: copy the error, press ;fixit"
+text = "I got this error, find the real cause and fix it: {clipboard}"
+
+[[tell]]
+title = "Explain what I copied"
+trigger = "copied"
+about = "plain-language explanation of the clipboard"
+text = "Explain this to me plainly: {clipboard}"
+
+[[recipe]]
+title = "Hunt the error I copied"
+trigger = "err"
+about = "a fresh hunt in its own worktree for the error on the clipboard"
+prompt = "Fix this error in {project}. Find the root cause, fix it, add a test that would have caught it: {clipboard}"
+
+[[command]]
+title = "Open a PR for this branch"
+trigger = "pr"
+about = "gh pr create --fill"
+run = "gh pr create --fill 2>&1 | tail -5"

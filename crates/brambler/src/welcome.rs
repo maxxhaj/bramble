@@ -148,8 +148,9 @@ impl Brambler {
                 crate::tools::notify_mac("Hello, hunter", "That is how I will tell you an agent needs you.");
                 cx.notify();
             })))
-            .child(card(2, "Meet the pack", "Every agent on the VM, what it is doing right now.", "take me home", w.done[2]).on_click(cx.listener(|this, _, _, cx| {
+            .child(card(2, "Build your library", "Recipes and one-tap nudges that are yours. Race three agents on one bug.", "open my library", w.done[2]).on_click(cx.listener(|this, _, _, cx| {
                 this.close_welcome();
+                this.ext_open = true;
                 cx.notify();
             })));
         let go = div().mt(px(6.)).opacity(show).child(keycap("wl-go", "start hunting".into(), Some("enter".into()), true, false).on_click(cx.listener(|this, _, _, cx| {

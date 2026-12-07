@@ -169,7 +169,8 @@ impl Brambler {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{groups, leanest, split_title};
+    use bramble_proto::{TaskInfo, TaskState};
 
     fn task(id: u32, title: &str, state: TaskState, n: u32) -> TaskInfo {
         TaskInfo { id, title: title.into(), repo: "/r".into(), worktree: String::new(), branch: format!("b{id}"), base: "main".into(), state, runs: vec![], added: n, removed: 0, files: 1, created_at: id as u64 }

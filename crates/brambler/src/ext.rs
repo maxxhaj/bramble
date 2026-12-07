@@ -252,6 +252,8 @@ impl Brambler {
                     self.say(true, "Nobody to tell. Open an agent first, or set `to = \"all\"`.".into());
                     return;
                 }
+                // one line, so a pasted trace cannot press enter half way
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1500).collect();
                 for n in &targets {
                     self.send(bramble_proto::ClientMsg::TmuxPrompt { name: n.clone(), text: text.clone(), from: None });
                 }

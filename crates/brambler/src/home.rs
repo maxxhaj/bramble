@@ -119,8 +119,12 @@ impl Brambler {
                     if app.welcome.is_some() {
                         cx.notify();
                     }
+                    // Home only needs 30 fps while something on it moves; otherwise once a second is plenty
                     if app.mode == crate::sys::Mode::Work && app.view == crate::View::Board && app.boot.is_none() {
-                        cx.notify();
+                        let moving = app.running.is_some() || app.tmux.iter().any(|t| t.agent.is_some() && matches!(t.status, bramble_proto::AgentStatus::Working | bramble_proto::AgentStatus::NeedsYou));
+                        if moving || app.save_tick % 30 == 0 {
+                            cx.notify();
+                        }
                     }
                 })
                 .is_ok();
