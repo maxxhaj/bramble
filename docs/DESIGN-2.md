@@ -1,6 +1,6 @@
 # Bramble 2: a family, not a bloat (design direction, 2026-12-08)
 
-Concept board (3 screens): https://claude.ai/artifact/GRo6qsBUjwQuWP1px8amZX
+Concept board (3 screens): `docs/design/concept/bramble2.html` (open in a browser).
 
 ## Why
 The current Mac client reads as "a terminal with a sidebar": one monospace face, flat black, tiles of equal weight, gauges. It is correct but has no voice. The goal is a place you want to be in all day, that tells you the story of your work, and that never gets thrown away: it only gets better.
