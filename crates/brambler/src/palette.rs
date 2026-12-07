@@ -42,6 +42,11 @@ pub enum Act {
     Task(String, String, String),
     Zed(String),
     Client(crate::client::Tab),
+    /// An extension's move, with what was typed after `;trigger`.
+    Ext(crate::ext::Item, String),
+    ExtLibrary,
+    ExtNew,
+    ExtInstall(String),
 }
 
 /// How well `q` matches `text` as a subsequence: lower is better, None is no match.
@@ -86,6 +91,19 @@ impl Brambler {
         if q.starts_with('?') {
             return p.hits.iter().map(file).collect();
         }
+        if q.starts_with(';') {
+            let (hits, rest) = crate::ext::by_trigger(self.ext_items(), q);
+            return hits
+                .into_iter()
+                .map(|it| {
+                    let sub = if rest.is_empty() { format!("{} · {}", it.ext, it.about) } else { crate::ext::expand(it.template(), &rest, "project", "", "").chars().take(120).collect() };
+                    ("puzzle", format!("{}: {}", it.kind(), it.title), sub, Act::Ext(it, rest.clone()))
+                })
+                .collect();
+        }
+        if let Some(url) = q.strip_prefix("ext add ").map(str::trim).filter(|u| u.starts_with("http") || u.starts_with("git@")) {
+            return vec![("package", format!("install extension from {url}"), "git clone into ~/.config/bramble/ext".into(), Act::ExtInstall(url.to_string()))];
+        }
         let mut all: Vec<(&'static str, String, String, Act)> = vec![
             ("layout-grid", "Home".into(), "dashboard".into(), Act::Home),
             ("square-terminal", "Live".into(), "your sessions side by side".into(), Act::Live),
@@ -116,7 +134,12 @@ impl Brambler {
             ("git-branch", "Pull requests".into(), "review, approve, merge".into(), Act::Prs),
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
+            ("library", "Your library".into(), "recipes, commands and tells you can run with ;trigger".into(), Act::ExtLibrary),
+            ("folder-plus", "Make an extension".into(), "scaffold one you can edit".into(), Act::ExtNew),
         ];
+        for it in self.ext_items() {
+            all.push(("puzzle", format!("{}: {}", it.kind(), it.title), format!("{} · ;{} · {}", it.ext, it.trigger, it.about), Act::Ext(it.clone(), String::new())));
+        }
         for t in &self.ptasks {
             all.push(("terminal", format!("run: {}", t.label), format!("{} task · {}", t.source, t.cwd.replace("/home/herd", "~")), Act::Task(t.label.clone(), t.command.clone(), t.cwd.clone())));
         }
@@ -170,6 +193,16 @@ impl Brambler {
     }
 
     fn palette_run(&mut self, act: Act, cx: &mut Context<Self>) {
+        // a move that needs words: stay open and turn the box into `;trigger `
+        if let Act::Ext(it, input) = &act {
+            if it.needs_input() && input.trim().is_empty() {
+                if let Some(p) = &mut self.palette {
+                    p.query = format!(";{} ", it.trigger);
+                    p.sel = 0;
+                }
+                return;
+            }
+        }
         self.palette = None;
         match act {
             Act::Home => {
@@ -215,6 +248,10 @@ impl Brambler {
                 self.set_mode(Mode::Client);
             }
             Act::SendClipboard => self.send_clipboard(cx),
+            Act::Ext(it, input) => self.ext_run(&it, &input, cx),
+            Act::ExtLibrary => self.ext_open = true,
+            Act::ExtNew => self.ext_scaffold(),
+            Act::ExtInstall(url) => self.ext_install(url, cx),
         }
     }
 
@@ -323,7 +360,7 @@ impl Brambler {
                             .border_b_1()
                             .border_color(rgb(LINE))
                             .child(icon("search", 17., STEEL))
-                            .child(div().text_size(px(13.)).text_color(rgb(if empty { FAINT } else { FG })).child(if empty { "go anywhere · ?text searches files · > runs a command".to_string() } else { p.query.clone() }))
+                            .child(div().text_size(px(13.)).text_color(rgb(if empty { FAINT } else { FG })).child(if empty { "go anywhere · ?text searches files · ;recipe runs yours · > runs a command".to_string() } else { p.query.clone() }))
                             .children((!empty).then(|| div().w(px(2.)).h(px(16.)).bg(rgb(ACCENT)))),
                     )
                     .child(list)

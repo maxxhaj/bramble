@@ -16,7 +16,7 @@ MAP = {
     "shield": "shield", "smartphone": "device-mobile", "sparkles": "sparkle", "split": "split-horizontal", "square-terminal": "terminal-tmux",
     "star": "star-full", "terminal": "terminal", "trash": "trash", "user": "account", "users": "organization", "x": "close",
     "laptop": "vm", "maximize-2": "screen-full", "minimize-2": "screen-normal", "focus": "target", "circle-dot": "record",
-    "history": "history", "command": "terminal-cmd",
+    "history": "history", "command": "terminal-cmd", "puzzle": "extensions", "library": "library", "package": "package", "folder-plus": "new-folder", "zap": "zap", "moon": "color-mode", "flag": "flag", "git-compare": "git-compare", "list": "list-flat",
 }
 here = os.path.dirname(os.path.abspath(__file__))
 want = sorted(set(MAP.values()))

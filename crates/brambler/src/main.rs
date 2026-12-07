@@ -9,6 +9,7 @@ mod boot;
 mod brand;
 mod cc;
 mod cod;
+mod ext;
 mod control;
 mod client;
 mod demo;
@@ -139,6 +140,9 @@ struct Brambler {
     notice_n: u32,
     palette: Option<palette::Palette>,
     pair: Option<pair::Pair>,
+    /// The extension library (~/.config/bramble/ext) and whether its card is open.
+    exts: Vec<ext::Ext>,
+    ext_open: bool,
     /// dropped files waiting for their folder on the VM: exec id -> (session, paths, stamp)
     drop_wait: std::collections::HashMap<u32, (SessionId, Vec<std::path::PathBuf>, u128)>,
     /// --paste-test=PNG: attach `paste-test` and paste that picture into it (used to check image paste)
@@ -436,6 +440,8 @@ impl Brambler {
             notice_n: 0,
             palette: None,
             pair: None,
+            exts: ext::load(),
+            ext_open: false,
             drop_wait: Default::default(),
             paste_test: std::env::args().find_map(|a| a.strip_prefix("--paste-test=").map(String::from)),
             paste_wait: Default::default(),
@@ -617,6 +623,16 @@ impl Brambler {
         // --accounts opens the accounts card (used to check screens)
         if std::env::args().any(|a| a == "--accounts") {
             s.open_accounts();
+        }
+        // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
+        if std::env::args().any(|a| a == "--library") {
+            s.ext_open = true;
+        }
+        if let Some(q) = std::env::args().find_map(|a| a.strip_prefix("--palette=").map(str::to_string)) {
+            s.open_palette();
+            if let Some(p) = &mut s.palette {
+                p.query = q;
+            }
         }
         // --pair shows the pairing card with a sample link (no server needed)
         if std::env::args().any(|a| a == "--pair") {
@@ -1237,6 +1253,14 @@ impl Brambler {
                 cx.stop_propagation();
                 cx.notify();
             }
+            return;
+        }
+        if self.ext_open {
+            if ev.keystroke.key == "escape" {
+                self.ext_open = false;
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.pair.is_some() {

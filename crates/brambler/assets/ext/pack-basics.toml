@@ -1,0 +1,75 @@
+name = "pack-basics"
+about = "Everyday moves for the pack: recipes, one-keystroke commands, things to tell your agents."
+version = "1"
+
+# ── recipes start a hunt (a task in its own worktree). `;write src/lib.rs` in the palette fills {input}.
+[[recipe]]
+title = "Write tests for"
+trigger = "test"
+about = "tests for a file or module, keeping the public API"
+prompt = "Write thorough tests for {input} in {project}. Keep the public API unchanged. Run them and make sure they pass."
+
+[[recipe]]
+title = "Review my uncommitted work"
+trigger = "review"
+about = "a careful read of what is not committed yet"
+prompt = "Review the uncommitted changes in this repository like a strict senior engineer. List bugs first, then risks, then nits. Do not change files."
+
+[[recipe]]
+title = "Explain this to me"
+trigger = "why"
+about = "a plain-language walkthrough"
+prompt = "Explain {input} in {project} so that someone new could follow it. Start with the one-sentence version, then the moving parts, then the surprising bits."
+
+[[recipe]]
+title = "Race three fixes"
+trigger = "race"
+race = 3
+about = "three agents, same bug, you keep the best"
+prompt = "Fix this: {input}. Make the smallest correct change and show the test that proves it."
+
+[[recipe]]
+title = "Clean up and simplify"
+trigger = "tidy"
+about = "delete what is not needed"
+prompt = "Find code in {project} that can be deleted or simplified without changing behaviour (dead code, needless abstraction, duplicated helpers). Do it in small commits and run the tests after each."
+
+# ── commands run on the VM, in the chosen project, and show their output on Home.
+[[command]]
+title = "Run the tests"
+trigger = "t"
+about = "cargo test, npm test or pytest, whichever the project has"
+run = "if [ -f Cargo.toml ]; then cargo test 2>&1 | tail -40; elif [ -f package.json ]; then npm test 2>&1 | tail -40; else pytest -q 2>&1 | tail -40; fi"
+
+[[command]]
+title = "What changed today"
+trigger = "today"
+about = "commits since midnight, all branches"
+run = "git log --all --since=midnight --pretty='%h %an  %s' | head -40"
+
+[[command]]
+title = "Disk and memory"
+trigger = "df"
+about = "how full is the VM"
+run = "df -h / /home 2>/dev/null; echo; free -h"
+
+# ── tells go to an agent (the one you are looking at, or everyone).
+[[tell]]
+title = "Report in one line"
+trigger = "report"
+to = "all"
+about = "every agent says what it is doing and how far along"
+text = "Reply in one short line: what are you doing right now and how far along are you?"
+
+[[tell]]
+title = "Wrap up and commit"
+trigger = "wrap"
+to = "all"
+about = "save the work and stop"
+text = "Wrap up: commit what works with a clear message, leave notes on what is left in NOTES.md, then stop."
+
+[[tell]]
+title = "Say it simpler"
+trigger = "simpler"
+about = "to the agent you are looking at"
+text = "That is more complicated than it needs to be. Find a simpler way and show me the diff."

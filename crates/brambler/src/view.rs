@@ -292,6 +292,9 @@ impl Brambler {
         if let Some(p) = self.accounts_view(cx) {
             root = root.child(p);
         }
+        if let Some(p) = self.ext_view(cx) {
+            root = root.child(p);
+        }
         if let Some(p) = self.pair_view(cx) {
             root = root.child(p);
         }

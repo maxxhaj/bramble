@@ -1055,6 +1055,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "toml 0.8.23",
  "vt100",
  "wry",
 ]

@@ -1,0 +1,41 @@
+name = "night-shift"
+about = "Things to leave running while you sleep. Read the story in the morning."
+version = "1"
+
+[[recipe]]
+title = "Fix flaky tests"
+trigger = "flaky"
+about = "run the suite repeatedly and fix what wobbles"
+prompt = "Run the test suite five times in {project}. Find tests that fail intermittently, find the cause (timing, shared state, ordering) and fix them for real. Do not just add retries. Commit each fix separately."
+
+[[recipe]]
+title = "Upgrade dependencies"
+trigger = "deps"
+about = "one at a time, tests between"
+prompt = "Upgrade the dependencies of {project} one at a time, newest compatible version, running the tests after each. Stop and write down anything that breaks and why. Commit each successful upgrade."
+
+[[recipe]]
+title = "Write the docs I never wrote"
+trigger = "docs"
+about = "README and doc comments from the code itself"
+prompt = "Read {project} and write the README it should have: what it is, how to run it, how it is laid out, the three most important files. Add doc comments to public items that have none. Do not change behaviour."
+
+[[recipe]]
+title = "Hunt for security problems"
+trigger = "sec"
+about = "a read-only audit with a ranked report"
+prompt = "Audit {project} for security problems: injection, unsafe deserialization, secrets in code, missing validation at trust boundaries. Do not change any code. Write SECURITY-AUDIT.md ranked by severity with file and line for each finding."
+
+[[recipe]]
+title = "Race the rewrite"
+trigger = "rewrite"
+race = 3
+about = "three attempts at a hard change"
+prompt = "{input}. This is a hard change: plan it first, do it in small steps, keep the tests green at every step."
+
+[[tell]]
+title = "Morning summary"
+trigger = "morning"
+to = "all"
+about = "everyone writes the story of their night"
+text = "Write a morning summary in five bullets: what you finished, what you tried that failed, what is half done, what you need from me, what you would do next."
