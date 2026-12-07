@@ -181,8 +181,8 @@ impl Brambler {
                     })
                     .absolute()
                     .top(px(TOPBAR))
-                    .left(px(self.side_w()))
-                    .right(px(crate::radial::RAIL))
+                    .left(px(crate::radial::RAIL + self.side_w()))
+                    .right_0()
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
                     .overflow_hidden()
@@ -208,7 +208,7 @@ impl Brambler {
             )
             .child(self.topbar(cx));
         if self.side_w() > 0.0 {
-            root = root.child(div().absolute().top(px(TOPBAR)).bottom(px(STATUS)).left_0().child(self.sidebar(cx)));
+            root = root.child(div().absolute().top(px(TOPBAR)).bottom(px(STATUS)).left(px(crate::radial::RAIL)).child(self.sidebar(cx)));
         } else if self.drawer_open {
             root = root
                 .child(
@@ -217,7 +217,7 @@ impl Brambler {
                         .absolute()
                         .top(px(TOPBAR))
                         .bottom(px(STATUS))
-                        .left(px(crate::spaces::SIDE))
+                        .left(px(crate::radial::RAIL + crate::spaces::SIDE))
                         .right_0()
                         .bg(alpha(BG, 0.35))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -231,7 +231,7 @@ impl Brambler {
                         .absolute()
                         .top(px(TOPBAR))
                         .bottom(px(STATUS))
-                        .left_0()
+                        .left(px(crate::radial::RAIL))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(self.sidebar(cx)),
                 );
@@ -320,16 +320,16 @@ impl Brambler {
     fn topbar(&self, cx: &mut Context<Self>) -> Div {
         let (dot, line) = self.conn_line();
         let place = match (self.mode, self.view) {
-            (Mode::Work, View::Board) => "home",
-            (Mode::Work, _) => "live",
-            (Mode::Git, _) => "git",
-            (Mode::Web, _) => "preview",
+            (Mode::Work, View::Board) => "den",
+            (Mode::Work, _) => "pack",
+            (Mode::Git, _) => "hunts",
+            (Mode::Web, _) => "land",
             (Mode::Logs, _) => "logs",
             (Mode::Client, _) => "client",
             (Mode::Prs, _) => "pull requests",
             (Mode::Procs, _) => "processes",
             (Mode::Units, _) => "services",
-            (Mode::Files, _) => "files",
+            (Mode::Files, _) => "beam",
         };
         let vit = self.machine.as_ref().filter(|_| self.win_w > 900.0).map(|m| format!("cpu {:.0}%   ram {:.0}%   load {:.2}", m.cpu * 100.0, m.mem_used as f32 / m.mem_total.max(1) as f32 * 100.0, m.load1));
         let link = match &self.conn {

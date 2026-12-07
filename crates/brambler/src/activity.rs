@@ -263,7 +263,7 @@ impl Brambler {
             cx.notify();
         })));
         Some(
-            (if inline { div() } else { div().absolute().top(px(crate::view::TOPBAR + 10.)).right(px(crate::radial::RAIL + 16.)).w(px(420.)) })
+            (if inline { div() } else { div().absolute().top(px(crate::view::TOPBAR + 10.)).right(px(16.)).w(px(420.)) })
                 .id(ElementId::Name(format!("ask-card-{id}").into()))
                 .p(px(18.))
                 .flex()

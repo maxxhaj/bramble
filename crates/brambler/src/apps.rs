@@ -250,7 +250,7 @@ impl Brambler {
         Some(
             div()
                 .absolute()
-                .right(px(crate::radial::RAIL + 14.))
+                .right(px(14.))
                 .bottom(px(14.))
                 .w(px(280.))
                 .p(px(10.))
@@ -303,7 +303,7 @@ impl Brambler {
         Some(
             div()
                 .absolute()
-                .right(px(crate::radial::RAIL + 14.))
+                .right(px(14.))
                 .top(px(TOPBAR + 6.0))
                 .w(px(380.))
                 .p(px(10.))

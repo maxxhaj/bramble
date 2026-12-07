@@ -9,10 +9,11 @@ use crate::fx;
 
 use crate::launch::Who;
 use crate::sys::Mode;
-use crate::view::{alpha, icon, STEEL, ACCENT, BG, BRONZE, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
+use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
 use crate::{Brambler, View};
 
-pub const RAIL: f32 = 62.0;
+/// The rooms bar on the left (Den, Pack, Hunts, Land, Beam).
+pub const RAIL: f32 = 104.0;
 const ASH: u32 = 0x0b0b0b;
 const RING: f32 = 104.0;
 const SLOT: f32 = 58.0;
@@ -227,106 +228,136 @@ impl Brambler {
         Some(root.with_animation(fx::id("rad-scrim", gen), fx::ms(200, fx::out_quint), |el, e| el.bg(alpha(0x000000, 0.5 * e))).into_any_element())
     }
 
-    /// The rail: surfaces, with the + that opens the ring.
+    /// The rooms bar: where you are in the family. The wolf opens the ring (start something); five rooms, a few
+    /// tools, and cmd+K.
     pub(crate) fn rail(&self, cx: &mut Context<Self>) -> Div {
         let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
         let home_on = self.mode == Mode::Work && self.view == View::Board;
         let live_on = self.mode == Mode::Work && !home_on;
-        let tall = self.win_h >= 700.0;
-        let item = |id: &'static str, ic: &'static str, tag: &'static str, on: bool| -> Stateful<Div> {
+        let room = |id: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
             div()
                 .id(id)
                 .relative()
-                .w_full()
-                .h(px(if tall { 50. } else { 40. }))
+                .w(px(84.))
+                .h(px(34.))
                 .flex()
-                .flex_col()
                 .items_center()
-                .justify_center()
-                .gap(px(3.))
+                .px(px(14.))
                 .cursor_pointer()
-                .bg(if on { alpha(ACCENT, 0.14) } else { alpha(BG, 0.0) })
-                .rounded(px(12.))
-                .hover(|d| d.bg(alpha(ACCENT, 0.2)))
+                .rounded_full()
+                .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                .hover(|d| d.bg(if on { alpha(ACCENT, 0.2) } else { alpha(PANEL, 1.0) }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(ic, 19., if on { ACCENT } else { MUTED }))
-                .children(tall.then(|| div().text_size(px(9.)).text_color(rgb(if on { FG } else { FAINT })).child(tag)))
+                .text_size(px(14.))
+                .text_color(rgb(if on { FG } else { MUTED }))
+                .child(name)
         };
-        let sep = || div().w(px(30.)).h(px(1.)).my(px(5.)).bg(rgb(LINE));
-        let plus = div()
-            .id("rail-plus")
-            .size(px(42.))
+        let tool = |id: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
+            div()
+                .id(id)
+                .w(px(84.))
+                .h(px(26.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(PANEL)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .text_size(px(11.5))
+                .text_color(rgb(if on { FG } else { FAINT }))
+                .child(name)
+        };
+        let wolf = div()
+            .id("rail-wolf")
+            .size(px(46.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .bg(rgb(ASH))
+            .bg(rgb(PANEL))
             .border_2()
-            .border_color(rgb(BRONZE))
-            .hover(|d| d.bg(rgb(0x1c1210)).border_color(rgb(ACCENT)))
+            .border_color(alpha(ACCENT, 0.55))
+            .hover(|d| d.border_color(rgb(ACCENT)).bg(rgb(PANEL_HI)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open_radial(Kind::Start);
                 cx.notify();
             }))
-            .child(icon("plus", 20., STEEL));
-        let mut rail = div()
-            .absolute()
-            .top(px(TOPBAR))
-            .bottom_0()
-            .right_0()
-            .w(px(RAIL))
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(10.))
-            .pb(px(8.))
-            .bg(alpha(PANEL, 0.97))
-            .border_l_1()
-            .border_color(alpha(BRONZE, 0.6))
-            .font_family(UI)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(plus)
-            .child(sep());
+            .child(svg().path("brand/ico/wolf-howl.svg").size(px(30.)).text_color(rgb(FG)));
         let go = |m: Mode| move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
             this.set_mode(m);
             cx.notify();
         };
-        rail = rail
-            .child(item("r-home", "layout-grid", "home", home_on).on_click(cx.listener(|this, _, _, cx| {
+        let kbd = div()
+            .id("r-search")
+            .h(px(30.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(LINE))
+            .cursor_pointer()
+            .hover(|d| d.border_color(rgb(ACCENT)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .text_size(px(12.))
+            .text_color(rgb(MUTED))
+            .child(div().font_family(crate::view::MONO).text_size(px(12.)).child("⌘K"))
+            .child("go")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_palette();
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }));
+        div()
+            .absolute()
+            .top(px(TOPBAR))
+            .bottom_0()
+            .left_0()
+            .w(px(RAIL))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .pt(px(18.))
+            .pb(px(14.))
+            .bg(rgb(BG))
+            .border_r_1()
+            .border_color(rgb(LINE))
+            .font_family(UI)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().mb(px(14.)).child(wolf))
+            .child(room("r-home", "Den", home_on).on_click(cx.listener(|this, _, _, cx| {
                 this.set_mode(Mode::Work);
                 this.view = View::Board;
                 this.want_focus = Some(false);
                 cx.notify();
             })))
             .child(
-                item("r-live", "square-terminal", "live", live_on)
-                    .children((need > 0).then(|| div().absolute().top(px(2.)).right(px(8.)).min_w(px(15.)).h(px(15.)).px(px(3.)).flex().items_center().justify_center().rounded_full().bg(rgb(RED)).text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(rgb(BG)).child(need.to_string()).with_animation("need-pulse", Animation::new(std::time::Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.55, 1.0)), |el, d| el.opacity(d))))
+                room("r-live", "Pack", live_on)
+                    .children((need > 0).then(|| div().absolute().top(px(9.)).right(px(10.)).size(px(8.)).rounded_full().bg(rgb(RED)).with_animation("need-pulse", Animation::new(std::time::Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.0)), |el, d| el.opacity(d))))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_live();
                         cx.notify();
                     })),
             )
-            .child(item("r-files", "folder-open", "files", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
-            .child(item("r-git", "git-branch", "git", self.mode == Mode::Git).on_click(cx.listener(go(Mode::Git))))
-            .child(item("r-web", "globe", "preview", self.mode == Mode::Web).on_click(cx.listener(go(Mode::Web))))
-            .child(item("r-client", "braces", "client", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
-            .child(item("r-procs", "cpu", "procs", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
-            .child(item("r-units", "server-cog", "services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
-            .child(div().flex_1())
-            .child(item("r-search", "search", "search", self.palette.is_some()).on_click(cx.listener(|this, _, window, cx| {
-                this.open_palette();
-                window.focus(&this.focus, cx);
-                cx.notify();
-            })))
-            .child(item("r-spaces", "panel-left", "spaces", self.side_w() > 0.0 || self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
+            .child(room("r-git", "Hunts", self.mode == Mode::Git).on_click(cx.listener(go(Mode::Git))))
+            .child(room("r-web", "Land", self.mode == Mode::Web).on_click(cx.listener(go(Mode::Web))))
+            .child(room("r-files", "Beam", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
+            .child(div().w(px(60.)).h(px(1.)).my(px(10.)).bg(rgb(LINE)))
+            .child(tool("r-client", "client", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
+            .child(tool("r-procs", "processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
+            .child(tool("r-units", "services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
+            .child(tool("r-spaces", "spaces", self.side_w() > 0.0 || self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_spaces();
                 cx.notify();
-            })));
-        let _ = PANEL_HI;
-        rail
+            })))
+            .child(div().flex_1())
+            .child(kbd)
     }
 }
 
