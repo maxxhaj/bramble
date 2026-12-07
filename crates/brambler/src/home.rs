@@ -67,6 +67,15 @@ pub fn rate(bps: u64) -> String {
 }
 
 impl Brambler {
+    /// Once a minute while Home is up: what each agent did lately, for the cards.
+    pub(crate) fn ask_den_since(&mut self) {
+        if self.conn == crate::Conn::Online && self.mode == crate::sys::Mode::Work && self.view == crate::View::Board && crate::activity::now_s() - (self.den_since_ts + 8 * 3600) > 45 {
+            // rounded to the minute so the reply can be told apart from the "since you left" one
+            self.den_since_ts = crate::activity::now_s() / 60 * 60 - 8 * 3600;
+            self.send(bramble_proto::ClientMsg::Since { ts: self.den_since_ts });
+        }
+    }
+
     /// Record something worth seeing in the feed.
     pub(crate) fn event(&mut self, color: u32, text: String) {
         let t = self.started.elapsed().as_secs_f32();
@@ -87,6 +96,7 @@ impl Brambler {
                         app.prefetch_history();
                         app.stamp_seen();
                         app.web_poll();
+                        app.ask_den_since();
                     }
                     if app.paste_test.is_some() && app.conn == crate::Conn::Online && !app.tmux.is_empty() {
                         match app.view {

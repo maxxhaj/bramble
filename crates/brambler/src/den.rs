@@ -132,7 +132,7 @@ impl Brambler {
         let ask = self.ask_card(cx, true);
 
         // ── the pack: one card each
-        let since = self.act.since.as_ref().map(|s| &s.1);
+        let since = Some(&self.den_since);
         let (cols, cw) = columns(avail, 14.0, 300.0);
         let mut pack = div().flex().flex_wrap().gap(px(14.));
         for (i, a) in agents.iter().take(MAX_CARDS).enumerate() {

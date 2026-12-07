@@ -151,6 +151,11 @@ impl Brambler {
     }
 
     pub(crate) fn on_since(&mut self, ts: i64, items: Vec<bramble_proto::SinceItem>) {
+        // Home's own refresh (a rolling 8 hours) feeds the agent cards and never opens the overlay
+        if ts == self.den_since_ts {
+            self.den_since = items;
+            return;
+        }
         if items.is_empty() {
             return;
         }

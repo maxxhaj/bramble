@@ -145,6 +145,9 @@ struct Brambler {
     exts: Vec<ext::Ext>,
     ext_open: bool,
     race_open: bool,
+    /// What each agent did in the last 8 hours (Home cards), and the `ts` it was asked with
+    den_since: Vec<bramble_proto::SinceItem>,
+    den_since_ts: i64,
     /// `--race` sample contestants, to check the board without a server
     demo_tasks: Vec<TaskInfo>,
     /// dropped files waiting for their folder on the VM: exec id -> (session, paths, stamp)
@@ -445,6 +448,8 @@ impl Brambler {
             exts: ext::load(),
             ext_open: false,
             race_open: false,
+            den_since: Vec::new(),
+            den_since_ts: -1,
             demo_tasks: Vec::new(),
             drop_wait: Default::default(),
             paste_test: std::env::args().find_map(|a| a.strip_prefix("--paste-test=").map(String::from)),
