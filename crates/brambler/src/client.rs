@@ -234,7 +234,7 @@ impl Brambler {
             .child(div().text_size(px(10.)).text_color(rgb(FAINT)).child("BODY"))
             .child(box_().flex_1().min_h(px(80.)).child(Textarea::new(&c.body).appearance(false).h_full()));
 
-        let mut history = div().id("c-hist").flex_none().w(px(230.)).h_full().overflow_y_scroll().p(px(6.)).border_r_1().border_color(rgb(LINE)).bg(alpha(PANEL, 0.6)).child(div().px(px(6.)).py(px(4.)).text_size(px(10.)).text_color(rgb(FAINT)).child("HISTORY"));
+        let mut history = div().id("c-hist").flex_none().w(px(if self.win_w > 900. { 230. } else { 130. })).h_full().overflow_y_scroll().p(px(6.)).border_r_1().border_color(rgb(LINE)).bg(alpha(PANEL, 0.6)).child(div().px(px(6.)).py(px(4.)).text_size(px(10.)).text_color(rgb(FAINT)).child("HISTORY"));
         if c.history.is_empty() {
             history = history.child(div().px(px(6.)).text_size(px(10.5)).text_color(rgb(FAINT)).child("requests you send show up here"));
         }
@@ -316,7 +316,7 @@ impl Brambler {
         let c = &self.client;
         let box_ = || div().rounded(px(6.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).px(px(8.)).py(px(5.)).text_size(px(11.5)).font_family(MONO);
 
-        let mut side = div().id("c-tables").flex_none().w(px(230.)).h_full().overflow_y_scroll().p(px(6.)).border_r_1().border_color(rgb(LINE)).bg(alpha(PANEL, 0.6));
+        let mut side = div().id("c-tables").flex_none().w(px(if self.win_w > 900. { 230. } else { 130. })).h_full().overflow_y_scroll().p(px(6.)).border_r_1().border_color(rgb(LINE)).bg(alpha(PANEL, 0.6));
         side = side.child(div().px(px(6.)).py(px(4.)).text_size(px(10.)).text_color(rgb(FAINT)).child("CONNECTIONS"));
         for (i, db) in c.connections.iter().enumerate() {
             let db = db.clone();
