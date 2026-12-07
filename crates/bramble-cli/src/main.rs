@@ -435,6 +435,30 @@ async fn main() -> Result<()> {
             }
         }
         // cp-branch ID NAME: a branch with the files of checkpoint ID
+        // rails: `bramble rails` lists; `bramble rails TMUX "rule" ...` sets; `bramble rails TMUX` clears
+        "rails" => {
+            let set = args.get(1).is_some();
+            if let Some(tmux) = args.get(1) {
+                write_msg(&mut w, &ClientMsg::SetRails { tmux: tmux.clone(), rules: args[2..].to_vec() }).await?;
+            }
+            let mut skip = set; // the Hello-time list comes first; wait for the update
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Rails(v)) if !skip => {
+                        if v.is_empty() { println!("no rails"); }
+                        for s in v {
+                            println!("{}", s.tmux);
+                            for r in s.rules { println!("  - {r}"); }
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Rails(_)) => skip = false,
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "cp-branch" => {
             let id: u64 = args.get(1).context("usage: bramble cp-branch ID NAME")?.parse()?;
             let name = args.get(2).context("usage: bramble cp-branch ID NAME")?.clone();

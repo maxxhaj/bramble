@@ -63,6 +63,7 @@ pub struct Hub {
     pub cards: knife::Cards,
     pub schedule: knife::Schedule,
     pub prompts: knife::Prompts,
+    pub rails: knife::Rails,
     /// Who sets each terminal's size: (client id, device name). See TakeSize.
     pub size_owner: Mutex<HashMap<SessionId, (u64, String)>>,
     next_client: AtomicU64,
@@ -269,6 +270,7 @@ async fn serve() -> Result<()> {
         cards: knife::Cards::load(),
         schedule: knife::Schedule::load(),
         prompts: knife::Prompts::load(),
+        rails: knife::Rails::load(),
         size_owner: Default::default(),
         next_client: AtomicU64::new(1),
         owned: Default::default(),
@@ -311,6 +313,13 @@ async fn serve() -> Result<()> {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;
+                // Rails: re-send standing rules after /clear or a new agent session.
+                let h = hub.clone();
+                if let Ok(again) = tokio::task::spawn_blocking(move || h.rails.due()).await {
+                    for (tmux, text) in again {
+                        crate::comms::queue(&tmux, &text);
+                    }
+                }
                 let due = hub.schedule.due();
                 if due.is_empty() {
                     continue;
@@ -527,6 +536,8 @@ where
                     | ServerMsg::Card(_)
                     | ServerMsg::CardAnswered { .. }
                     | ServerMsg::Schedules(_)
+                    | ServerMsg::Rails(_)
+                    | ServerMsg::Heard { .. }
             ) && ver_fwd.load(Ordering::Relaxed) < 33
             {
                 continue;
@@ -625,6 +636,7 @@ where
                         for c in hub.cards.open() {
                             tx.send(ServerMsg::Card(c)).await?;
                         }
+                        tx.send(ServerMsg::Rails(hub.rails.list())).await?;
                     }
                     if version >= 6 {
                         let t = hub.world.tmux.lock().clone();
@@ -1534,6 +1546,17 @@ where
                     Err(e) => tx.send(ServerMsg::Error(format!("schedule: {e:#}"))).await?,
                 },
                 ClientMsg::ListSchedules => tx.send(ServerMsg::Schedules(hub.schedule.list())).await?,
+                ClientMsg::SetRails { tmux, rules } => {
+                    if tmux.trim().is_empty() {
+                        tx.send(ServerMsg::Error("rails: no tmux session".into())).await?;
+                        continue;
+                    }
+                    if let Some(text) = hub.rails.set(&tmux, rules) {
+                        // from "bramble": plain text, delivered once the agent is idle
+                        crate::comms::queue(&tmux, &text);
+                    }
+                    let _ = events.send(ServerMsg::Rails(hub.rails.list()));
+                }
                 ClientMsg::Show { path } => match tokio::task::spawn_blocking(move || artifacts::url_for(&path)).await? {
                     Ok((url, title)) => {
                         let _ = events.send(ServerMsg::Show { port: 8421, url, title });

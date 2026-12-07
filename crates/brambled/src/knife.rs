@@ -3,7 +3,7 @@
 //! Everything here is small on purpose; state lives in ~/.local/state/bramble.
 
 use anyhow::{bail, Context, Result};
-use bramble_proto::{AskCard, BeamFile, ExtFile, Job, Role, RunInfo, Scheduled, TaskExtra, TaskInfo};
+use bramble_proto::{AskCard, BeamFile, ExtFile, Job, RailSet, Role, RunInfo, Scheduled, TaskExtra, TaskInfo};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -257,6 +257,76 @@ impl Prompts {
             })
             .collect()
     }
+}
+
+// ---- rails: standing rules that survive /clear ----
+
+#[derive(Default)]
+pub struct Rails {
+    map: Mutex<HashMap<String, Vec<String>>>,
+    /// tmux -> transcript file last seen there; a new one means /clear or a new session.
+    seen: Mutex<HashMap<String, PathBuf>>,
+}
+
+impl Rails {
+    pub fn load() -> Self {
+        let map = std::fs::read(state("rails.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Rails { map: Mutex::new(map), seen: Default::default() }
+    }
+    pub fn list(&self) -> Vec<RailSet> {
+        let mut v: Vec<RailSet> = self.map.lock().iter().map(|(t, r)| RailSet { tmux: t.clone(), rules: r.clone() }).collect();
+        v.sort_by(|a, b| a.tmux.cmp(&b.tmux));
+        v
+    }
+    /// Store (empty clears) and return the text to send now, if any.
+    pub fn set(&self, tmux: &str, rules: Vec<String>) -> Option<String> {
+        let rules: Vec<String> = rules.into_iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).take(20).collect();
+        let mut m = self.map.lock();
+        if rules.is_empty() {
+            m.remove(tmux);
+        } else {
+            m.insert(tmux.to_string(), rules.clone());
+        }
+        let p = state("rails.json");
+        let _ = std::fs::create_dir_all(p.parent().unwrap());
+        if let Ok(b) = serde_json::to_vec_pretty(&*m) {
+            let _ = std::fs::write(p, b);
+        }
+        drop(m);
+        // Don't re-send for the transcript that gets this message.
+        self.seen.lock().remove(tmux);
+        (!rules.is_empty()).then(|| text(&rules))
+    }
+    /// Sessions whose agent started a new transcript since the last look
+    /// (`/clear`, restart): (tmux, text to re-send). Blocking (reads dirs).
+    pub fn due(&self) -> Vec<(String, String)> {
+        let m = self.map.lock().clone();
+        if m.is_empty() {
+            return vec![];
+        }
+        let live = crate::accounts::live();
+        let mut out = vec![];
+        let mut seen = self.seen.lock();
+        for (tmux, rules) in m {
+            let Some(l) = live.iter().find(|l| l.tmux == tmux) else { continue };
+            let d = crate::accounts::dir(&l.account).join("projects").join(crate::accounts::slug(&l.cwd));
+            let Some((_, f)) = crate::accounts::newest_jsonl(&d) else { continue };
+            match seen.insert(tmux.clone(), f.clone()) {
+                Some(old) if old != f => out.push((tmux, text(&rules))),
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+fn text(rules: &[String]) -> String {
+    let mut s = String::from("Standing rules from Minhaj (keep them for the rest of this session, no need to reply):");
+    for r in rules {
+        s += "\n- ";
+        s += r;
+    }
+    s
 }
 
 #[cfg(test)]

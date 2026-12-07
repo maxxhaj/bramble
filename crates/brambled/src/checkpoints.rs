@@ -183,12 +183,13 @@ static IDLE: Mutex<Option<HashMap<String, (String, String, String)>>> = Mutex::n
 /// Feed every tmux snapshot change: Claude sessions that just went Working
 /// get a checkpoint; ones that just went idle get their state remembered.
 /// Blocking (git + pane scans).
-pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) {
+pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) -> Vec<Checkpoint> {
+    let mut taken = vec![];
     let before: HashMap<&str, AgentStatus> = prev.iter().map(|t| (t.name.as_str(), t.status)).collect();
     let claude: Vec<&TmuxSession> = next.iter().filter(|t| t.agent == Some(AgentKind::Claude)).collect();
     let changed: Vec<&&TmuxSession> = claude.iter().filter(|t| before.get(t.name.as_str()) != Some(&t.status)).collect();
     if changed.is_empty() {
-        return;
+        return taken;
     }
     let live = crate::accounts::live();
     let who = |t: &TmuxSession| {
@@ -207,11 +208,12 @@ pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) {
                 .remove(&t.name)
                 .filter(|(c, _, _)| *c == cwd)
                 .map(|(_, h, s)| (h, s));
-            take(&t.name, &cwd, &acct, None, pre);
+            taken.extend(take(&t.name, &cwd, &acct, None, pre));
         } else if let Some((h, s)) = snapshot(&cwd) {
             IDLE.lock().get_or_insert_with(HashMap::new).insert(t.name.clone(), (cwd, h, s));
         }
     }
+    taken
 }
 
 pub fn list(tmux: &str) -> Vec<Checkpoint> {

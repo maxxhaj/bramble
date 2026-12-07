@@ -113,8 +113,12 @@ pub async fn run(hub: std::sync::Arc<crate::Hub>, events: broadcast::Sender<Serv
                 {
                     // inbox + checkpoints capture panes / run git: off the loop
                     let (p2, t2) = (prev.clone(), t.clone());
+                    let ev = events.clone();
                     tokio::task::spawn_blocking(move || {
-                        crate::checkpoints::on_change(&p2, &t2);
+                        // v33 receipt: a new checkpoint = the agent picked up a prompt.
+                        for cp in crate::checkpoints::on_change(&p2, &t2) {
+                            let _ = ev.send(ServerMsg::Heard { tmux: cp.tmux, checkpoint: cp.id, prompt: cp.prompt, at: cp.ts.max(0) as u64 });
+                        }
                         crate::inbox::on_change(&p2, &t2);
                         crate::rec::ensure(&t2.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
                     });

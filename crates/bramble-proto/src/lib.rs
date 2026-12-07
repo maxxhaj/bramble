@@ -641,6 +641,10 @@ pub enum ClientMsg {
     Unschedule { id: u64 },
     /// Pending scheduled jobs -> `Schedules`.
     ListSchedules,
+    /// Standing rules for the agent in tmux session `tmux`: sent now (when it
+    /// is idle) and again after every `/clear` or new agent session there.
+    /// Empty `rules` clears them. Broadcast as `Rails`.
+    SetRails { tmux: String, rules: Vec<String> },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1063,6 +1067,12 @@ pub enum ServerMsg {
     CardAnswered { id: u64, answer: String, by: String },
     /// Pending scheduled jobs, soonest first.
     Schedules(Vec<Scheduled>),
+    /// Every tmux session's standing rules (on connect and on change).
+    Rails(Vec<RailSet>),
+    /// Receipt: the agent in `tmux` picked up a prompt and started working on
+    /// it (checkpoint `checkpoint` was taken just before). `prompt` is the
+    /// first 200 chars of what it read, to match against what was sent.
+    Heard { tmux: String, checkpoint: u64, prompt: String, at: u64 },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2064,6 +2074,12 @@ pub enum Job {
     Tell { tmux: String, text: String },
     /// `bash -lc cmd` in `cwd`; output goes to ~/.local/state/bramble/schedule.log.
     Run { cwd: String, cmd: String },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RailSet {
+    pub tmux: String,
+    pub rules: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
