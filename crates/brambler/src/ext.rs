@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use gpui_kit::*;
 use serde::Deserialize;
 
-use crate::view::{alpha, keycap, ACCENT, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
+use crate::view::{alpha, keycap, ACCENT, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED, UI};
 use crate::Brambler;
 
 #[derive(Deserialize, Default)]
@@ -431,10 +431,6 @@ impl Brambler {
                         .with_animation(crate::fx::id("ext", 0), crate::fx::ms(320, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * 26.0))),
                 ),
         )
-        .map(|d| {
-            let _ = PANEL_HI;
-            d
-        })
     }
 }
 

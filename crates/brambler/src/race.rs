@@ -4,7 +4,7 @@
 use bramble_proto::*;
 use gpui_kit::*;
 
-use crate::view::{alpha, keycap, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
+use crate::view::{alpha, keycap, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, RED, UI};
 use crate::Brambler;
 
 /// "fix the bug (race 2/3)" -> ("fix the bug", 2, 3)
@@ -129,7 +129,6 @@ impl Brambler {
             }
             body = body.child(div().flex().flex_col().gap(px(10.)).child(div().text_size(px(20.)).text_color(rgb(FG)).child(stem.clone())).child(row));
         }
-        let _ = PANEL_HI;
         Some(
             div()
                 .id("race")
