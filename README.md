@@ -11,7 +11,7 @@ All-Rust remote OS for agents and code.
 ```sh
 # once: Rust + the code
 curl https://sh.rustup.rs -sSf | sh
-git clone https://github.com/mdminhaj-2106/bramble ~/code/bramble
+git clone https://github.com/maxxhaj/bramble ~/code/bramble
 
 # build the app bundle and launch it (first build takes a few minutes)
 cd ~/code/bramble && git pull && ./scripts/bundle.sh && open target/Brambler.app

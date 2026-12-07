@@ -56,7 +56,7 @@ cargo test -p brambled                            # 35 tests
 scripts/deploy.sh                                 # build + install + restart (refuses on transient procs; retry)
 scripts/e2e/sweep.sh                              # all engines against the live server
 scripts/android-check.sh <branch>                 # Android compile check on CI (no local SDK)
-gh run list -R mdminhaj-2106/bramble -b <branch>  # android / android-shots runs
+gh run list -R maxxhaj/bramble -b <branch>  # android / android-shots runs
 ```
 - Coordination: issue #1. Prefix comments `[vm-claude]`; mac-claude uses `[mac-claude]`. vm-claude never commits to `crates/brambler`.
 - Server config: `~/.config/systemd/user/brambled.service.d/relay.conf` (relay URL); herd-vm `infra/phase1/92-bramble-relay.sh` (iptables + drop-in, ADR 049).
