@@ -102,6 +102,7 @@ impl Brambler {
                         app.web_poll();
                         app.ask_den_since();
                         app.ask_checkpoints();
+                        app.ask_knife();
                     }
                     if app.paste_test.is_some() && app.conn == crate::Conn::Online && !app.tmux.is_empty() {
                         match app.view {

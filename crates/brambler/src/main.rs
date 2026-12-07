@@ -11,6 +11,7 @@ mod cc;
 mod cod;
 mod ext;
 mod chat;
+mod knife;
 mod moment;
 mod race;
 mod control;
@@ -205,13 +206,14 @@ struct Brambler {
     /// Steer: the say-it box on the session page, the panel tab, and the standing rails set per agent
     steer: Entity<gpui_kit::component::input::InputState>,
     steer_tab: bool,
+    kn: knife::Knife,
+    kn_asked: std::time::Instant,
     /// Agent session shown as a chat (true) or as the raw terminal; what each chat looks like; which tool groups are open
     chat_mode: bool,
     chats: HashMap<String, chat::Chat>,
     chat_open: std::collections::HashSet<String>,
     chat_scroll: ScrollHandle,
     chat_for: Option<SessionId>,
-    rails: std::collections::HashMap<String, Vec<bool>>,
     run_out: Vec<bramble_proto::Row>,
     running: Option<u32>,
     run_title: String,
@@ -517,12 +519,13 @@ impl Brambler {
             runner,
             steer,
             steer_tab: false,
+            kn: knife::Knife::default(),
+            kn_asked: std::time::Instant::now() - std::time::Duration::from_secs(60),
             chat_mode: false,
             chats: HashMap::new(),
             chat_open: std::collections::HashSet::new(),
             chat_scroll: ScrollHandle::new(),
             chat_for: None,
-            rails: std::collections::HashMap::new(),
             run_out: Vec::new(),
             running: None,
             run_title: String::new(),
@@ -672,6 +675,19 @@ impl Brambler {
             s.open_accounts();
         }
         // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
+        if std::env::args().any(|a| a == "--cards") {
+            let now = activity::now_s() as u64;
+            s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 1, from: "herd-vm".into(), title: "ship?".into(), at: now - 300, body: bramble_proto::CardBody::Question { text: "The migration drops a column. Run it on the live database now?".into(), options: vec!["Run it".into(), "Wait for me".into()], free: false } }));
+            s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 2, from: "refactor".into(), title: "plan".into(), at: now - 60, body: bramble_proto::CardBody::Plan { text: "My plan for the auth cleanup. Strike what you do not want.".into(), items: ["Split auth.rs in three modules", "Move the token tests next to the code", "Delete the old session cache", "Update the docs"].iter().map(|t| bramble_proto::PlanItem { text: t.to_string(), state: "pending".into() }).collect() } }));
+            s.on_knife(ServerMsg::Schedules(vec![bramble_proto::Scheduled { id: 9, at: now + 6 * 3600, job: bramble_proto::Job::Task { repo: "/work/herd-vm".into(), title: "update all the dependencies".into(), prompt: String::new(), kind: AgentKind::Claude }, by: "mac".into() }]));
+        }
+        if std::env::args().any(|a| a == "--beam") {
+            s.kn.beam_open = true;
+            s.kn.beam_dir = "/home/herd/beam".into();
+            s.kn.beam_seen = true;
+            let now = activity::now_s() as u64;
+            s.kn.beam = vec![bramble_proto::BeamFile { name: "invoice-nov.pdf".into(), size: 482_113, mtime: now - 600 }, bramble_proto::BeamFile { name: "screenshot-2026-12-08.png".into(), size: 2_911_004, mtime: now - 7200 }];
+        }
         if std::env::args().any(|a| a == "--steer") {
             s.steer_tab = true;
         }
@@ -917,6 +933,7 @@ impl Brambler {
                 ServerMsg::Devices(d) => self.ctl.devices = d,
                 ServerMsg::Audit(a) => self.ctl.audit = a,
                 ServerMsg::Inbox(v) => self.on_inbox(v),
+                m @ (ServerMsg::Card(_) | ServerMsg::CardAnswered { .. } | ServerMsg::Schedules(_) | ServerMsg::Rails(_) | ServerMsg::Heard { .. } | ServerMsg::Beam { .. } | ServerMsg::TaskExtras(_) | ServerMsg::Ext { .. }) => self.on_knife(m),
                 ServerMsg::Checkpoints { tmux, list } => self.on_checkpoints(tmux, list),
                 ServerMsg::CheckpointDone { ok, msg } => self.on_checkpoint_done(ok, msg),
                 ServerMsg::Usage(u) => self.act.usage = Some(u),
@@ -1195,6 +1212,18 @@ impl Brambler {
                         return false;
                     }
                     Ok(intent::Intent::Run(cmd)) => self.run_command(cmd),
+                    Ok(intent::Intent::Later { h, m, text }) => match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
+                        Some(repo) => {
+                            let at = knife::next_at(activity::now_s(), den::tz_offset(), h, m);
+                            let title: String = text.lines().next().unwrap_or("").chars().take(70).collect();
+                            self.send(ClientMsg::Schedule { at: at as u64, job: bramble_proto::Job::Task { repo, title, prompt: text, kind: self.new_kind } });
+                            self.say(false, format!("scheduled for {h:02}:{m:02}; the VM starts it, even if you are away"));
+                        }
+                        None => {
+                            self.say(true, "No repository known yet.".into());
+                            return false;
+                        }
+                    },
                     Ok(intent::Intent::Tell { to, text }) => {
                         self.send(ClientMsg::TmuxPrompt { name: to.clone(), text, from: None });
                         self.say(false, format!("told {to}"));
@@ -1331,8 +1360,9 @@ impl Brambler {
             }
             return;
         }
-        if self.ext_open || self.race_open {
+        if self.ext_open || self.race_open || self.kn.beam_open {
             if ev.keystroke.key == "escape" {
+                self.kn.beam_open = false;
                 self.ext_open = false;
                 self.race_open = false;
             }

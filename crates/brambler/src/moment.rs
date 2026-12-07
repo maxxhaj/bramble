@@ -73,14 +73,9 @@ impl Brambler {
         true
     }
 
-    /// Set or clear a rail; the agent hears the whole standing set again, as one sentence.
+    /// Set or clear a standing rule; the server keeps them and says them again after /clear or a new session.
     pub(crate) fn steer_rail(&mut self, name: &str, i: usize) {
-        let on = self.rails.entry(name.to_string()).or_insert_with(|| vec![false; RAILS.len()]);
-        on[i] = !on[i];
-        let active: Vec<&str> = RAILS.iter().zip(on.iter()).filter(|(_, o)| **o).map(|(r, _)| *r).collect();
-        let text = if active.is_empty() { "Standing rules cleared: no extra constraints now.".to_string() } else { format!("Standing rules from now on, until I say otherwise: {}", active.join(" ")) };
-        self.send(ClientMsg::TmuxPrompt { name: name.to_string(), text, from: None });
-        self.say(false, "rails updated".into());
+        self.set_rail(name, RAILS[i]);
     }
 
     /// Hand the work to another agent, with what this one was last asked and where it works.
@@ -221,7 +216,8 @@ impl Brambler {
                 cx.notify();
             })));
         }
-        let on = self.rails.get(name).cloned().unwrap_or_else(|| vec![false; RAILS.len()]);
+        let have = self.kn.rails.get(name).cloned().unwrap_or_default();
+        let on: Vec<bool> = RAILS.iter().map(|r| have.iter().any(|h| h == r)).collect();
         let mut rails = div().flex().flex_col().gap(px(7.));
         for (i, r) in RAILS.iter().enumerate() {
             let nm = name.to_string();
@@ -333,7 +329,7 @@ impl Brambler {
                     .gap(px(2.))
                     .min_w_0()
                     .child(div().truncate().text_size(px(32.)).line_height(px(38.)).text_color(rgb(FG)).child(crate::side::pretty(t)))
-                    .child(div().truncate().text_size(px(13.)).text_color(rgb(MUTED)).child(format!("{short}  ·  {kind}  ·  {} turn{}", cps.len(), if cps.len() == 1 { "" } else { "s" }))),
+                    .child(div().truncate().text_size(px(13.)).text_color(rgb(MUTED)).child(format!("{short}  ·  {kind}  ·  {} turn{}{}", cps.len(), if cps.len() == 1 { "" } else { "s" }, self.kn.heard.get(name).map_or(String::new(), |t| format!("  ·  heard you at {}", hhmm(*t as i64)))))),
             )
             .child(
                 div()
@@ -419,9 +415,30 @@ impl Brambler {
                                             }
                                             cx.notify();
                                         })),
+                                )
+                                .child(
+                                    div()
+                                        .id("moment-branch")
+                                        .flex_1()
+                                        .h(px(44.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(12.))
+                                        .border_1()
+                                        .border_color(rgb(INK))
+                                        .text_size(px(14.))
+                                        .cursor_pointer()
+                                        .hover(|d| d.bg(rgb(0xddd4c4)))
+                                        .child("Branch from here")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send(ClientMsg::CheckpointBranch { id, name: format!("checkpoint-{id}") });
+                                            this.say(false, format!("making branch checkpoint-{id}..."));
+                                            cx.notify();
+                                        })),
                                 ),
                         )
-                        .child(div().text_size(px(12.)).line_height(px(17.)).text_color(rgb(0x5b5448)).child(if chat { "Rewind restores the files and the conversation to before this turn." } else { "Rewind restores the files to before this turn (the conversation cannot be rewound here)." }));
+                        .child(div().text_size(px(12.)).line_height(px(17.)).text_color(rgb(0x5b5448)).child(if chat { "Rewind restores the files and the conversation to before this turn. Branch keeps your work as-is and starts a git branch at this moment." } else { "Rewind restores the files to before this turn (the conversation cannot be rewound here)." }));
                 }
                 None => {
                     card = card.child(div().text_size(px(11.)).text_color(rgb(0x5b5448)).child("NO MOMENTS YET")).child(div().text_size(px(22.)).line_height(px(28.)).child("Every prompt you send leaves a checkpoint. They line up on the scrubber below."));

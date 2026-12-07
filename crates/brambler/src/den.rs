@@ -12,7 +12,7 @@ use crate::view::{alpha, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED,
 use crate::Brambler;
 
 /// Seconds east of UTC on this Mac, asked of `date` once.
-fn tz_offset() -> i64 {
+pub(crate) fn tz_offset() -> i64 {
     static TZ: OnceLock<i64> = OnceLock::new();
     *TZ.get_or_init(|| {
         let out = std::process::Command::new("date").arg("+%z").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
@@ -129,7 +129,13 @@ impl Brambler {
             );
 
         // ── whoever needs you, as a paper card
-        let ask = self.ask_card(cx, true);
+        let ask = {
+            let (a, l) = (self.cards_view(cx).or_else(|| self.ask_card(cx, true)), self.scheduled_view(cx));
+            match (a, l) {
+                (None, None) => None,
+                (a, l) => Some(div().flex().flex_col().gap(px(26.)).children(a).children(l).into_any_element()),
+            }
+        };
 
         // ── the pack: one card each
         let since = Some(&self.den_since);
@@ -223,7 +229,7 @@ impl Brambler {
             );
         }
         let pack_section = if agents.is_empty() {
-            div().text_size(px(16.)).text_color(rgb(FAINT)).child("No agents yet. Tell the pack what to do below and the first one starts.")
+            div().text_size(px(16.)).text_color(rgb(FAINT)).child("No agents yet. Tell an agent what to do below and the first one starts.")
         } else {
             pack
         };
@@ -296,7 +302,7 @@ impl Brambler {
         let repo = self.repos.get(self.repo_pick).map(|r| r.name.clone()).unwrap_or_else(|| "~".into());
         let draft = self.draft.trim();
         let hint = if draft.is_empty() {
-            "task = hunt  ·  @name tells  ·  /best 3 task = race  ·  ;recipe  ·  !cmd on the VM".to_string()
+            "task  ·  @name  ·  /best 3 task  ·  at 07:30 task  ·  !cmd".to_string()
         } else if draft.starts_with(';') {
             let (hits, rest) = crate::ext::by_trigger(self.ext_items(), draft);
             match hits.first() {
@@ -311,6 +317,7 @@ impl Brambler {
                 Ok(crate::intent::Intent::All(_)) => format!("tell all {} agents", names.len()),
                 Ok(crate::intent::Intent::Race { n, .. }) => format!("{n} {kind} hunts race this in {repo}; keep the best"),
                 Ok(crate::intent::Intent::Run(_)) => "run on the VM, output shows above".to_string(),
+                Ok(crate::intent::Intent::Later { h, m, .. }) => format!("starts at {h:02}:{m:02} on the VM, even if your Mac is asleep"),
                 Err(e) => e,
             }
         };

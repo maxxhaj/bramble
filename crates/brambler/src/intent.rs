@@ -12,6 +12,8 @@ pub enum Intent {
     All(String),
     Race { n: u8, text: String },
     Run(String),
+    /// `at 07:30 task`: start it then, on the VM, even if the Mac sleeps.
+    Later { h: u32, m: u32, text: String },
 }
 
 /// An agent by exact name, else by the only name that starts with or contains `q`.
@@ -35,6 +37,15 @@ pub fn parse(text: &str, names: &[String]) -> Result<Intent, String> {
     if let Some(cmd) = t.strip_prefix('!') {
         let c = cmd.trim();
         return if c.is_empty() { Err("type a command after !".into()) } else { Ok(Intent::Run(c.into())) };
+    }
+    if let Some(rest) = t.strip_prefix("at ") {
+        let (when, body) = rest.trim_start().split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if let Some((h, m)) = when.split_once(':').and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?))) {
+            if h > 23 || m > 59 || body.trim().is_empty() {
+                return Err("use: at 07:30 your task".into());
+            }
+            return Ok(Intent::Later { h, m, text: body.trim().into() });
+        }
     }
     if let Some(rest) = t.strip_prefix("/best") {
         let rest = rest.trim_start();
@@ -76,6 +87,9 @@ mod tests {
         assert_eq!(parse("@all commit", &n), Ok(Intent::All("commit".into())));
         assert_eq!(parse("/best 3 faster", &n), Ok(Intent::Race { n: 3, text: "faster".into() }));
         assert_eq!(parse("! git status", &n), Ok(Intent::Run("git status".into())));
+        assert_eq!(parse("at 07:30 fix it", &n), Ok(Intent::Later { h: 7, m: 30, text: "fix it".into() }));
+        assert!(parse("at 25:00 x", &n).is_err());
+        assert_eq!(parse("at the door", &n), Ok(Intent::Hunt("at the door".into())));
         assert!(parse("@herd go", &n).is_err(), "ambiguous");
         assert!(parse("@zzz go", &n).is_err());
         assert!(parse("@rc", &n).is_err(), "nothing to say");
