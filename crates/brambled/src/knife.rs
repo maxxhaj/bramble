@@ -3,7 +3,7 @@
 //! Everything here is small on purpose; state lives in ~/.local/state/bramble.
 
 use anyhow::{bail, Context, Result};
-use bramble_proto::{AskCard, BeamFile, ExtFile, Job, RailSet, Role, RunInfo, Scheduled, TaskExtra, TaskInfo};
+use bramble_proto::{AskCard, BeamFile, Digest, DigestTask, ExtFile, Job, JobDone, RailSet, Role, RunInfo, Scheduled, TaskExtra, TaskInfo, TaskState};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -133,12 +133,33 @@ impl Cards {
 #[derive(Default)]
 pub struct Schedule {
     list: Mutex<Vec<Scheduled>>,
+    /// v34: finished jobs, newest last, at most 100 (done.json).
+    done: Mutex<Vec<JobDone>>,
 }
 
 impl Schedule {
     pub fn load() -> Self {
         let list = std::fs::read(state("schedule.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Schedule { list: Mutex::new(list) }
+        let done = std::fs::read(state("done.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Schedule { list: Mutex::new(list), done: Mutex::new(done) }
+    }
+    /// v34: record a finished job.
+    pub fn finish(&self, d: JobDone) {
+        let mut v = self.done.lock();
+        v.push(d);
+        let n = v.len();
+        if n > 100 {
+            v.drain(..n - 100);
+        }
+        let p = state("done.json");
+        let _ = std::fs::create_dir_all(p.parent().unwrap());
+        if let Ok(b) = serde_json::to_vec_pretty(&*v) {
+            let _ = std::fs::write(p, b);
+        }
+    }
+    /// v34: finished jobs, newest first.
+    pub fn done(&self) -> Vec<JobDone> {
+        self.done.lock().iter().rev().cloned().collect()
     }
     fn save(&self, v: &[Scheduled]) {
         let p = state("schedule.json");
@@ -166,7 +187,9 @@ impl Schedule {
         if v.len() >= 200 {
             bail!("200 jobs scheduled already");
         }
-        let id = v.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        // never reuse an id, so a JobDone always names one job
+        let done_max = self.done.lock().iter().map(|d| d.id).max().unwrap_or(0);
+        let id = v.iter().map(|s| s.id).max().unwrap_or(0).max(done_max) + 1;
         let s = Scheduled { id, at, job, by: by.to_string() };
         v.push(s.clone());
         self.save(&v);
@@ -203,14 +226,15 @@ pub fn log(line: &str) {
 }
 
 /// Start `bash -lc cmd` in `cwd`, detached in its own process group, output
-/// appended to schedule.log. Returns the pid.
-pub fn spawn_run(cwd: &str, cmd: &str) -> Result<u32> {
+/// in ~/.local/state/bramble/runs/<id>.log (also appended to schedule.log when
+/// it ends). `on_exit(ok, tail)` runs on a watcher thread when the command exits.
+pub fn spawn_run(id: u64, cwd: &str, cmd: &str, on_exit: impl FnOnce(bool, String) + Send + 'static) -> Result<u32> {
     use std::os::unix::process::CommandExt;
-    let p = state("schedule.log");
+    let p = state(&format!("runs/{id}.log"));
     let _ = std::fs::create_dir_all(p.parent().unwrap());
-    let out = std::fs::OpenOptions::new().create(true).append(true).open(&p)?;
+    let out = std::fs::File::create(&p)?;
     let err = out.try_clone()?;
-    let child = std::process::Command::new("bash")
+    let mut child = std::process::Command::new("bash")
         .args(["-lc", cmd])
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
@@ -218,7 +242,96 @@ pub fn spawn_run(cwd: &str, cmd: &str) -> Result<u32> {
         .stderr(err)
         .process_group(0)
         .spawn()?;
-    Ok(child.id())
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        let all = std::fs::read(&p).unwrap_or_default();
+        let t = tail(&String::from_utf8_lossy(&all), 20, 4096);
+        log(&format!("#{id} exited {}: {}", if ok { "ok" } else { "FAILED" }, t.lines().last().unwrap_or("")));
+        on_exit(ok, t);
+    });
+    Ok(pid)
+}
+
+/// Last `lines` lines, at most `max` bytes, home dir shown as `~`.
+pub fn tail(s: &str, lines: usize, max: usize) -> String {
+    let v: Vec<&str> = s.trim_end().lines().collect();
+    let mut t = v[v.len().saturating_sub(lines)..].join("\n");
+    if t.len() > max {
+        let mut cut = t.len() - max;
+        while !t.is_char_boundary(cut) {
+            cut += 1;
+        }
+        t = t[cut..].to_string();
+    }
+    unhome(&t)
+}
+
+/// Replace the home directory with `~` (no absolute paths in what clients show).
+pub fn unhome(s: &str) -> String {
+    let h = home();
+    let h = h.to_string_lossy();
+    if h.len() > 1 { s.replace(&*h, "~") } else { s.to_string() }
+}
+
+/// Last two folders of a path: `/home/x/work/bramble` -> `work/bramble`.
+pub fn short(p: &str) -> String {
+    let v: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+    v[v.len().saturating_sub(2)..].join("/")
+}
+
+// ---- v34 digest ----
+
+/// The morning card: open tasks, finished jobs, what waits on you.
+pub fn digest(since: u64, tasks: &[TaskInfo], done: &[JobDone], pending: usize, cards: usize, needs_you: Vec<String>) -> Digest {
+    let t = now();
+    let since = if since == 0 { t.saturating_sub(12 * 3600) } else { since };
+    let rank = |s: TaskState| match s {
+        TaskState::NeedsYou => 0,
+        TaskState::Review => 1,
+        TaskState::Working => 2,
+        _ => 3,
+    };
+    let mut open: Vec<&TaskInfo> = tasks.iter().filter(|x| rank(x.state) < 3).collect();
+    open.sort_by_key(|x| (rank(x.state), std::cmp::Reverse(x.created_at)));
+    let tasks: Vec<DigestTask> = open
+        .iter()
+        .map(|x| DigestTask {
+            id: x.id,
+            title: x.title.clone(),
+            repo: short(&x.repo),
+            state: x.state,
+            added: x.added,
+            removed: x.removed,
+            files: x.files,
+        })
+        .collect();
+    let done: Vec<JobDone> = done.iter().filter(|d| d.at >= since).cloned().collect();
+    let dropped: Vec<String> = beam_list().1.into_iter().filter(|f| f.mtime >= since).map(|f| f.name).collect();
+    let n = |k: usize, one: &str, many: &str| if k == 1 { format!("1 {one}") } else { format!("{k} {many}") };
+    let mut parts = vec![];
+    let review = tasks.iter().filter(|x| x.state == TaskState::Review).count();
+    let blocked = tasks.iter().filter(|x| x.state == TaskState::NeedsYou).count() + needs_you.len();
+    let failed = done.iter().filter(|d| !d.ok).count();
+    if review > 0 {
+        parts.push(n(review, "task ready for review", "tasks ready for review"));
+    }
+    if cards > 0 {
+        parts.push(n(cards, "question waiting", "questions waiting"));
+    }
+    if blocked > 0 {
+        parts.push(n(blocked, "agent needs you", "agents need you"));
+    }
+    if failed > 0 {
+        parts.push(n(failed, "scheduled job failed", "scheduled jobs failed"));
+    } else if !done.is_empty() {
+        parts.push(n(done.len(), "scheduled job ran", "scheduled jobs ran"));
+    }
+    if !dropped.is_empty() {
+        parts.push(n(dropped.len(), "new file dropped", "new files dropped"));
+    }
+    let headline = if parts.is_empty() { "all quiet".to_string() } else { parts.join(", ") };
+    Digest { since, now: t, headline, tasks, done, pending: pending as u32, cards: cards as u32, needs_you, dropped }
 }
 
 // ---- task extras ----
@@ -355,6 +468,19 @@ mod tests {
         assert_eq!(Cards::load().open().len(), 1);
         c.answer(card.id).unwrap();
         assert!(c.answer(card.id).is_err());
+
+        // v34: a Run job reports its exit and tail; ids are never reused
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_run(a.id, "/", "echo one; echo two; exit 3", move |ok, t| tx.send((ok, t)).unwrap()).unwrap();
+        let (ok, t) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert!(!ok);
+        assert_eq!(t, "one\ntwo");
+        s.finish(JobDone { id: 50, at: now(), what: "x".into(), ok, tail: t });
+        assert_eq!(Schedule::load().done()[0].id, 50);
+        assert!(s.add(now() + 60, Job::Tell { tmux: "x".into(), text: "y".into() }, "t").unwrap().id > 50);
+        let g = digest(0, &[], &s.done(), 1, 2, vec!["a".into()]);
+        assert_eq!(g.headline, "2 questions waiting, 1 agent needs you, 1 scheduled job failed");
+        assert_eq!(short("/home/x/work/bramble/"), "work/bramble");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

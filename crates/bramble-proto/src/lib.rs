@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 33;
+pub const VERSION: u16 = 34;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -645,6 +645,11 @@ pub enum ClientMsg {
     /// is idle) and again after every `/clear` or new agent session there.
     /// Empty `rules` clears them. Broadcast as `Rails`.
     SetRails { tmux: String, rules: Vec<String> },
+    // ---- v34
+    /// What happened since `since` (unix seconds; 0 = last 12h) -> `Digest`.
+    Digest { since: u64 },
+    /// Results of finished scheduled jobs, newest first -> `JobsDone`.
+    ListDone,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1073,6 +1078,14 @@ pub enum ServerMsg {
     /// it (checkpoint `checkpoint` was taken just before). `prompt` is the
     /// first 200 chars of what it read, to match against what was sent.
     Heard { tmux: String, checkpoint: u64, prompt: String, at: u64 },
+    // ---- v34
+    /// Reply to `Digest`: the morning card.
+    Digest(Digest),
+    /// A scheduled job finished (broadcast). Task and Tell jobs finish when
+    /// they start; Run jobs when the command exits.
+    ScheduleDone(JobDone),
+    /// Reply to `ListDone`.
+    JobsDone(Vec<JobDone>),
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2090,4 +2103,52 @@ pub struct Scheduled {
     pub job: Job,
     /// Device that scheduled it.
     pub by: String,
+}
+
+// ---- v34 types
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct JobDone {
+    /// The `Scheduled` id.
+    pub id: u64,
+    /// unix seconds it finished
+    pub at: u64,
+    /// One line: `task "night tests" started`, `told herd-vm-claude`, `cargo test` ...
+    pub what: String,
+    pub ok: bool,
+    /// Last lines of output (Run) or the error; at most ~4 KiB, no absolute home paths.
+    pub tail: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DigestTask {
+    pub id: TaskId,
+    pub title: String,
+    /// Last two folders of the repo, e.g. `work/bramble`.
+    pub repo: String,
+    pub state: TaskState,
+    pub added: u32,
+    pub removed: u32,
+    pub files: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Digest {
+    pub since: u64,
+    pub now: u64,
+    /// One sentence for a notification or the card title:
+    /// "2 tasks ready for review, 1 job failed, 3 questions waiting".
+    pub headline: String,
+    /// Open tasks: Review and NeedsYou first, then Working.
+    pub tasks: Vec<DigestTask>,
+    /// Scheduled jobs that finished since `since`.
+    pub done: Vec<JobDone>,
+    /// Scheduled jobs still pending.
+    pub pending: u32,
+    /// Open ask cards.
+    pub cards: u32,
+    /// tmux sessions whose agent is waiting on you.
+    pub needs_you: Vec<String>,
+    /// Files that landed in the drop folder since `since`.
+    pub dropped: Vec<String>,
 }
