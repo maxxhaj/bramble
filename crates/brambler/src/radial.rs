@@ -9,7 +9,7 @@ use crate::fx;
 
 use crate::launch::Who;
 use crate::sys::Mode;
-use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FAINT, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
+use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
 use crate::{Brambler, View};
 
 /// The rooms bar on the left (Den, Pack, Hunts, Land, Beam).
@@ -254,22 +254,6 @@ impl Brambler {
                 .child(crate::view::icon(ic, 16., if on { ACCENT } else { MUTED }))
                 .child(name)
         };
-        let tool = |id: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
-            div()
-                .id(id)
-                .w(px(112.))
-                .h(px(26.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .cursor_pointer()
-                .hover(|d| d.bg(rgb(PANEL)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .text_size(px(11.5))
-                .text_color(rgb(if on { FG } else { FAINT }))
-                .child(name)
-        };
         let wolf = div()
             .id("rail-wolf")
             .size(px(46.))
@@ -351,10 +335,10 @@ impl Brambler {
             .child(room("r-web", "globe", "Preview", self.mode == Mode::Web).on_click(cx.listener(go(Mode::Web))))
             .child(room("r-files", "files", "Files", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
             .child(div().w(px(60.)).h(px(1.)).my(px(10.)).bg(rgb(LINE)))
-            .child(tool("r-client", "client", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
-            .child(tool("r-procs", "processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
-            .child(tool("r-units", "services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
-            .child(tool("r-spaces", "spaces", self.side_w() > 0.0 || self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
+            .child(room("r-client", "send", "Requests", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
+            .child(room("r-procs", "activity", "Processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
+            .child(room("r-units", "server-cog", "Services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
+            .child(room("r-spaces", "folder-open", "Projects", self.side_w() > 0.0 || self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_spaces();
                 cx.notify();
             })))

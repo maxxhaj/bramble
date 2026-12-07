@@ -6,7 +6,7 @@ use bramble_proto::{ClientMsg, DirEntry, EntryKind, Proc, Sig, Unit, UnitOp, Uni
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::*;
 
-use crate::view::{STEEL, alpha, hs, keycap, small_caps, th, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED};
+use crate::view::{STEEL, alpha, hs, keycap, small_caps, th, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MONO, MUTED, PANEL, PANEL_HI, RED, UI};
 use crate::Brambler;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -485,10 +485,10 @@ impl Brambler {
             .justify_between()
             .border_b_1()
             .border_color(rgb(LINE))
-            .font_family(MONO)
-            .text_size(px(11.5))
+            .font_family(UI)
+            .text_size(px(12.5))
             .child(left)
-            .child(div().text_color(rgb(FAINT)).text_size(px(10.5)).child(keys.to_string()))
+            .child(div().text_color(rgb(FAINT)).text_size(px(11.5)).child(keys.to_string()))
     }
 
     fn filter_chip(&self) -> Div {
@@ -520,7 +520,7 @@ impl Brambler {
             .gap(px(10.))
             .border_b_1()
             .border_color(rgb(LINE))
-            .font_family(MONO)
+            .font_family(UI)
             .child(mark(SortBy::Pid, "pid").w(px(56.)))
             .child(th(Some(72.), "user"))
             .child(mark(SortBy::Cpu, "cpu").w(px(84.)))
@@ -592,8 +592,8 @@ impl Brambler {
             .size_full()
             .flex()
             .flex_col()
-            .font_family(MONO)
-            .text_size(px(12.))
+            .font_family(UI)
+            .text_size(px(14.))
             .child(self.toolbar(
                 div()
                     .flex()
@@ -668,8 +668,8 @@ impl Brambler {
             .size_full()
             .flex()
             .flex_col()
-            .font_family(MONO)
-            .text_size(px(12.))
+            .font_family(UI)
+            .text_size(px(14.))
             .child(self.toolbar(
                 div()
                     .flex()
@@ -843,8 +843,8 @@ impl Brambler {
             .size_full()
             .flex()
             .flex_col()
-            .font_family(MONO)
-            .text_size(px(12.))
+            .font_family(UI)
+            .text_size(px(14.))
             .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "enter open   bksp up   e edit   drop a file to upload"))
             .child(
                 div()
@@ -870,8 +870,8 @@ impl Brambler {
                 .bg(if c.danger { alpha(RED, 0.14) } else { hs(PANEL_HI) })
                 .border_t_1()
                 .border_color(if c.danger { hs(RED) } else { hs(ACCENT) })
-                .font_family(MONO)
-                .text_size(px(12.))
+                .font_family(UI)
+                .text_size(px(14.))
                 .child(div().text_color(rgb(FG)).child(c.text.clone()))
                 .child(div().text_color(rgb(MUTED)).child(if forced { "shift+Y do it   any other key cancels" } else { "y / enter confirm   any other key cancels" })),
         )
