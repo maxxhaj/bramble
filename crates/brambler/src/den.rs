@@ -153,7 +153,7 @@ impl Brambler {
             let item = since.and_then(|v| v.iter().find(|s| s.tmux == a.name));
             // a hunting agent shows what it just printed; the rest show what you last asked of them
             let live_line = item.filter(|_| a.status == AgentStatus::Working).and_then(|s| s.last_lines.lines().rev().map(str::trim).find(|l| l.chars().any(|c| c.is_alphanumeric())).map(|l| l.chars().take(140).collect::<String>()));
-            let note = live_line.clone().or_else(|| item.map(|s| s.last_prompt.trim().to_string()).filter(|p| !p.is_empty())).unwrap_or_else(|| a.cwd.replace("/home/herd", "~"));
+            let note = live_line.clone().or_else(|| item.map(|s| s.last_prompt.trim().to_string()).filter(|p| !p.is_empty())).unwrap_or_else(|| crate::tools::short_path(&a.cwd));
             let stats = item.map(|s| crate::home::story_line(s.turns, s.files, s.usd)).filter(|s| !s.is_empty());
             // a hunting agent breathes, one that needs you pulses faster
             let glow = match a.status {

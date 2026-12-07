@@ -89,7 +89,7 @@ impl Brambler {
 
     /// The one agent session this page is about: a single pane, or the zoomed one.
     pub(crate) fn session_page(&self) -> Option<(SessionId, String)> {
-        if self.win_w < 560.0 {
+        if !self.session_ui || self.win_w < 560.0 {
             return None;
         }
         let id = match (self.panes.len(), self.view) {

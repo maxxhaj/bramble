@@ -274,8 +274,8 @@ impl Brambler {
                 .shadow(vec![BoxShadow { color: alpha(0x000000, 0.55), offset: point(px(0.), px(22.)), blur_radius: px(50.), spread_radius: px(0.), inset: false }])
                 .font_family(UI)
                 .child(div().flex().items_center().gap(px(8.)).text_size(px(11.)).text_color(rgb(0x5b5e7a)).child(div().size(px(8.)).rounded_full().bg(rgb(RED))).child("waiting on you"))
-                .child(div().text_size(px(20.)).line_height(px(25.)).text_color(rgb(INK)).child(it.title.clone()))
-                .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0xe0d9c7)).text_color(rgb(0x3a3d5c)).child(it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")))
+                .child(div().text_size(px(20.)).line_height(px(25.)).text_color(rgb(INK)).child(crate::tools::tidy(&it.title)))
+                .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0xe0d9c7)).text_color(rgb(0x3a3d5c)).child(crate::tools::tidy(&it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"))))
                 .child(row)
                 .with_animation(crate::fx::id("ask", id as u32), crate::fx::ms(420, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * -24.0)))
                 .into_any_element(),
@@ -441,7 +441,7 @@ impl Brambler {
                     .border_1()
                     .border_color(rgb(if want == AgentStatus::NeedsYou { RED } else { LINE }))
                     .child(div().text_size(px(12.5)).text_color(rgb(FG)).truncate().child(crate::side::pretty(t)))
-                    .child(div().text_size(px(10.)).text_color(rgb(FAINT)).truncate().child(t.cwd.replace("/home/herd", "~")));
+                    .child(div().text_size(px(10.)).text_color(rgb(FAINT)).truncate().child(crate::tools::short_path(&t.cwd)));
                 if let Some(u) = u {
                     let frac = u.context as f32 / 200_000.0;
                     card = card.child(
@@ -516,7 +516,7 @@ impl Brambler {
                         .items_center()
                         .gap(px(8.))
                         .child(div().size(px(7.)).bg(rgb(c)))
-                        .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(it.title.clone()))
+                        .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(crate::tools::tidy(&it.title)))
                         .child(div().text_size(px(10.5)).text_color(rgb(c)).child(word))
                         .child(div().flex_1())
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(age(it.ts, t_now))),

@@ -210,6 +210,8 @@ struct Brambler {
     kn_asked: std::time::Instant,
     /// Agent session shown as a chat (true) or as the raw terminal; what each chat looks like; which tool groups are open
     chat_mode: bool,
+    /// The session page (title, moment, steer, scrubber) around an agent's terminal; off, the terminal fills the window
+    session_ui: bool,
     chats: HashMap<String, chat::Chat>,
     chat_open: std::collections::HashSet<String>,
     chat_scroll: ScrollHandle,
@@ -522,6 +524,7 @@ impl Brambler {
             kn: knife::Knife::default(),
             kn_asked: std::time::Instant::now() - std::time::Duration::from_secs(60),
             chat_mode: false,
+            session_ui: std::env::args().any(|a| a == "--session-ui") || std::env::var("BRAMBLE_PANEL").is_ok(),
             chats: HashMap::new(),
             chat_open: std::collections::HashSet::new(),
             chat_scroll: ScrollHandle::new(),
@@ -734,7 +737,7 @@ impl Brambler {
     }
 
     pub(crate) fn say(&mut self, err: bool, text: String) {
-        self.notice = Some((err, text));
+        self.notice = Some((err, tools::tidy(&text)));
         self.notice_n += 1;
         self.notice_at = std::time::Instant::now();
     }
@@ -1079,13 +1082,11 @@ impl Brambler {
                     if let Some(f) = self.sys.file.as_mut().filter(|f| f.path == path) {
                         f.mtime = mtime;
                     }
-                    self.say(false, format!("saved {}", path.replace("/home/herd", "~")));
+                    self.say(false, format!("saved {}", tools::short_path(&path)));
                 }
                 ServerMsg::Notify { title, body, tmux } => {
                     // a real macOS notification, so an agent that finished or needs you reaches you anywhere
-                    let esc = |t: &str| t.replace('\\', "").replace('"', "'");
-                    let script = format!("display notification \"{}\" with title \"bramble\" subtitle \"{}\"", esc(&body), esc(&title));
-                    let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
+                    tools::notify_mac(&title, &body);
                     self.event(if title.to_lowercase().contains("need") { view::RED } else { view::GREEN }, format!("{title}: {body}"));
                     self.say(title.to_lowercase().contains("need"), format!("{title}: {body}"));
                     let _ = tmux;
