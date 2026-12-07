@@ -544,6 +544,7 @@ async fn main() -> Result<()> {
             let a = |i: usize| args.get(i).cloned().unwrap_or_default();
             let m = match a(1).as_str() {
                 "" | "ls" => ClientMsg::ListSchedules,
+                "done" => ClientMsg::ListDone,
                 "rm" => ClientMsg::Unschedule { id: a(2).parse().context("at rm ID")? },
                 when => {
                     let at: u64 = match when.parse() {
@@ -587,6 +588,36 @@ async fn main() -> Result<()> {
                             };
                             println!("#{:<3} {when:<10} {what}  (by {})", s.id, s.by);
                         }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::JobsDone(v)) => {
+                        if v.is_empty() { println!("no finished jobs"); }
+                        for d in v.iter().take(20) {
+                            println!("#{:<3} {} {}", d.id, if d.ok { "ok    " } else { "FAILED" }, d.what);
+                            for l in d.tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev() { println!("       {l}"); }
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // digest [SINCE_UNIX] [--raw]: the morning card as text
+        "digest" => {
+            let since = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            write_msg(&mut w, &ClientMsg::Digest { since }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Digest(d)) => {
+                        if args.iter().any(|a| a == "--raw") { println!("{d:#?}"); return Ok(()); }
+                        println!("{}", d.headline);
+                        for t in &d.tasks { println!("  task #{} {:?} {} ({}) +{} -{}", t.id, t.state, t.title, t.repo, t.added, t.removed); }
+                        for j in &d.done { println!("  job #{} {} {}", j.id, if j.ok { "ok" } else { "FAILED" }, j.what); }
+                        for n in &d.needs_you { println!("  needs you: {n}"); }
+                        for f in &d.dropped { println!("  dropped: {f}"); }
+                        println!("  {} open cards, {} jobs pending", d.cards, d.pending);
                         return Ok(());
                     }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),
