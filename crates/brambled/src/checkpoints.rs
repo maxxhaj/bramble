@@ -101,6 +101,9 @@ fn transcript(account: &str, cwd: &str) -> Option<(PathBuf, u64, String)> {
                 .join("\n"),
             _ => continue,
         };
+        // Background-task events and reminders aren't prompts either; a real
+        // prompt that carries them keeps only its own text.
+        let text = strip_auto(&text);
         // local command echoes and caveats aren't prompts
         if text.is_empty() || text.starts_with("<local-command") || text.starts_with("<command-") {
             continue;
@@ -109,6 +112,29 @@ fn transcript(account: &str, cwd: &str) -> Option<(PathBuf, u64, String)> {
     }
     let (n, text) = at?;
     Some((p, n, text))
+}
+
+/// Drop `<task-notification>` and `<system-reminder>` blocks (harness
+/// events, not the human typing) and trim what is left.
+fn strip_auto(text: &str) -> String {
+    let mut s = text.to_string();
+    for tag in ["task-notification", "system-reminder"] {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        while let Some(i) = s.find(&open) {
+            match s[i..].find(&close) {
+                Some(j) => s.replace_range(i..i + j + close.len(), ""),
+                None => s.truncate(i),
+            }
+        }
+    }
+    s.trim().to_string()
+}
+
+#[test]
+fn strip_auto_events() {
+    assert_eq!(strip_auto("<task-notification>\n<id>x</id>\n</task-notification>"), "");
+    assert_eq!(strip_auto("<system-reminder>r</system-reminder>\nfix the bug"), "fix the bug");
+    assert_eq!(strip_auto("plain"), "plain");
 }
 
 fn next_id(all: &[Rec]) -> u64 {
@@ -157,12 +183,13 @@ static IDLE: Mutex<Option<HashMap<String, (String, String, String)>>> = Mutex::n
 /// Feed every tmux snapshot change: Claude sessions that just went Working
 /// get a checkpoint; ones that just went idle get their state remembered.
 /// Blocking (git + pane scans).
-pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) {
+pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) -> Vec<Checkpoint> {
+    let mut taken = vec![];
     let before: HashMap<&str, AgentStatus> = prev.iter().map(|t| (t.name.as_str(), t.status)).collect();
     let claude: Vec<&TmuxSession> = next.iter().filter(|t| t.agent == Some(AgentKind::Claude)).collect();
     let changed: Vec<&&TmuxSession> = claude.iter().filter(|t| before.get(t.name.as_str()) != Some(&t.status)).collect();
     if changed.is_empty() {
-        return;
+        return taken;
     }
     let live = crate::accounts::live();
     let who = |t: &TmuxSession| {
@@ -181,11 +208,12 @@ pub fn on_change(prev: &[TmuxSession], next: &[TmuxSession]) {
                 .remove(&t.name)
                 .filter(|(c, _, _)| *c == cwd)
                 .map(|(_, h, s)| (h, s));
-            take(&t.name, &cwd, &acct, None, pre);
+            taken.extend(take(&t.name, &cwd, &acct, None, pre));
         } else if let Some((h, s)) = snapshot(&cwd) {
             IDLE.lock().get_or_insert_with(HashMap::new).insert(t.name.clone(), (cwd, h, s));
         }
     }
+    taken
 }
 
 pub fn list(tmux: &str) -> Vec<Checkpoint> {
@@ -214,6 +242,41 @@ fn fork(src: &Path, lines: u64) -> Result<String> {
     }
     std::fs::write(src.with_file_name(format!("{new}.jsonl")), out)?;
     Ok(new)
+}
+
+/// Blocking. A branch `name` holding the files as they were at checkpoint
+/// `id`: one commit (the snapshot's tree) on top of the HEAD of that moment.
+/// Nothing is checked out; the working tree is untouched.
+pub fn branch(id: u64, name: &str) -> Result<String> {
+    let r = load().into_iter().find(|r| r.cp.id == id).with_context(|| format!("no checkpoint {id}"))?;
+    let cp = &r.cp;
+    if cp.snap.is_empty() || cp.head.is_empty() {
+        bail!("checkpoint {id} is not in a git repo");
+    }
+    if !Path::new(&cp.cwd).is_dir() {
+        bail!("{} is gone", cp.cwd);
+    }
+    let name = name.trim();
+    let ok = Command::new("git").args(["check-ref-format", "--branch", name]).current_dir(&cp.cwd).output()?;
+    if name.is_empty() || !ok.status.success() {
+        bail!("{name:?} is not a valid branch name");
+    }
+    let run = |args: &[&str]| -> Result<String> {
+        let o = Command::new("git").args(args).current_dir(&cp.cwd).output()?;
+        if !o.status.success() {
+            bail!("git {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let commit = if cp.snap == cp.head {
+        cp.head.clone()
+    } else {
+        let tree = format!("{}^{{tree}}", cp.snap);
+        let msg = format!("checkpoint #{id} of {}: {}", cp.tmux, cp.prompt.lines().next().unwrap_or(""));
+        run(&["-c", "user.name=bramble", "-c", "user.email=bramble@localhost", "commit-tree", &tree, "-p", &cp.head, "-m", &msg])?
+    };
+    run(&["branch", name, &commit])?;
+    Ok(format!("branch {name} at checkpoint #{id} ({}) in {}", &commit[..8.min(commit.len())], cp.cwd))
 }
 
 /// Blocking.

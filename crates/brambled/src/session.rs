@@ -398,6 +398,23 @@ fn render_row(
     Row { runs }
 }
 
+/// Claude Code's working line: `✻ Nucleating… (3m 19s · ↓ 15.9k tokens)`.
+/// The footer's "esc to interrupt" gets cut off on narrow panes once shells
+/// or monitors run in the background, so this line is the reliable signal.
+fn spinner(screen: &str) -> bool {
+    screen.lines().rev().take(40).any(|l| {
+        let Some(i) = l.find("… (") else { return false };
+        let head = l[..i].trim_start();
+        let rest = &l[i + "… (".len()..];
+        let mut w = head.split_whitespace();
+        let (Some(glyph), Some(verb), None) = (w.next(), w.next(), w.next()) else { return false };
+        glyph.chars().count() == 1
+            && verb.chars().all(|c| c.is_alphabetic())
+            && rest.starts_with(|c: char| c.is_ascii_digit())
+            && rest.split(|c: char| c == '·' || c == ')').next().is_some_and(|t| t.trim().ends_with('s'))
+    })
+}
+
 /// Agent state from a screen's text. `hint` is the name/title/command that
 /// says whether this is an agent at all. Shared by PTYs and tmux panes.
 pub fn classify(screen: &str, hint: &str) -> AgentStatus {
@@ -422,11 +439,30 @@ pub fn classify(screen: &str, hint: &str) -> AgentStatus {
     } else if ["esc to interrupt", "esc to cancel", "ctrl+c to interrupt"]
         .iter()
         .any(|p| low.contains(p))
+        || spinner(screen)
     {
         AgentStatus::Working
     } else if agent {
         AgentStatus::Idle
     } else {
         AgentStatus::Unknown
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+
+    #[test]
+    fn spinner_without_footer_is_working() {
+        let s = "some output\n\n✻ Nucleating… (3m 19s · ↓ 15.9k tokens · thought for 31s)\n\n────\n❯ \n────\n  ⏵⏵ auto mode on · 1 shell, 1 monitor · esc to";
+        assert_eq!(classify(s, "herd-vm claude"), AgentStatus::Working);
+        let s = "* Cooking… (12s · ↑ 300 tokens)\n❯";
+        assert_eq!(classify(s, "x claude"), AgentStatus::Working);
+        // prose with an ellipsis is not a spinner
+        let s = "I looked at it… (and then) more\n❯ ";
+        assert_eq!(classify(s, "x claude"), AgentStatus::Idle);
+        let s = "✻ Worked for 3m 10s\n❯ ";
+        assert_eq!(classify(s, "x claude"), AgentStatus::Idle);
     }
 }

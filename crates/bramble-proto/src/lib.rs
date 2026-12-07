@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 32;
+pub const VERSION: u16 = 33;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -619,6 +619,32 @@ pub enum ClientMsg {
     /// Put a file under ~/work up on every connected screen (`bramble show`,
     /// `herd-view web`). Broadcast as `Show`; v15..v31 clients get `Jupyter`.
     Show { path: String },
+    // ---- v33: the swiss-knife set
+    /// The VM's extension library (`~/.config/bramble/ext/*/ext.toml`) -> `Ext`. Read-only.
+    ExtList,
+    /// Turn checkpoint `id` into a new git branch `name` (no checkout, nothing
+    /// in the working tree changes) -> `CheckpointDone`.
+    CheckpointBranch { id: u64, name: String },
+    /// Files in the beam drop folder (`~/beam`) -> `Beam`. New files are
+    /// announced to every v33 client with the same message.
+    BeamList,
+    /// Put a card up on every screen (agents use `bramble card`). id 0 =
+    /// let the server pick. Broadcast as `Card`.
+    PostCard(AskCard),
+    /// Answer (or dismiss, with an empty answer) an open card. Broadcast as
+    /// `CardAnswered`; the asker gets it back.
+    CardAnswer { id: u64, answer: String },
+    /// Run `job` at unix time `at` (seconds), even with no client connected.
+    /// Broadcast as `Schedules`.
+    Schedule { at: u64, job: Job },
+    /// Drop a scheduled job -> `Schedules`.
+    Unschedule { id: u64 },
+    /// Pending scheduled jobs -> `Schedules`.
+    ListSchedules,
+    /// Standing rules for the agent in tmux session `tmux`: sent now (when it
+    /// is idle) and again after every `/clear` or new agent session there.
+    /// Empty `rules` clears them. Broadcast as `Rails`.
+    SetRails { tmux: String, rules: Vec<String> },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1026,6 +1052,27 @@ pub enum ServerMsg {
     /// Open `url` (on the VM's 127.0.0.1:`port`, so through the port tunnel)
     /// in the preview. `title` is the file name. Sent to every client.
     Show { port: u16, url: String, title: String },
+    // ---- v33
+    /// The VM's extension manifests, raw TOML (same format as the Mac's
+    /// library; the client parses it).
+    Ext { exts: Vec<ExtFile> },
+    /// Extra per-task facts that don't fit the frozen `TaskInfo`. Sent right
+    /// after every `Tasks` to v33+ clients.
+    TaskExtras(Vec<TaskExtra>),
+    /// Contents of the beam drop folder, newest first.
+    Beam { dir: String, files: Vec<BeamFile> },
+    /// An open card (on connect: every open card, one message each).
+    Card(AskCard),
+    /// A card was answered (empty `answer` = dismissed) and is closed.
+    CardAnswered { id: u64, answer: String, by: String },
+    /// Pending scheduled jobs, soonest first.
+    Schedules(Vec<Scheduled>),
+    /// Every tmux session's standing rules (on connect and on change).
+    Rails(Vec<RailSet>),
+    /// Receipt: the agent in `tmux` picked up a prompt and started working on
+    /// it (checkpoint `checkpoint` was taken just before). `prompt` is the
+    /// first 200 chars of what it read, to match against what was sent.
+    Heard { tmux: String, checkpoint: u64, prompt: String, at: u64 },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -1965,4 +2012,82 @@ pub struct UsageReport {
     pub accounts: Vec<AccountUsage>,
     /// Sessions active in the last 7 days, most recent first.
     pub sessions: Vec<SessionUsage>,
+}
+
+// ---- v33 types
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtFile {
+    /// Folder name under ~/.config/bramble/ext.
+    pub name: String,
+    pub toml: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskExtra {
+    pub id: TaskId,
+    /// What the lead was told when the task started.
+    pub prompt: String,
+    /// The lead run and its live status (None once it is gone).
+    pub lead_run: Option<RunId>,
+    pub lead_status: Option<AgentStatus>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BeamFile {
+    pub name: String,
+    pub size: u64,
+    /// unix seconds
+    pub mtime: u64,
+}
+
+/// A small native UI card (A2UI-style, fixed catalog).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AskCard {
+    pub id: u64,
+    /// Who asks: tmux session name, task title, or "you".
+    pub from: String,
+    pub title: String,
+    pub body: CardBody,
+    /// unix seconds
+    pub at: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum CardBody {
+    /// A question. `options` are buttons; `free` allows a typed answer too.
+    Question { text: String, options: Vec<String>, free: bool },
+    /// A diff to look at; `options` default to approve / reject when empty.
+    Diff { dir: String, note: String, files: Vec<FileDiff>, options: Vec<String> },
+    /// A plan the human may edit (reorder, strike, add, tick). Items reuse
+    /// `PlanItem` (state pending / in_progress / completed). The answer is the
+    /// edited plan, one item per line: `[x] text` done, `[ ] text` to do,
+    /// `[-] text` struck; or empty to dismiss.
+    Plan { text: String, items: Vec<PlanItem> },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Job {
+    /// Same as `NewTask`.
+    Task { repo: String, title: String, prompt: String, kind: AgentKind },
+    /// Same as `TmuxPrompt` (from "scheduler").
+    Tell { tmux: String, text: String },
+    /// `bash -lc cmd` in `cwd`; output goes to ~/.local/state/bramble/schedule.log.
+    Run { cwd: String, cmd: String },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RailSet {
+    pub tmux: String,
+    pub rules: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Scheduled {
+    pub id: u64,
+    /// unix seconds
+    pub at: u64,
+    pub job: Job,
+    /// Device that scheduled it.
+    pub by: String,
 }

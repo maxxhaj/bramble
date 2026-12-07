@@ -28,6 +28,7 @@ mod audit;
 mod rec;
 mod since;
 mod push;
+mod knife;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -59,6 +60,10 @@ pub struct Hub {
     next_id: Mutex<SessionId>,
     pub runs: agents::Runs,
     pub tasks: tasks::Tasks,
+    pub cards: knife::Cards,
+    pub schedule: knife::Schedule,
+    pub prompts: knife::Prompts,
+    pub rails: knife::Rails,
     /// Who sets each terminal's size: (client id, device name). See TakeSize.
     pub size_owner: Mutex<HashMap<SessionId, (u64, String)>>,
     next_client: AtomicU64,
@@ -108,7 +113,7 @@ fn read_only(m: &ClientMsg) -> bool {
         "TmuxRead", "TeamLog", "GetAccounts", "Artifacts", "ReadChunk", "Tail", "TailStop", "Prs", "PrGet", "GetState",
         "Worktrees", "WatchFiles", "ProjectTasks", "Blame", "AttachTmuxView", "WatchAccounts", "WatchInbox",
         "ListCheckpoints", "WatchUsage", "GetPolicy", "SuggestRules", "ListRecordings", "Replay", "ReplayStop", "Since",
-        "ListDevices", "GetAudit", "ClipGet", "GetPush", "SetPush", "TestPush",
+        "ListDevices", "GetAudit", "ClipGet", "GetPush", "SetPush", "TestPush", "ExtList", "BeamList", "ListSchedules",
     ];
     OK.contains(&name)
 }
@@ -262,6 +267,10 @@ async fn serve() -> Result<()> {
         next_id: Default::default(),
         runs: Default::default(),
         tasks: tasks::Tasks::load(),
+        cards: knife::Cards::load(),
+        schedule: knife::Schedule::load(),
+        prompts: knife::Prompts::load(),
+        rails: knife::Rails::load(),
         size_owner: Default::default(),
         next_client: AtomicU64::new(1),
         owned: Default::default(),
@@ -297,6 +306,47 @@ async fn serve() -> Result<()> {
     {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move { objects::run(hub, events).await });
+    }
+    {
+        // v33 night scheduler: fires due jobs with nobody connected.
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                // Rails: re-send standing rules after /clear or a new agent session.
+                let h = hub.clone();
+                if let Ok(again) = tokio::task::spawn_blocking(move || h.rails.due()).await {
+                    for (tmux, text) in again {
+                        crate::comms::queue(&tmux, &text);
+                    }
+                }
+                let due = hub.schedule.due();
+                if due.is_empty() {
+                    continue;
+                }
+                for s in due {
+                    fire(&hub, &events, s).await;
+                }
+                let _ = events.send(ServerMsg::Schedules(hub.schedule.list()));
+            }
+        });
+    }
+    {
+        // v33 beam: announce changes in ~/beam.
+        let events = events.clone();
+        tokio::spawn(async move {
+            let mut last = None;
+            loop {
+                if let Ok((dir, files)) = tokio::task::spawn_blocking(knife::beam_list).await {
+                    let sig: Vec<(String, u64, u64)> = files.iter().map(|f| (f.name.clone(), f.size, f.mtime)).collect();
+                    if last.as_ref().is_some_and(|l| *l != sig) {
+                        let _ = events.send(ServerMsg::Beam { dir, files });
+                    }
+                    last = Some(sig);
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
     }
     {
         // Runs that hit a usage limit continue on the next logged-in account.
@@ -452,6 +502,7 @@ where
     let mut file_watch: Option<tokio::task::JoinHandle<()>> = None;
     // v9 Exec: id -> process group, so ExecKill can stop it.
     let execs: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
+    let hub_fwd = hub.clone();
     let event_fwd = tokio::spawn(async move {
         loop {
             let m = match ev.recv().await {
@@ -475,6 +526,20 @@ where
                 continue;
             }
             if matches!(m, ServerMsg::RunMoved { .. }) && ver_fwd.load(Ordering::Relaxed) < 11 {
+                continue;
+            }
+            if matches!(
+                m,
+                ServerMsg::Ext { .. }
+                    | ServerMsg::TaskExtras(_)
+                    | ServerMsg::Beam { .. }
+                    | ServerMsg::Card(_)
+                    | ServerMsg::CardAnswered { .. }
+                    | ServerMsg::Schedules(_)
+                    | ServerMsg::Rails(_)
+                    | ServerMsg::Heard { .. }
+            ) && ver_fwd.load(Ordering::Relaxed) < 33
+            {
                 continue;
             }
             // v32 Show: older clients that know Jupyter (v15+) open the same page through it.
@@ -518,8 +583,15 @@ where
                 }
                 m => m,
             };
+            let tasks_sent = matches!(m, ServerMsg::Tasks(_));
             if etx.send(m).await.is_err() {
                 break;
+            }
+            if tasks_sent && ver_fwd.load(Ordering::Relaxed) >= 33 {
+                let x = hub_fwd.prompts.extras(&hub_fwd.tasks.snapshot(), &hub_fwd.runs.list());
+                if etx.send(ServerMsg::TaskExtras(x)).await.is_err() {
+                    break;
+                }
             }
         }
     });
@@ -559,6 +631,13 @@ where
                     }
                     tx.send(ServerMsg::Runs(hub.runs.list())).await?;
                     tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
+                    if version >= 33 {
+                        tx.send(ServerMsg::TaskExtras(hub.prompts.extras(&hub.tasks.snapshot(), &hub.runs.list()))).await?;
+                        for c in hub.cards.open() {
+                            tx.send(ServerMsg::Card(c)).await?;
+                        }
+                        tx.send(ServerMsg::Rails(hub.rails.list())).await?;
+                    }
                     if version >= 6 {
                         let t = hub.world.tmux.lock().clone();
                         let t = if t.is_empty() {
@@ -743,43 +822,20 @@ where
                     title,
                     prompt,
                     kind,
-                } => {
-                    let h = hub.clone();
-                    let t2 = title.clone();
-                    match tokio::task::spawn_blocking(move || h.tasks.create(&repo, &t2)).await? {
-                        Ok(t) => match hub.runs.start(
-                            kind,
-                            Role::Lead,
-                            t.worktree.clone(),
-                            prompt,
-                            Some(t.id),
-                            None,
-                            events.clone(),
-                        ) {
-                            Ok(run) => {
-                                let id = run.id();
-                                hub.tasks.attach_run(t.id, id);
-                                let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
-                                open.lock().insert(id);
-                                tx.send(ServerMsg::Transcript {
-                                    run: id,
-                                    start: 0,
-                                    blocks: run.transcript(0),
-                                })
-                                .await?;
-                                tx.send(ServerMsg::RunStarted { run: id }).await?;
-                            }
-                            Err(e) => {
-                                tx.send(ServerMsg::Error(format!("start lead: {e:#}")))
-                                    .await?
-                            }
-                        },
-                        Err(e) => {
-                            tx.send(ServerMsg::Error(format!("new task: {e:#}")))
-                                .await?
-                        }
+                } => match new_task(&hub, &events, repo, title, prompt, kind).await {
+                    Ok(run) => {
+                        let id = run.id();
+                        open.lock().insert(id);
+                        tx.send(ServerMsg::Transcript {
+                            run: id,
+                            start: 0,
+                            blocks: run.transcript(0),
+                        })
+                        .await?;
+                        tx.send(ServerMsg::RunStarted { run: id }).await?;
                     }
-                }
+                    Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
+                },
                 ClientMsg::GetDiff { task } => {
                     let h = hub.clone();
                     match tokio::task::spawn_blocking(move || h.tasks.diff(task)).await? {
@@ -1425,6 +1481,82 @@ where
                         Err(e) => tx.send(ServerMsg::Error(format!("state: {e:#}"))).await?,
                     }
                 }
+                ClientMsg::ExtList => {
+                    let exts = tokio::task::spawn_blocking(knife::ext_list).await?;
+                    tx.send(ServerMsg::Ext { exts }).await?;
+                }
+                ClientMsg::CheckpointBranch { id, name } => {
+                    let r = tokio::task::spawn_blocking(move || checkpoints::branch(id, &name)).await?;
+                    tx.send(match r {
+                        Ok(msg) => ServerMsg::CheckpointDone { ok: true, msg },
+                        Err(e) => ServerMsg::CheckpointDone { ok: false, msg: format!("{e:#}") },
+                    })
+                    .await?;
+                }
+                ClientMsg::BeamList => {
+                    let (dir, files) = tokio::task::spawn_blocking(knife::beam_list).await?;
+                    tx.send(ServerMsg::Beam { dir, files }).await?;
+                }
+                ClientMsg::PostCard(mut c) => {
+                    // A diff card with no files: the server reads `git diff HEAD` of its dir.
+                    if let bramble_proto::CardBody::Diff { dir, files, .. } = &mut c.body {
+                        if files.is_empty() {
+                            let d = dir.clone();
+                            let got = tokio::task::spawn_blocking(move || {
+                                tasks::git(std::path::Path::new(&d), &["diff", "HEAD", "--no-color", "--no-ext-diff"])
+                            })
+                            .await?;
+                            match got {
+                                Ok(text) if text.len() <= 2 << 20 => *files = tasks::parse_diff(&text),
+                                Ok(_) => {
+                                    tx.send(ServerMsg::Error("card: diff over 2 MiB".into())).await?;
+                                    continue;
+                                }
+                                Err(e) => {
+                                    tx.send(ServerMsg::Error(format!("card: {e:#}"))).await?;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    let c = hub.cards.post(c);
+                    let _ = events.send(ServerMsg::Card(c.clone()));
+                    let _ = events.send(ServerMsg::Notify {
+                        title: format!("{} asks", c.from),
+                        body: c.title.clone(),
+                        tmux: None,
+                    });
+                }
+                ClientMsg::CardAnswer { id, answer } => match hub.cards.answer(id) {
+                    Ok(_) => {
+                        let _ = events.send(ServerMsg::CardAnswered { id, answer, by: device.clone() });
+                    }
+                    Err(e) => tx.send(ServerMsg::Error(format!("card: {e:#}"))).await?,
+                },
+                ClientMsg::Schedule { at, job } => match hub.schedule.add(at, job, &device) {
+                    Ok(_) => {
+                        let _ = events.send(ServerMsg::Schedules(hub.schedule.list()));
+                    }
+                    Err(e) => tx.send(ServerMsg::Error(format!("schedule: {e:#}"))).await?,
+                },
+                ClientMsg::Unschedule { id } => match hub.schedule.remove(id) {
+                    Ok(_) => {
+                        let _ = events.send(ServerMsg::Schedules(hub.schedule.list()));
+                    }
+                    Err(e) => tx.send(ServerMsg::Error(format!("schedule: {e:#}"))).await?,
+                },
+                ClientMsg::ListSchedules => tx.send(ServerMsg::Schedules(hub.schedule.list())).await?,
+                ClientMsg::SetRails { tmux, rules } => {
+                    if tmux.trim().is_empty() {
+                        tx.send(ServerMsg::Error("rails: no tmux session".into())).await?;
+                        continue;
+                    }
+                    if let Some(text) = hub.rails.set(&tmux, rules) {
+                        // from "bramble": plain text, delivered once the agent is idle
+                        crate::comms::queue(&tmux, &text);
+                    }
+                    let _ = events.send(ServerMsg::Rails(hub.rails.list()));
+                }
                 ClientMsg::Show { path } => match tokio::task::spawn_blocking(move || artifacts::url_for(&path)).await? {
                     Ok((url, title)) => {
                         let _ = events.send(ServerMsg::Show { port: 8421, url, title });
@@ -1981,4 +2113,63 @@ async fn new_team(
 
 fn now_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Make the task's worktree and start its lead (NewTask and the scheduler).
+async fn new_task(
+    hub: &Arc<Hub>,
+    events: &broadcast::Sender<ServerMsg>,
+    repo: String,
+    title: String,
+    prompt: String,
+    kind: AgentKind,
+) -> Result<Arc<agents::Run>> {
+    let h = hub.clone();
+    let t = tokio::task::spawn_blocking(move || h.tasks.create(&repo, &title))
+        .await?
+        .context("new task")?;
+    hub.prompts.set(t.id, &prompt);
+    let run = hub
+        .runs
+        .start(kind, Role::Lead, t.worktree.clone(), prompt, Some(t.id), None, events.clone())
+        .context("start lead")?;
+    hub.tasks.attach_run(t.id, run.id());
+    let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+    Ok(run)
+}
+
+/// v33: run one due scheduled job.
+async fn fire(hub: &Arc<Hub>, events: &broadcast::Sender<ServerMsg>, s: bramble_proto::Scheduled) {
+    use bramble_proto::Job;
+    let what = match s.job {
+        Job::Task { repo, title, prompt, kind } => {
+            let label = format!("task \"{title}\"");
+            match new_task(hub, events, repo, title, prompt, kind).await {
+                Ok(run) => Ok(format!("{label} started (run {})", run.id())),
+                Err(e) => Err(format!("{label}: {e:#}")),
+            }
+        }
+        Job::Tell { tmux, text } => {
+            let live = hub.world.tmux.lock().clone();
+            let n = tmux.clone();
+            match tokio::task::spawn_blocking(move || comms::send(&n, &text, "scheduler", &live)).await {
+                Ok(Ok(m)) => {
+                    let _ = events.send(ServerMsg::TeamMsg(m));
+                    Ok(format!("told {tmux}"))
+                }
+                Ok(Err(e)) => Err(format!("tell {tmux}: {e:#}")),
+                Err(e) => Err(format!("tell {tmux}: {e}")),
+            }
+        }
+        Job::Run { cwd, cmd } => match knife::spawn_run(&cwd, &cmd) {
+            Ok(pid) => Ok(format!("ran `{cmd}` in {cwd} (pid {pid})")),
+            Err(e) => Err(format!("run `{cmd}`: {e:#}")),
+        },
+    };
+    let (title, body) = match &what {
+        Ok(b) => ("scheduled job ran".to_string(), b.clone()),
+        Err(b) => ("scheduled job failed".to_string(), b.clone()),
+    };
+    knife::log(&format!("#{} {}: {}", s.id, if what.is_ok() { "ok" } else { "FAILED" }, body));
+    let _ = events.send(ServerMsg::Notify { title, body, tmux: None });
 }
