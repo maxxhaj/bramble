@@ -9,3 +9,8 @@
 //! `lsp` framing and the JNI dispatch.
 
 pub mod lsp;
+
+pub mod intent;
+pub mod paths;
+pub mod plan;
+pub mod schedule;

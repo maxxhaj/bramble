@@ -9,6 +9,7 @@ name = "brambler"
 path = "src/main.rs"
 
 [dependencies]
+bramble-logic.workspace = true
 bramble-proto.workspace = true
 anyhow.workspace = true
 tokio.workspace = true

@@ -1044,6 +1044,7 @@ name = "brambler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bramble-logic",
  "bramble-proto",
  "futures",
  "gpui-kit",

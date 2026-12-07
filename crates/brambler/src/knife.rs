@@ -27,10 +27,8 @@ pub struct Knife {
     pub extras: HashMap<TaskId, TaskExtra>,
 }
 
-/// The answer a plan card sends back: one line per step.
-pub fn plan_answer(items: &[(char, String)]) -> String {
-    items.iter().map(|(m, t)| format!("[{m}] {t}")).collect::<Vec<_>>().join("\n")
-}
+pub use bramble_logic::plan::plan_answer;
+pub use bramble_logic::schedule::next_at;
 
 pub fn plan_items(items: &[PlanItem]) -> Vec<(char, String)> {
     items.iter().map(|i| (if i.state == "completed" { 'x' } else { ' ' }, i.text.clone())).collect()
@@ -52,17 +50,6 @@ pub fn size(b: u64) -> String {
         b if b >= 1 << 10 => format!("{} KB", b >> 10),
         b => format!("{b} B"),
     }
-}
-
-/// When "at 07:30" next happens, in unix seconds (local clock; tomorrow if it has passed).
-pub fn next_at(now: i64, tz: i64, h: u32, m: u32) -> i64 {
-    let local = now + tz;
-    let day = local - local.rem_euclid(86400);
-    let mut t = day + h as i64 * 3600 + m as i64 * 60;
-    if t <= local + 30 {
-        t += 86400;
-    }
-    t - tz
 }
 
 impl Brambler {
@@ -397,25 +384,5 @@ impl Brambler {
         if !self.kn.cards.is_empty() && self.mode == crate::sys::Mode::Work {
             self.view = View::Board;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{next_at, plan_answer};
-
-    #[test]
-    fn a_plan_comes_back_as_lines() {
-        assert_eq!(plan_answer(&[('x', "a".into()), (' ', "b".into()), ('-', "c".into())]), "[x] a\n[ ] b\n[-] c");
-    }
-
-    #[test]
-    fn at_picks_the_next_time_it_is_that_o_clock() {
-        // 2026-12-08 00:30 UTC+5:30 is 2026-12-07 19:00 UTC
-        let tz = 19800;
-        let now = 1_796_670_000; // arbitrary instant
-        let t = next_at(now, tz, 7, 30);
-        assert!(t > now && t - now <= 86400 + 60);
-        assert_eq!((t + tz) % 86400, 7 * 3600 + 30 * 60);
     }
 }

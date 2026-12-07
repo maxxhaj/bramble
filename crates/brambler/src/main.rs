@@ -19,7 +19,6 @@ mod client;
 mod demo;
 mod den;
 mod home;
-mod intent;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
 mod logo;
@@ -1213,13 +1212,13 @@ impl Brambler {
                     }
                     return true;
                 }
-                match intent::parse(&text, &names) {
+                match bramble_logic::intent::parse(&text, &names) {
                     Err(e) => {
                         self.say(true, e);
                         return false;
                     }
-                    Ok(intent::Intent::Run(cmd)) => self.run_command(cmd),
-                    Ok(intent::Intent::Later { h, m, text }) => match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
+                    Ok(bramble_logic::intent::Intent::Run(cmd)) => self.run_command(cmd),
+                    Ok(bramble_logic::intent::Intent::Later { h, m, text }) => match self.repos.get(self.repo_pick).map(|r| r.path.clone()) {
                         Some(repo) => {
                             let at = knife::next_at(activity::now_s(), den::tz_offset(), h, m);
                             let title: String = text.lines().next().unwrap_or("").chars().take(70).collect();
@@ -1231,20 +1230,20 @@ impl Brambler {
                             return false;
                         }
                     },
-                    Ok(intent::Intent::Tell { to, text }) => {
+                    Ok(bramble_logic::intent::Intent::Tell { to, text }) => {
                         self.send(ClientMsg::TmuxPrompt { name: to.clone(), text, from: None });
                         self.say(false, format!("told {to}"));
                     }
-                    Ok(intent::Intent::All(text)) => {
+                    Ok(bramble_logic::intent::Intent::All(text)) => {
                         for n in &names {
                             self.send(ClientMsg::TmuxPrompt { name: n.clone(), text: text.clone(), from: None });
                         }
                         self.say(false, format!("told {} agents", names.len()));
                     }
-                    Ok(i @ (intent::Intent::Hunt(_) | intent::Intent::Race { .. })) => {
+                    Ok(i @ (bramble_logic::intent::Intent::Hunt(_) | bramble_logic::intent::Intent::Race { .. })) => {
                         let (n, prompt) = match i {
-                            intent::Intent::Race { n, text } => (n, text),
-                            intent::Intent::Hunt(text) => (1, text),
+                            bramble_logic::intent::Intent::Race { n, text } => (n, text),
+                            bramble_logic::intent::Intent::Hunt(text) => (1, text),
                             _ => unreachable!(),
                         };
                         // A task, never a bare run: each agent works in its own worktree and branch,
