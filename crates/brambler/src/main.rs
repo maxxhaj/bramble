@@ -1040,6 +1040,12 @@ impl Brambler {
                 ServerMsg::File { path, data, size, mtime, truncated } => {
                     let binary = data.iter().take(8000).any(|b| *b == 0);
                     let text = String::from_utf8_lossy(&data).into_owned();
+                    if !self.sys.tabs.contains(&path) {
+                        self.sys.tabs.push(path.clone());
+                        if self.sys.tabs.len() > 12 {
+                            self.sys.tabs.remove(0);
+                        }
+                    }
                     self.sys.file = Some(sys::OpenFile { path, text, size, mtime, truncated, binary });
                 }
                 ServerMsg::Chunk { path, offset, data, size, eof } => self.on_chunk(path, offset, data, size, eof),
