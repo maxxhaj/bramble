@@ -198,8 +198,6 @@ struct Brambler {
     /// VM port -> (local forwarder process, local port).
     tunnels: HashMap<u16, (transport::Forward, u16)>,
     art_next: Option<std::time::Instant>,
-    /// The project picked on the Den map.
-    den_sel: Option<usize>,
     welcome: Option<welcome::Welcome>,
     welcome_due: bool,
     notice_at: std::time::Instant,
@@ -273,7 +271,7 @@ impl Brambler {
                 InputEvent::Change => this.draft = st.read(cx).value().to_string(),
                 InputEvent::PressEnter { shift: false, .. } => {
                     this.draft = st.read(cx).value().to_string();
-                    if this.submit() {
+                    if this.submit(cx) {
                         st.update(cx, |s, cx| s.set_value("", window, cx));
                         this.draft.clear();
                     }
@@ -486,7 +484,6 @@ impl Brambler {
             run_title: String::new(),
             tunnels: HashMap::new(),
             art_next: None,
-            den_sel: None,
             welcome: None,
             welcome_due: !demo && (welcome::first_run() || std::env::args().any(|a| a == "--welcome")),
             notice_at: std::time::Instant::now(),
@@ -1105,7 +1102,7 @@ impl Brambler {
     }
 
     /// Send what's in the composer. True when it was consumed (clear the box).
-    fn submit(&mut self) -> bool {
+    fn submit(&mut self, cx: &mut Context<Self>) -> bool {
         let text = self.draft.trim().to_string();
         if text.is_empty() {
             // empty Enter on a waiting question answers it with the highlighted option
@@ -1127,6 +1124,21 @@ impl Brambler {
             }
             View::Board => {
                 let names: Vec<String> = self.tmux.iter().filter(|t| t.agent.is_some()).map(|t| t.name.clone()).collect();
+                if text.starts_with(';') {
+                    let (hits, rest) = ext::by_trigger(self.ext_items(), &text);
+                    match hits.first().cloned() {
+                        Some(it) if it.needs_input() && rest.is_empty() => {
+                            self.say(true, format!("{}: say what it is about, e.g. ;{} src/lib.rs", it.title, it.trigger));
+                            return false;
+                        }
+                        Some(it) => self.ext_run(&it, &rest, cx),
+                        None => {
+                            self.say(true, "No recipe with that trigger. cmd+K > Your library lists them.".into());
+                            return false;
+                        }
+                    }
+                    return true;
+                }
                 match intent::parse(&text, &names) {
                     Err(e) => {
                         self.say(true, e);

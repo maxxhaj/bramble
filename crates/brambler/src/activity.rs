@@ -198,6 +198,10 @@ impl Brambler {
     /// A banner for the newest agent that needs you, with its menu options as buttons.
     /// The floating card, on every screen but the Den home (which shows it inline).
     pub(crate) fn ask_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Home shows the card itself
+        if self.mode == crate::sys::Mode::Work && self.view == crate::View::Board {
+            return None;
+        }
         self.ask_card(cx, false)
     }
 
