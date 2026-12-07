@@ -31,7 +31,7 @@ pub fn first_run() -> bool {
     !marker().exists()
 }
 
-const LINES: [&str; 4] = ["Hello, hunter.", "Your laptop is glass. Everything real runs on the VM.", "Agents hunt while you sleep. You wake up to the story.", "Nothing here is a chat window."];
+const LINES: [&str; 4] = ["Hello.", "Your laptop is glass. Everything real runs on the VM.", "Agents work while you sleep. You wake up to what they did.", "Nothing here is a chat window."];
 
 /// Paint the wolf at `t` seconds: every piece starts somewhere else, spinning, and lands in turn.
 fn paint_wolf(b: Bounds<Pixels>, t: f32, window: &mut Window) {
@@ -145,7 +145,7 @@ impl Brambler {
                 if let Some(w) = this.welcome.as_mut() {
                     w.done[1] = true;
                 }
-                crate::tools::notify_mac("Hello, hunter", "That is how I will tell you an agent needs you.");
+                crate::tools::notify_mac("Hello", "That is how I will tell you an agent needs you.");
                 cx.notify();
             })))
             .child(card(2, "Build your library", "Recipes and one-tap nudges that are yours. Race three agents on one bug.", "open my library", w.done[2]).on_click(cx.listener(|this, _, _, cx| {
@@ -153,7 +153,7 @@ impl Brambler {
                 this.ext_open = true;
                 cx.notify();
             })));
-        let go = div().mt(px(6.)).opacity(show).child(keycap("wl-go", "start hunting".into(), Some("enter".into()), true, false).on_click(cx.listener(|this, _, _, cx| {
+        let go = div().mt(px(6.)).opacity(show).child(keycap("wl-go", "get started".into(), Some("enter".into()), true, false).on_click(cx.listener(|this, _, _, cx| {
             this.close_welcome();
             cx.notify();
         })));

@@ -13,7 +13,7 @@ use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FAINT, FG, LINE, MUTED, PANEL
 use crate::{Brambler, View};
 
 /// The rooms bar on the left (Den, Pack, Hunts, Land, Beam).
-pub const RAIL: f32 = 104.0;
+pub const RAIL: f32 = 132.0;
 const ASH: u32 = 0x0b0b0b;
 const RING: f32 = 104.0;
 const SLOT: f32 = 58.0;
@@ -234,15 +234,16 @@ impl Brambler {
         let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
         let home_on = self.mode == Mode::Work && self.view == View::Board;
         let live_on = self.mode == Mode::Work && !home_on;
-        let room = |id: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
+        let room = |id: &'static str, ic: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
             div()
                 .id(id)
                 .relative()
-                .w(px(84.))
-                .h(px(34.))
+                .w(px(112.))
+                .h(px(36.))
                 .flex()
                 .items_center()
-                .px(px(14.))
+                .gap(px(10.))
+                .px(px(12.))
                 .cursor_pointer()
                 .rounded_full()
                 .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
@@ -250,12 +251,13 @@ impl Brambler {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .text_size(px(14.))
                 .text_color(rgb(if on { FG } else { MUTED }))
+                .child(crate::view::icon(ic, 16., if on { ACCENT } else { MUTED }))
                 .child(name)
         };
         let tool = |id: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
             div()
                 .id(id)
-                .w(px(84.))
+                .w(px(112.))
                 .h(px(26.))
                 .px(px(14.))
                 .flex()
@@ -331,23 +333,23 @@ impl Brambler {
             .font_family(UI)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().mb(px(14.)).child(wolf))
-            .child(room("r-home", "Den", home_on).on_click(cx.listener(|this, _, _, cx| {
+            .child(room("r-home", "home", "Home", home_on).on_click(cx.listener(|this, _, _, cx| {
                 this.set_mode(Mode::Work);
                 this.view = View::Board;
                 this.want_focus = Some(false);
                 cx.notify();
             })))
             .child(
-                room("r-live", "Pack", live_on)
+                room("r-live", "bot", "Agents", live_on)
                     .children((need > 0).then(|| div().absolute().top(px(9.)).right(px(10.)).size(px(8.)).rounded_full().bg(rgb(RED)).with_animation("need-pulse", Animation::new(std::time::Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.0)), |el, d| el.opacity(d))))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_live();
                         cx.notify();
                     })),
             )
-            .child(room("r-git", "Hunts", self.mode == Mode::Git).on_click(cx.listener(go(Mode::Git))))
-            .child(room("r-web", "Land", self.mode == Mode::Web).on_click(cx.listener(go(Mode::Web))))
-            .child(room("r-files", "Beam", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
+            .child(room("r-git", "source-control", "Tasks", self.mode == Mode::Git).on_click(cx.listener(go(Mode::Git))))
+            .child(room("r-web", "globe", "Preview", self.mode == Mode::Web).on_click(cx.listener(go(Mode::Web))))
+            .child(room("r-files", "files", "Files", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
             .child(div().w(px(60.)).h(px(1.)).my(px(10.)).bg(rgb(LINE)))
             .child(tool("r-client", "client", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
             .child(tool("r-procs", "processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))

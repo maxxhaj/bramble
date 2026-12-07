@@ -54,6 +54,8 @@ pub enum Ask {
     PasteDir,
     /// Making the folder for dropped files; they wait in `drop_wait`.
     DropDir,
+    /// The plain text of an agent's pane, for the chat view.
+    Chat(String),
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -88,6 +90,9 @@ impl Brambler {
     pub(crate) fn pane_rects(&self) -> Vec<(SessionId, f32, f32, f32, f32)> {
         let (x, y, w, h) = (crate::radial::RAIL + self.side_w(), TOPBAR, self.win_w - self.side_w() - self.team_w(), self.win_h - TOPBAR);
         // an agent on its own gets the session page: room for a title, the moment card and the scrubber
+        if self.session_page().is_some() && self.chat_mode {
+            return vec![];
+        }
         if let Some((id, _)) = self.session_page() {
             let right = if self.has_moment_panel() { crate::moment::PANEL_W + crate::moment::PAD } else { 0.0 };
             let (pad, top, bottom) = (crate::moment::PAD, crate::moment::TITLE_H, crate::moment::SCRUB_H);
@@ -158,6 +163,11 @@ impl Brambler {
 
     pub(crate) fn tmux_name(&self, id: SessionId) -> Option<String> {
         self.tmux_att.iter().find(|(_, v)| **v == id).map(|(n, _)| n.clone())
+    }
+
+    pub(crate) fn ask_pane_text(&mut self, name: String) {
+        let t = quote(&format!("={name}:"));
+        self.ask_vm(Ask::Chat(name), format!("tmux capture-pane -p -J -t {t} -S -2500"));
     }
 
     fn ask_vm(&mut self, ask: Ask, script: String) {
@@ -309,6 +319,14 @@ impl Brambler {
             Ask::Acted(what) => self.on_acted(what, &text),
             Ask::PasteDir => self.finish_paste(id, body.unwrap_or("").trim()),
             Ask::DropDir => self.finish_drop(id, body.unwrap_or("").trim()),
+            Ask::Chat(name) => {
+                if let Some(c) = self.chats.get_mut(&name) {
+                    c.inflight = false;
+                }
+                if let Some(b) = body {
+                    self.on_chat_text(name, b);
+                }
+            }
             Ask::Info(pane) => {
                 let Some(body) = body else { return };
                 let mut f = body.split_whitespace();

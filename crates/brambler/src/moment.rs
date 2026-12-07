@@ -1,4 +1,4 @@
-//! The session page: when one agent fills the Pack room, it is not a bare terminal. A title and one line about
+//! The session page: when one agent fills the Agents screen, it is not a bare terminal. A title and one line about
 //! it, the terminal in a card, the moment you are looking at as a paper card (what was asked, what changed,
 //! rewind to it), and one scrubber of every checkpoint under it.
 
@@ -61,9 +61,13 @@ impl Brambler {
     /// Say something to the agent on the session page.
     pub(crate) fn steer_say(&mut self, text: String) -> bool {
         let Some((_, name)) = self.session_page() else {
-            self.say(true, "Open an agent in Pack first.".into());
+            self.say(true, "Open an agent first.".into());
             return false;
         };
+        self.chats.entry(name.clone()).or_default().pending.push(text.clone());
+        if let Some(c) = self.chats.get_mut(&name) {
+            c.at = None;
+        }
         self.send(ClientMsg::TmuxPrompt { name: name.clone(), text, from: None });
         self.say(false, format!("told {name}"));
         true
@@ -114,6 +118,43 @@ impl Brambler {
             self.cp_asked.insert(name.clone(), Instant::now());
             self.send(ClientMsg::ListCheckpoints { tmux: name });
         }
+    }
+
+    fn mode_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let seg = |id: &'static str, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .bg(alpha(ACCENT, if on { 0.2 } else { 0.0 }))
+                .text_color(rgb(if on { FG } else { MUTED }))
+                .child(label)
+        };
+        div()
+            .flex()
+            .p(px(2.))
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(LINE))
+            .child(seg("mt-chat", "Chat", self.chat_mode).on_click(cx.listener(|this, _, _, cx| {
+                this.chat_mode = true;
+                this.chat_for = None;
+                cx.notify();
+            })))
+            .child(seg("mt-term", "Terminal", !self.chat_mode).on_click(cx.listener(|this, _, window, cx| {
+                this.chat_mode = false;
+                if let Some((id, _)) = this.session_page() {
+                    this.view = View::Term(id);
+                }
+                window.focus(&this.focus, cx);
+                cx.notify();
+            })))
+            .into_any_element()
     }
 
     fn panel_tabs(&self, _h: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -216,9 +257,7 @@ impl Brambler {
             .border_1()
             .border_color(rgb(LINE))
             .font_family(UI)
-            .child(div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(MUTED)).child("Type in the terminal as always. This panel is the fast way: say it from here, tap a move, set a rule once."))
-            .child(label("SAY IT (SAME AS TYPING IN THE TERMINAL)"))
-            .child(div().h(px(40.)).px(px(12.)).flex().items_center().rounded(px(12.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(15.)).text_color(rgb(FG)).child(gpui_kit::component::input::Input::new(&self.steer).appearance(false)))
+            .child(div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(MUTED)).child("Faster than typing: tap a move, set a rule once, or hand the work to another agent."))
             .child(label("MOVES, ONE TAP (YOUR LIBRARY)"))
             .child(moves)
             .child(label("RAILS: SET ONCE, THE AGENT KEEPS THEM"))
@@ -236,8 +275,8 @@ impl Brambler {
         let sel = self.cp_sel.and_then(|id| cps.iter().find(|c| c.id == id)).or_else(|| cps.last());
         let (dot, state) = match t.status {
             AgentStatus::NeedsYou => (RED, "needs you"),
-            AgentStatus::Working => (AMBER, "hunting"),
-            _ => (GREEN, "resting"),
+            AgentStatus::Working => (AMBER, "working"),
+            _ => (GREEN, "idle"),
         };
         let kind = match t.agent {
             Some(AgentKind::Agy) => "agy",
@@ -302,12 +341,18 @@ impl Brambler {
                     .items_center()
                     .gap(px(14.))
                     .child(nudges)
+                    .child(self.mode_toggle(cx))
                     .child(div().flex().items_center().gap(px(7.)).text_size(px(13.)).text_color(rgb(dot)).child(div().size(px(8.)).rounded_full().bg(rgb(dot))).child(state)),
             )
             .into_any_element();
 
-        // ── the right column: the moment (paper) or Steer
         let mut out = vec![title];
+        if self.chat_mode {
+            let right = if self.has_moment_panel() { PANEL_W + PAD * 2.0 } else { PAD };
+            let (cw, ch) = (w - PAD - right, h - TITLE_H - SCRUB_H - 14.0);
+            out.push(div().absolute().left(px(PAD)).top(px(TITLE_H)).child(self.chat_view(name, cw, ch, cx)).into_any_element());
+        }
+        // ── the right column: the moment (paper) or Steer
         if self.has_moment_panel() {
             out.push(self.panel_tabs(h, cx));
         }

@@ -10,6 +10,7 @@ mod brand;
 mod cc;
 mod cod;
 mod ext;
+mod chat;
 mod moment;
 mod race;
 mod control;
@@ -204,6 +205,12 @@ struct Brambler {
     /// Steer: the say-it box on the session page, the panel tab, and the standing rails set per agent
     steer: Entity<gpui_kit::component::input::InputState>,
     steer_tab: bool,
+    /// Agent session shown as a chat (true) or as the raw terminal; what each chat looks like; which tool groups are open
+    chat_mode: bool,
+    chats: HashMap<String, chat::Chat>,
+    chat_open: std::collections::HashSet<String>,
+    chat_scroll: ScrollHandle,
+    chat_for: Option<SessionId>,
     rails: std::collections::HashMap<String, Vec<bool>>,
     run_out: Vec<bramble_proto::Row>,
     running: Option<u32>,
@@ -510,6 +517,11 @@ impl Brambler {
             runner,
             steer,
             steer_tab: false,
+            chat_mode: true,
+            chats: HashMap::new(),
+            chat_open: std::collections::HashSet::new(),
+            chat_scroll: ScrollHandle::new(),
+            chat_for: None,
             rails: std::collections::HashMap::new(),
             run_out: Vec::new(),
             running: None,
@@ -1604,6 +1616,14 @@ impl Render for Brambler {
         }
         if matches!(self.view, View::Term(_)) {
             self.fit_panes(window);
+        }
+        match self.session_page() {
+            Some((id, _)) if self.chat_mode && self.chat_for != Some(id) => {
+                self.chat_for = Some(id);
+                self.steer.update(cx, |s, cx| s.focus(window, cx));
+            }
+            None => self.chat_for = None,
+            _ => {}
         }
         let screen = (self.mode, self.mode == sys::Mode::Work && self.view == View::Board);
         if screen != self.last_screen {

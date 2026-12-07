@@ -324,16 +324,16 @@ impl Brambler {
     fn topbar(&self, cx: &mut Context<Self>) -> Div {
         let (dot, line) = self.conn_line();
         let place = match (self.mode, self.view) {
-            (Mode::Work, View::Board) => "den",
-            (Mode::Work, _) => "pack",
-            (Mode::Git, _) => "hunts",
-            (Mode::Web, _) => "land",
+            (Mode::Work, View::Board) => "home",
+            (Mode::Work, _) => "agents",
+            (Mode::Git, _) => "tasks",
+            (Mode::Web, _) => "preview",
             (Mode::Logs, _) => "logs",
             (Mode::Client, _) => "client",
             (Mode::Prs, _) => "pull requests",
             (Mode::Procs, _) => "processes",
             (Mode::Units, _) => "services",
-            (Mode::Files, _) => "beam",
+            (Mode::Files, _) => "files",
         };
         let vit = self.machine.as_ref().filter(|_| self.win_w > 900.0).map(|m| format!("cpu {:.0}%   ram {:.0}%   load {:.2}", m.cpu * 100.0, m.mem_used as f32 / m.mem_total.max(1) as f32 * 100.0, m.load1));
         let link = match &self.conn {

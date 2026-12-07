@@ -85,6 +85,8 @@ pub fn codicon_for(name: &str) -> Option<&'static str> {
         "arrow-up" => "arrow-up",
         "asterisk" => "sparkle",
         "bell" => "bell",
+        "home" => "home",
+        "source-control" => "source-control",
         "bot" => "robot",
         "braces" => "json",
         "chart-line" => "graph-line",
