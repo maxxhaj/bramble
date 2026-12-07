@@ -40,6 +40,23 @@ pub fn leanest(v: &[&TaskInfo]) -> Option<TaskId> {
 }
 
 impl Brambler {
+    /// After a merge was asked for: when the winner shows as merged, drop the rest; if it did not merge, drop nothing.
+    pub(crate) fn race_settle(&mut self) {
+        let Some((win, losers)) = self.race_keep.clone() else { return };
+        match self.tasks.iter().find(|t| t.id == win).map(|t| t.state) {
+            Some(TaskState::Merged) | None => {
+                self.race_keep = None;
+                for l in losers {
+                    self.send(ClientMsg::TaskAction { task: l, action: TaskAction::Discard });
+                }
+                self.say(false, "kept the winner, dropped the rest".into());
+            }
+            Some(TaskState::Discarded) => self.race_keep = None,
+            // still Review or Working: wait for the next task list; a failed merge leaves everything untouched
+            Some(_) => {}
+        }
+    }
+
     pub(crate) fn open_races(&self) -> usize {
         groups(&self.tasks).len()
     }
@@ -115,11 +132,10 @@ impl Brambler {
                                     let hot = self.git.armed.as_deref() == Some(key.as_str());
                                     keycap(ElementId::Name(key.clone().into()), if hot { "click again: keep".into() } else { "keep this one".into() }, None, true, hot).on_click(cx.listener(move |this, _, _, cx| {
                                         if this.confirmed(&key2) {
+                                            // merge first; the others are dropped only once the merge has really landed
                                             this.send(ClientMsg::TaskAction { task: id, action: TaskAction::Merge });
-                                            for o in &others {
-                                                this.send(ClientMsg::TaskAction { task: *o, action: TaskAction::Discard });
-                                            }
-                                            this.say(false, "kept one, dropping the rest...".into());
+                                            this.race_keep = Some((id, others.clone()));
+                                            this.say(false, "merging the winner...".into());
                                         }
                                         cx.notify();
                                     }))

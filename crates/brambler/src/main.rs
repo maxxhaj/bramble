@@ -145,6 +145,8 @@ struct Brambler {
     exts: Vec<ext::Ext>,
     ext_open: bool,
     race_open: bool,
+    /// A race winner being merged, and the losers to drop once the merge has landed
+    race_keep: Option<(bramble_proto::TaskId, Vec<bramble_proto::TaskId>)>,
     /// What each agent did in the last 8 hours (Home cards), and the `ts` it was asked with
     den_since: Vec<bramble_proto::SinceItem>,
     den_since_ts: i64,
@@ -448,6 +450,7 @@ impl Brambler {
             exts: ext::load(),
             ext_open: false,
             race_open: false,
+            race_keep: None,
             den_since: Vec::new(),
             den_since_ts: -1,
             demo_tasks: Vec::new(),
@@ -831,7 +834,10 @@ impl Brambler {
                 ServerMsg::State { key, shared, data, .. } => self.on_state(key, shared, data),
                 ServerMsg::Frame(f) => self.screens.entry(f.session).or_default().apply(f),
                 ServerMsg::Exited { .. } => self.send(ClientMsg::ListSessions),
-                ServerMsg::Tasks(t) => self.tasks = t,
+                ServerMsg::Tasks(t) => {
+                    self.tasks = t;
+                    self.race_settle();
+                }
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
 

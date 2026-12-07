@@ -145,7 +145,9 @@ impl Brambler {
                 AgentStatus::Unknown => "ready",
             };
             let item = since.and_then(|v| v.iter().find(|s| s.tmux == a.name));
-            let note = item.map(|s| s.last_prompt.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| a.cwd.replace("/home/herd", "~"));
+            // a hunting agent shows what it just printed; the rest show what you last asked of them
+            let live_line = item.filter(|_| a.status == AgentStatus::Working).and_then(|s| s.last_lines.lines().rev().map(str::trim).find(|l| l.chars().any(|c| c.is_alphanumeric())).map(|l| l.chars().take(140).collect::<String>()));
+            let note = live_line.clone().or_else(|| item.map(|s| s.last_prompt.trim().to_string()).filter(|p| !p.is_empty())).unwrap_or_else(|| a.cwd.replace("/home/herd", "~"));
             let stats = item.map(|s| crate::home::story_line(s.turns, s.files, s.usd)).filter(|s| !s.is_empty());
             // a hunting agent breathes, one that needs you pulses faster
             let glow = match a.status {
@@ -153,6 +155,11 @@ impl Brambler {
                 AgentStatus::NeedsYou => 0.5 + 0.5 * (t * 5.0).sin().abs(),
                 _ => 1.0,
             };
+            let mut note_el = div().flex_1().min_h_0().overflow_hidden().text_size(px(13.)).line_height(px(18.)).text_color(rgb(MUTED));
+            if live_line.is_some() {
+                note_el = note_el.font_family(MONO).text_size(px(12.)).text_color(rgb(STEEL));
+            }
+            let note_el = note_el.child(note);
             pack = pack.child(
                 div()
                     .id(ElementId::Name(format!("den-a{i}").into()))
@@ -181,7 +188,7 @@ impl Brambler {
                             .child(div().flex_1().min_w_0().truncate().text_size(px(18.)).text_color(rgb(FG)).child(crate::side::pretty(a)))
                             .child(div().flex_none().text_size(px(12.)).text_color(rgb(c)).child(what)),
                     )
-                    .child(div().flex_1().min_h_0().overflow_hidden().text_size(px(13.)).line_height(px(18.)).text_color(rgb(MUTED)).child(note))
+                    .child(note_el)
                     .child(
                         div().flex_none().h(px(2.)).relative().rounded_full().bg(alpha(c, if a.status == AgentStatus::Working { 0.12 } else { 0.0 })).overflow_hidden().children((a.status == AgentStatus::Working).then(|| {
                             let x = (t * 0.45 + i as f32 * 0.21) % 1.3 - 0.3;
