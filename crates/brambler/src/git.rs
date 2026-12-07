@@ -59,7 +59,7 @@ impl Brambler {
     }
 
     /// True on the second click of the same action.
-    fn confirmed(&mut self, what: &str) -> bool {
+    pub(crate) fn confirmed(&mut self, what: &str) -> bool {
         if self.git.armed.as_deref() == Some(what) {
             self.git.armed = None;
             true

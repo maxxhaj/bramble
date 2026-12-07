@@ -45,6 +45,7 @@ pub enum Act {
     /// An extension's move, with what was typed after `;trigger`.
     Ext(crate::ext::Item, String),
     ExtLibrary,
+    Race,
     ExtNew,
     ExtInstall(String),
 }
@@ -134,6 +135,7 @@ impl Brambler {
             ("git-branch", "Pull requests".into(), "review, approve, merge".into(), Act::Prs),
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
+            ("git-compare", "The race".into(), "side by side: keep the best of N hunts".into(), Act::Race),
             ("library", "Your library".into(), "recipes, commands and tells you can run with ;trigger".into(), Act::ExtLibrary),
             ("folder-plus", "Make an extension".into(), "scaffold one you can edit".into(), Act::ExtNew),
         ];
@@ -250,6 +252,7 @@ impl Brambler {
             Act::SendClipboard => self.send_clipboard(cx),
             Act::Ext(it, input) => self.ext_run(&it, &input, cx),
             Act::ExtLibrary => self.ext_open = true,
+            Act::Race => self.race_open = true,
             Act::ExtNew => self.ext_scaffold(),
             Act::ExtInstall(url) => self.ext_install(url, cx),
         }

@@ -73,3 +73,27 @@ title = "Say it simpler"
 trigger = "simpler"
 about = "to the agent you are looking at"
 text = "That is more complicated than it needs to be. Find a simpler way and show me the diff."
+
+[[tell]]
+title = "Keep going"
+trigger = "go"
+about = "nudge a stalled agent"
+text = "Keep going. If you are blocked, say exactly what you need from me."
+
+[[tell]]
+title = "Show me the diff"
+trigger = "diff"
+about = "summarise what changed so far"
+text = "Show me what you have changed so far as a short summary, then the diff of the most important file."
+
+[[tell]]
+title = "Run the tests"
+trigger = "tests"
+about = "prove it works"
+text = "Run the tests now and tell me exactly what passed and what failed."
+
+[[tell]]
+title = "Commit it"
+trigger = "commit"
+about = "save the good state"
+text = "Commit what works with a clear message. Do not commit anything broken."

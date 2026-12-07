@@ -722,7 +722,39 @@ impl Brambler {
                         .children((!st.is_empty()).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st)))
                         // a plain PTY dies when brambled restarts; tmux sessions don't
                         .children(self.tmux_name(id).is_none().then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(RED, 0.18)).text_size(px(10.)).text_color(rgb(RED)).child("not persistent")))
-                        .children((queued > 0).then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(AMBER, 0.2)).text_size(px(10.)).text_color(rgb(AMBER)).child(format!("{queued} queued")))),
+                        .children((queued > 0).then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(AMBER, 0.2)).text_size(px(10.)).text_color(rgb(AMBER)).child(format!("{queued} queued"))))
+                        // your own one-tap nudges (extension tells), on the agent you are looking at
+                        .children((agent && focused && w > 620.0).then(|| {
+                            let mut row = div().flex().items_center().gap(px(5.)).ml(px(8.));
+                            for (k, it) in self.ext_items().filter(|i| matches!(&i.what, crate::ext::What::Tell { to: None, .. })).take(if w > 900.0 { 4 } else { 2 }).enumerate() {
+                                let it = it.clone();
+                                row = row.child(
+                                    div()
+                                        .id(ElementId::Name(format!("nudge{id}-{k}").into()))
+                                        .flex_none()
+                                        .h(px(18.))
+                                        .px(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(rgb(LINE))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(MUTED))
+                                        .cursor_pointer()
+                                        .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .child(it.title.clone())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.view = View::Term(id);
+                                            this.ext_run(&it, "", cx);
+                                            cx.notify();
+                                        })),
+                                );
+                            }
+                            row
+                        })),
                 )
                 .child(
                     div()

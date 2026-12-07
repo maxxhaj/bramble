@@ -10,6 +10,7 @@ mod brand;
 mod cc;
 mod cod;
 mod ext;
+mod race;
 mod control;
 mod client;
 mod demo;
@@ -143,6 +144,9 @@ struct Brambler {
     /// The extension library (~/.config/bramble/ext) and whether its card is open.
     exts: Vec<ext::Ext>,
     ext_open: bool,
+    race_open: bool,
+    /// `--race` sample contestants, to check the board without a server
+    demo_tasks: Vec<TaskInfo>,
     /// dropped files waiting for their folder on the VM: exec id -> (session, paths, stamp)
     drop_wait: std::collections::HashMap<u32, (SessionId, Vec<std::path::PathBuf>, u128)>,
     /// --paste-test=PNG: attach `paste-test` and paste that picture into it (used to check image paste)
@@ -442,6 +446,8 @@ impl Brambler {
             pair: None,
             exts: ext::load(),
             ext_open: false,
+            race_open: false,
+            demo_tasks: Vec::new(),
             drop_wait: Default::default(),
             paste_test: std::env::args().find_map(|a| a.strip_prefix("--paste-test=").map(String::from)),
             paste_wait: Default::default(),
@@ -625,6 +631,14 @@ impl Brambler {
             s.open_accounts();
         }
         // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
+        if std::env::args().any(|a| a == "--race") {
+            s.race_open = true;
+            {
+                for (i, (st, a, r, f)) in [(bramble_proto::TaskState::Review, 41, 12, 4), (bramble_proto::TaskState::Review, 14, 3, 2), (bramble_proto::TaskState::Working, 5, 0, 1)].into_iter().enumerate() {
+                    s.demo_tasks.push(bramble_proto::TaskInfo { id: i as u32 + 1, title: format!("fix the flaky reconnect test (race {}/3)", i + 1), repo: "/r".into(), worktree: String::new(), branch: format!("bramble/fix-flaky-{}", i + 1), base: "main".into(), state: st, runs: vec![], added: a, removed: r, files: f, created_at: 1 });
+                }
+            }
+        }
         if std::env::args().any(|a| a == "--library") {
             s.ext_open = true;
         }
@@ -1255,9 +1269,10 @@ impl Brambler {
             }
             return;
         }
-        if self.ext_open {
+        if self.ext_open || self.race_open {
             if ev.keystroke.key == "escape" {
                 self.ext_open = false;
+                self.race_open = false;
             }
             cx.stop_propagation();
             cx.notify();
