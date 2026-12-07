@@ -11,6 +11,7 @@ import math
 import sys
 
 import geo
+import logo
 
 W = 6.5  # stroke width on the 100 x 100 field
 
@@ -35,7 +36,7 @@ def eyes(cx, cy, s=1.0):
 
 def head(x, y, s):
     """The geometric wolf head (see geo.py), faceted, no eyes at this size."""
-    return geo.mini(x, y, s, False)
+    return logo.mark(x, y, s)
 
 
 def claude():

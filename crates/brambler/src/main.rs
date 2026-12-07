@@ -16,6 +16,7 @@ mod home;
 mod intent;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
+mod logo;
 mod lsp;
 mod pair;
 mod palette;

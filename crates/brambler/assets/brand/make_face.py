@@ -42,11 +42,11 @@ DEFAULT_STRENGTH = 0.13
 
 
 def face(tones, strength, background=""):
-    half = "".join(f'<polygon points="{p}" fill="{tones[t]}"/>' for t, p in FACETS)
-    half += "".join(f'<polygon points="{p}" fill="#0b0d1a"/>' for p in (EYE, NOSE))
+    import logo
+
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="800" height="800">'
-        f'{background}<g opacity="{strength}">{half}<g transform="matrix(-1 0 0 1 100 0)">{half}</g></g></svg>\n'
+        f'{background}<g opacity="{strength}"><path d="{logo.mark()}" fill="{tones[2]}"/></g></svg>\n'
     )
 
 

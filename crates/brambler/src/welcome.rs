@@ -31,107 +31,55 @@ pub fn first_run() -> bool {
     !marker().exists()
 }
 
-// The wolf of geo.py, left half; the right half is its mirror. Points then facets (indices into POINTS).
-const POINTS: [(f32, f32); 15] = [
-    (23., 3.),   // 0 ear tip
-    (40., 27.),  // 1 ear inner
-    (50., 28.),  // 2 top of the forehead
-    (13., 40.),  // 3 temple
-    (34., 38.),  // 4 brow
-    (20., 49.),  // 5 eye, outer
-    (43., 55.),  // 6 eye, inner
-    (33., 59.),  // 7 eye, low
-    (6., 68.),   // 8 cheek
-    (22., 86.),  // 9 jaw
-    (41., 73.),  // 10 muzzle
-    (44., 91.),  // 11 muzzle low
-    (50., 100.), // 12 nose
-    (50., 66.),  // 13 bridge
-    (50., 52.),  // 14 stop
-];
-const FACETS: [[usize; 3]; 17] = [
-    [0, 1, 3],
-    [1, 2, 4],
-    [2, 14, 4],
-    [1, 4, 3],
-    [3, 4, 5],
-    [4, 14, 6],
-    [4, 6, 5],
-    [3, 5, 8],
-    [5, 7, 8],
-    [7, 6, 10],
-    [8, 7, 9],
-    [7, 10, 9],
-    [6, 14, 13],
-    [6, 13, 10],
-    [9, 10, 11],
-    [10, 13, 11],
-    [11, 13, 12],
-];
-const TONES: [u32; 3] = [FG, STEEL, 0xa9acc9];
 const LINES: [&str; 4] = ["Hello, hunter.", "Your laptop is glass. Everything real runs on the VM.", "Agents hunt while you sleep. You wake up to the story.", "Nothing here is a chat window."];
 
-/// Paint the wolf at `t` seconds: every facet starts somewhere else, spinning, and lands in turn.
+/// Paint the wolf at `t` seconds: every piece starts somewhere else, spinning, and lands in turn.
 fn paint_wolf(b: Bounds<Pixels>, t: f32, window: &mut Window) {
     let s = f32::from(b.size.width.min(b.size.height)) / 100.0;
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
     let at = |x: f32, y: f32| point(px(ox + x * s), px(oy + y * s));
-    for (i, f) in FACETS.iter().enumerate() {
-        for m in 0..2 {
-            let id = i * 2 + m;
-            let e = out_quint(((t - 0.04 * id as f32) / 1.15).clamp(0.0, 1.0));
-            if e <= 0.0 {
-                continue;
-            }
-            let mirror = |(x, y): (f32, f32)| if m == 1 { (100.0 - x, y) } else { (x, y) };
-            let v: Vec<(f32, f32)> = f.iter().map(|&k| mirror(POINTS[k])).collect();
-            let (cx, cy) = (v.iter().map(|p| p.0).sum::<f32>() / 3.0, v.iter().map(|p| p.1).sum::<f32>() / 3.0);
-            // where this facet comes from: the golden angle spreads them evenly round the mark
-            let a = id as f32 * 2.399;
-            let far = 150.0 + 90.0 * ((id as f32 * 0.618).fract());
-            let spin = ((id % 5) as f32 - 2.0) * 0.9 * (1.0 - e);
-            let (dx, dy) = (a.cos() * far * (1.0 - e), a.sin() * far * (1.0 - e));
-            let mut pb = PathBuilder::fill();
-            for (k, &(x, y)) in v.iter().enumerate() {
-                // pulled in toward the centre a little so thin gaps separate the facets
-                let (mut px_, mut py_) = (cx + (x - cx) * 0.9, cy + (y - cy) * 0.9);
-                let (rx, ry) = (px_ - cx, py_ - cy);
-                px_ = cx + rx * spin.cos() - ry * spin.sin() + dx;
-                py_ = cy + rx * spin.sin() + ry * spin.cos() + dy;
-                if k == 0 {
-                    pb.move_to(at(px_, py_));
-                } else {
-                    pb.line_to(at(px_, py_));
-                }
-            }
-            pb.close();
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, alpha(TONES[id % 3], e));
+    for (i, (name, v)) in crate::logo::PIECES.iter().enumerate() {
+        let e = out_quint(((t - 0.09 * i as f32) / 1.2).clamp(0.0, 1.0));
+        if e <= 0.0 {
+            continue;
+        }
+        let n = v.len() as f32;
+        let (cx, cy) = (v.iter().map(|p| p.0).sum::<f32>() / n, v.iter().map(|p| p.1).sum::<f32>() / n);
+        // where this piece comes from: the golden angle spreads them evenly round the mark
+        let a = i as f32 * 2.399;
+        let far = 150.0 + 90.0 * ((i as f32 * 0.618).fract());
+        let spin = ((i % 5) as f32 - 2.0) * 0.9 * (1.0 - e);
+        let (dx, dy) = (a.cos() * far * (1.0 - e), a.sin() * far * (1.0 - e));
+        let mut pb = PathBuilder::fill();
+        for (k, &(x, y)) in v.iter().enumerate() {
+            let (rx, ry) = (x - cx, y - cy);
+            let (px_, py_) = (cx + rx * spin.cos() - ry * spin.sin() + dx, cy + rx * spin.sin() + ry * spin.cos() + dy);
+            if k == 0 {
+                pb.move_to(at(px_, py_));
+            } else {
+                pb.line_to(at(px_, py_));
             }
         }
-    }
-    // the eyes open last, in saffron
-    let open = out_quint(((t - 1.7) / 0.5).clamp(0.0, 1.0));
-    if open > 0.0 {
-        let glow = 0.75 + 0.25 * (t * 2.2).sin();
-        for m in 0..2 {
-            let mut pb = PathBuilder::fill();
-            for (k, &i) in [5usize, 6, 7].iter().enumerate() {
-                let (x, y) = POINTS[i];
-                let x = if m == 1 { 100.0 - x } else { x };
-                let (x, y) = (50.0 + (x - 50.0) * 0.96, 56.0 + (y - 56.0) * (0.35 + 0.6 * open));
-                if k == 0 {
-                    pb.move_to(at(x, y));
-                } else {
-                    pb.line_to(at(x, y));
-                }
-            }
-            pb.close();
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, alpha(ACCENT, open * glow));
-            }
+        pb.close();
+        if let Ok(path) = pb.build() {
+            // the eyes open last, in saffron
+            let (color, glow) = if *name == "eye" {
+                let o = out_quint(((t - 1.9) / 0.5).clamp(0.0, 1.0));
+                (mix(FG, ACCENT, o), if t > 1.9 { 0.8 + 0.2 * (t * 2.2).sin() } else { 1.0 })
+            } else {
+                (FG, 1.0)
+            };
+            window.paint_path(path, alpha(color, e * glow));
         }
     }
+}
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |s: u32| {
+        let (x, y) = (((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32);
+        (x + (y - x) * t) as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
 impl Brambler {
