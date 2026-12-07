@@ -57,6 +57,7 @@ class ShotsTest {
     @Test fun home() = tab(Tab.Home, "phone-home")
     @Test fun live() = tab(Tab.Live, "phone-live")
     @Test fun inbox() = tab(Tab.Inbox, "phone-inbox")
+    @Test fun tend() = tab(Tab.Tend, "phone-tend")
     @Test fun control() = tab(Tab.Control, "phone-control")
     @Test fun files() = tab(Tab.Files, "phone-files")
     @Test fun git() = tab(Tab.Git, "phone-git")

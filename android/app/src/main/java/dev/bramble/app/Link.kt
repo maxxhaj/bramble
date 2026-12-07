@@ -42,6 +42,40 @@ object Link {
     var appCtx: Context? = null
     /** v28 inbox, newest first (server pushes the whole list on change). */
     var inbox by mutableStateOf<List<JSONObject>>(emptyList())
+    // ---- v33 swiss knife ----
+    /** Open ask cards (question / diff / plan), oldest first. */
+    var cards by mutableStateOf<List<JSONObject>>(emptyList())
+    /** Standing rules per tmux session: name -> rules. */
+    var rails by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    /** Scheduled jobs, soonest first. */
+    var schedules by mutableStateOf<List<JSONObject>>(emptyList())
+    var beamDir by mutableStateOf("")
+    var beam by mutableStateOf<List<JSONObject>>(emptyList())
+    /** tmux -> unix seconds the agent last picked up a prompt. */
+    var heard by mutableStateOf<Map<String, Long>>(emptyMap())
+    /** task id -> {prompt, lead_run, lead_status}. */
+    var taskExtras by mutableStateOf<Map<Int, JSONObject>>(emptyMap())
+    var exts by mutableStateOf<List<JSONObject>>(emptyList())
+
+    fun answerCard(id: Long, answer: String) {
+        msg("CardAnswer", JSONObject().put("id", id).put("answer", answer))
+        cards = cards.filter { it.optLong("id") != id }
+    }
+    fun setRails(tmux: String, rules: List<String>) =
+        msg("SetRails", JSONObject().put("tmux", tmux).put("rules", JSONArray(rules)))
+    fun schedule(at: Long, kind: String, job: JSONObject) =
+        msg("Schedule", JSONObject().put("at", at).put("job", JSONObject().put(kind, job)))
+    fun unschedule(id: Long) = msg("Unschedule", JSONObject().put("id", id))
+    /** Open a VM loopback page (port + url) through a forwarded local port. */
+    fun showWeb(title: String, port: Int, url: String) {
+        kotlin.concurrent.thread {
+            val lp = forward(port)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (lp > 0) Nav.web = title to url.replace("127.0.0.1:$port", "127.0.0.1:$lp").replace("localhost:$port", "127.0.0.1:$lp")
+                else if (!test) lastError = "couldn't reach port $port on the VM"
+            }
+        }
+    }
     private val onUp = mutableListOf<() -> Unit>()
 
     /** Run `f` once the link is up (now, or after the next Welcome). */
@@ -268,12 +302,27 @@ object Link {
                 // v26: Claude account slots, pushed on every change
                 if (serverVersion >= 26) msg("WatchAccounts", true)
                 if (serverVersion >= 28) msg("WatchInbox", true)
+                if (serverVersion >= 33) { unit("ListSchedules"); unit("BeamList"); unit("ExtList") }
                 appCtx?.let { Push.sync(it) }
                 val q = onUp.toList(); onUp.clear(); q.forEach { runCatching { it() } }
             }
             "AccountList" -> accounts = (v as JSONArray).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
             "AccountLoginUrl" -> loginUrl = v as JSONObject
             "Inbox" -> inbox = arr(v)
+            "Card" -> { val c = v as JSONObject; cards = cards.filter { it.optLong("id") != c.optLong("id") } + c }
+            "CardAnswered" -> {
+                val o = v as JSONObject
+                val had = cards.any { it.optLong("id") == o.optLong("id") }
+                cards = cards.filter { it.optLong("id") != o.optLong("id") }
+                if (had && o.str("by") != name()) say(if (o.str("answer").isEmpty()) "card dismissed on ${o.str("by")}" else "answered on ${o.str("by")}")
+            }
+            "Rails" -> rails = arr(v).associate { r -> r.str("tmux") to (r.optJSONArray("rules")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()) }
+            "Schedules" -> schedules = arr(v)
+            "Beam" -> { val o = v as JSONObject; beamDir = o.str("dir"); beam = arr(o.opt("files")) }
+            "Heard" -> { val o = v as JSONObject; heard = heard + (o.str("tmux") to o.optLong("at")) }
+            "TaskExtras" -> taskExtras = arr(v).associateBy { it.optInt("id") }
+            "Ext" -> exts = arr((v as JSONObject).opt("exts"))
+            "Show" -> { val o = v as JSONObject; showWeb(o.str("title").ifEmpty { "preview" }, o.optInt("port"), o.str("url")) }
             "PushResult" -> { val o = v as JSONObject; say(o.str("msg").ifEmpty { if (o.optBoolean("ok")) "push sent" else "push failed" }, bad = !o.optBoolean("ok")) }
             "AccountDone" -> { val o = v as JSONObject; say(o.str("msg"), bad = !o.optBoolean("ok")) }
             "Machine" -> { machine = v as? JSONObject; lastSeen = System.currentTimeMillis() / 1000; cache(k, v) }

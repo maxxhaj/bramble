@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 /** Screens, in the Mac rail's order (view.rs View + the rail extras). */
 enum class Tab(val label: String, val icon: String) {
     Home("home", "layout-grid"),
+    Tend("tend", "check"),
     Live("live", "users"),
     Inbox("inbox", "message-square"),
     Control("control", "zap"),
@@ -44,7 +45,7 @@ enum class Tab(val label: String, val icon: String) {
 }
 
 /** What the bottom bar shows on a phone; the rest live under "more". */
-val PHONE_TABS = listOf(Tab.Home, Tab.Live, Tab.Files, Tab.Git)
+val PHONE_TABS = listOf(Tab.Home, Tab.Tend, Tab.Live, Tab.Files)
 
 /** App-wide navigation, so any screen can open a terminal, a page or a file. */
 object Nav {
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pairLink = intent?.data
         if (intent?.hasExtra("inbox") == true) Nav.tab = Tab.Inbox
+        intent?.let { shared(it) }
         Link.resume(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = H.BG, surface = H.PANEL, primary = H.ACCENT, onSurface = H.FG)) {
@@ -80,6 +82,19 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(i)
         i.data?.let { pairLink = it }
         if (i.hasExtra("inbox")) Nav.tab = Tab.Inbox
+        shared(i)
+    }
+
+    /** Share sheet → bramble: queue the files for ~/beam on the VM. */
+    @Suppress("DEPRECATION")
+    private fun shared(i: Intent) {
+        val us = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+            else -> return
+        }
+        if (us.isNotEmpty()) Beam.add(us)
+        else i.getStringExtra(Intent.EXTRA_TEXT)?.let { Link.say("only files can be beamed for now") }
     }
 
     @Composable
@@ -270,6 +285,7 @@ fun Content(compact: Boolean) = Nav.tab.let { tab ->
         Tab.Home -> HomeScreen(compact)
         Tab.Live -> LiveScreen()
         Tab.Inbox -> InboxScreen()
+        Tab.Tend -> TendScreen()
         Tab.Control -> ControlScreen()
         Tab.Files -> FilesScreen()
         Tab.Git -> GitScreen()
