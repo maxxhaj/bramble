@@ -87,6 +87,12 @@ impl Brambler {
     /// Pane rectangles in window coordinates, in pane order (zoom shows one).
     pub(crate) fn pane_rects(&self) -> Vec<(SessionId, f32, f32, f32, f32)> {
         let (x, y, w, h) = (crate::radial::RAIL + self.side_w(), TOPBAR, self.win_w - self.side_w() - self.team_w(), self.win_h - TOPBAR);
+        // an agent on its own gets the session page: room for a title, the moment card and the scrubber
+        if let Some((id, _)) = self.session_page() {
+            let right = if self.has_moment_panel() { crate::moment::PANEL_W + crate::moment::PAD } else { 0.0 };
+            let (pad, top, bottom) = (crate::moment::PAD, crate::moment::TITLE_H, crate::moment::SCRUB_H);
+            return vec![(id, x + pad, y + top, w - pad * 2.0 - right + if right > 0.0 { crate::moment::PAD } else { 0.0 }, h - top - bottom - 14.0)];
+        }
         if self.zoom {
             if let View::Term(f) = self.view {
                 if self.panes.contains(&f) {
@@ -585,7 +591,10 @@ impl Brambler {
         }
         let (top, bot) = self.skip(id);
         let keep = screen.lines.len().saturating_sub((top + bot) as usize);
-        let lines: Vec<(usize, Row)> = screen.lines.iter().cloned().enumerate().skip(top as usize).take(keep).collect();
+        // when the VM keeps the session bigger than the pane (another client is attached), show the bottom: that is where the prompt is
+        let fit = self.pane_rects().into_iter().find(|r| r.0 == id).map(|r| (((r.4 - 2.0 - HEAD - PADY * 2.0) / self.cell.1).floor() as usize).max(4));
+        let extra = fit.map_or(0, |f| keep.saturating_sub(f));
+        let lines: Vec<(usize, Row)> = screen.lines.iter().cloned().enumerate().skip(top as usize + extra).take(keep - extra).collect();
         let cursor = screen.cursor.visible.then(|| (screen.cursor.row, screen.cursor.col));
         let guess = screen.pred.view(Instant::now());
         canvas(
@@ -667,6 +676,7 @@ impl Brambler {
         };
         let oy = TOPBAR;
         let mut root = div().size_full().relative().font_family(UI);
+        let session_page = self.session_page().is_some();
         for (id, x, y, w, h) in self.pane_rects() {
             let focused = focus == Some(id);
             let (name, status, agent) = self.pane_meta(id);
@@ -718,13 +728,13 @@ impl Brambler {
                         .gap(px(8.))
                         .min_w_0()
                         .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
-                        .child(div().truncate().text_size(px(12.)).text_color(rgb(if focused { FG } else { MUTED })).child(name))
-                        .children((!st.is_empty()).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st)))
+                        .children((!session_page).then(|| div().truncate().text_size(px(12.)).text_color(rgb(if focused { FG } else { MUTED })).child(name.clone())))
+                        .children((!st.is_empty() && !session_page).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st)))
                         // a plain PTY dies when brambled restarts; tmux sessions don't
                         .children(self.tmux_name(id).is_none().then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(RED, 0.18)).text_size(px(10.)).text_color(rgb(RED)).child("not persistent")))
                         .children((queued > 0).then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(AMBER, 0.2)).text_size(px(10.)).text_color(rgb(AMBER)).child(format!("{queued} queued"))))
                         // your own one-tap nudges (extension tells), on the agent you are looking at
-                        .children((agent && focused && w > 620.0).then(|| {
+                        .children((agent && focused && w > 620.0 && !session_page).then(|| {
                             let mut row = div().flex().items_center().gap(px(5.)).ml(px(8.));
                             for (k, it) in self.ext_items().filter(|i| matches!(&i.what, crate::ext::What::Tell { to: None, .. })).take(if w > 900.0 { 4 } else { 2 }).enumerate() {
                                 let it = it.clone();
@@ -815,6 +825,7 @@ impl Brambler {
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)
+                    .rounded(px(if session_page { 14. } else { 0. }))
                     .child(header)
                     .child(body),
             );
@@ -846,6 +857,11 @@ impl Brambler {
                         .child(icon("arrow-down", 11., STEEL))
                         .child("back to live"),
                 );
+            }
+        }
+        if let Some((_, name)) = self.session_page() {
+            for el in self.session_chrome(&name, self.win_w - self.side_w() - self.team_w(), self.win_h - TOPBAR, cx) {
+                root = root.child(el);
             }
         }
         if self.panes.is_empty() {

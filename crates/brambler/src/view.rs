@@ -81,22 +81,26 @@ pub(crate) fn small_caps(text: &str, color: u32) -> Div {
 
 /// A small square key, not a pill: the number you can press, then what it does.
 pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String>, primary: bool, danger: bool) -> Stateful<Div> {
+    // a pill: saffron-filled when it is the thing to do, red outline when it cannot be undone
+    let edge = if danger { RED } else if primary { ACCENT } else { LINE };
     let mut d = div()
         .id(id)
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(22.))
-        .px(px(7.))
+        .gap(px(8.))
+        .h(px(30.))
+        .px(px(14.))
+        .rounded_full()
         .border_1()
-        .border_color(if primary { hs(ACCENT) } else { hs(LINE) })
-        .font_family(MONO)
-        .text_size(px(11.5))
+        .border_color(alpha(edge, if primary || danger { 0.9 } else { 1.0 }))
+        .bg(alpha(if danger { RED } else { ACCENT }, if primary || danger { 0.14 } else { 0.0 }))
+        .font_family(UI)
+        .text_size(px(13.))
         .text_color(rgb(FG))
         .cursor_pointer()
-        .hover(move |d| d.bg(alpha(if danger { RED } else { ACCENT }, 0.16)));
+        .hover(move |d| d.bg(alpha(if danger { RED } else { ACCENT }, 0.24)).border_color(rgb(if danger { RED } else { ACCENT })));
     if let Some(k) = key {
-        d = d.child(div().text_color(rgb(MUTED)).child(k));
+        d = d.child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(MUTED)).child(k));
     }
     d.child(label)
 }

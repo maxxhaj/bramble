@@ -26,7 +26,7 @@ fn tz_offset() -> i64 {
     })
 }
 
-fn clock(ts: i64) -> String {
+pub(crate) fn clock(ts: i64) -> String {
     let t = (ts + tz_offset()).rem_euclid(86400);
     format!("{:02}:{:02}", t / 3600, t % 3600 / 60)
 }

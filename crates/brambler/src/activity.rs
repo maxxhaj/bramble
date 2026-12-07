@@ -35,7 +35,7 @@ pub struct Activity {
     /// inbox items whose banner was dismissed here
     pub hidden: Vec<u64>,
     pub note: Option<(bool, String)>,
-    armed: Option<String>,
+    pub(crate) armed: Option<String>,
 }
 
 impl Activity {
@@ -282,7 +282,7 @@ impl Brambler {
         )
     }
 
-    fn armed_act(&mut self, what: String) -> bool {
+    pub(crate) fn armed_act(&mut self, what: String) -> bool {
         if self.act.armed.as_deref() == Some(&what) {
             self.act.armed = None;
             true

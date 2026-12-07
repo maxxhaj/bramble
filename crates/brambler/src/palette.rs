@@ -306,8 +306,8 @@ impl Brambler {
             list = list.child(
                 div()
                     .id(ElementId::Name(format!("pal{i}").into()))
-                    .h(px(34.))
-                    .px(px(10.))
+                    .h(px(40.))
+                    .px(px(12.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -319,9 +319,9 @@ impl Brambler {
                         this.palette_run(act.clone(), cx);
                         cx.notify();
                     }))
-                    .child(icon(ic, 14., if on { ACCENT } else { MUTED }))
-                    .child(div().flex_none().max_w(px(330.)).truncate().text_size(px(12.)).text_color(rgb(FG)).child(title))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(10.5)).text_color(rgb(FAINT)).child(sub)),
+                    .child(icon(ic, 16., if on { ACCENT } else { MUTED }))
+                    .child(div().flex_none().max_w(px(330.)).truncate().text_size(px(15.)).text_color(rgb(FG)).child(title))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(rgb(FAINT)).child(sub)),
             );
         }
         let empty = p.query.is_empty();
@@ -355,15 +355,15 @@ impl Brambler {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .h(px(46.))
-                            .px(px(14.))
+                            .h(px(56.))
+                            .px(px(18.))
                             .flex()
                             .items_center()
                             .gap(px(10.))
                             .border_b_1()
                             .border_color(rgb(LINE))
                             .child(icon("search", 17., STEEL))
-                            .child(div().text_size(px(13.)).text_color(rgb(if empty { FAINT } else { FG })).child(if empty { "go anywhere · ?text searches files · ;recipe runs yours · > runs a command".to_string() } else { p.query.clone() }))
+                              .child(div().text_size(px(17.)).text_color(rgb(if empty { FAINT } else { FG })).child(if empty { "go anywhere · ?text searches files · ;recipe runs yours · > runs a command".to_string() } else { p.query.clone() }))
                             .children((!empty).then(|| div().w(px(2.)).h(px(16.)).bg(rgb(ACCENT)))),
                     )
                     .child(list)

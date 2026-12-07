@@ -10,6 +10,7 @@ mod brand;
 mod cc;
 mod cod;
 mod ext;
+mod moment;
 mod race;
 mod control;
 mod client;
@@ -145,6 +146,9 @@ struct Brambler {
     exts: Vec<ext::Ext>,
     ext_open: bool,
     race_open: bool,
+    /// Session page: the checkpoint being looked at, and when each session's list was last asked for
+    cp_sel: Option<u64>,
+    cp_asked: std::collections::HashMap<String, std::time::Instant>,
     /// A race winner being merged, and the losers to drop once the merge has landed
     race_keep: Option<(bramble_proto::TaskId, Vec<bramble_proto::TaskId>)>,
     /// What each agent did in the last 8 hours (Home cards), and the `ts` it was asked with
@@ -197,6 +201,10 @@ struct Brambler {
     team_scroll: ScrollHandle,
     /// The command box on Home and what the last command printed.
     runner: Entity<gpui_kit::component::input::InputState>,
+    /// Steer: the say-it box on the session page, the panel tab, and the standing rails set per agent
+    steer: Entity<gpui_kit::component::input::InputState>,
+    steer_tab: bool,
+    rails: std::collections::HashMap<String, Vec<bool>>,
     run_out: Vec<bramble_proto::Row>,
     running: Option<u32>,
     run_title: String,
@@ -295,6 +303,17 @@ impl Brambler {
                     st.update(cx, |s, cx| s.set_value("", window, cx));
                     cx.notify();
                 }
+            }
+        })
+        .detach();
+        let steer = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("say it to this agent..."));
+        cx.subscribe_in(&steer, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, window, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let text = st.read(cx).value().trim().to_string();
+                if !text.is_empty() && this.steer_say(text) {
+                    st.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                cx.notify();
             }
         })
         .detach();
@@ -450,6 +469,8 @@ impl Brambler {
             exts: ext::load(),
             ext_open: false,
             race_open: false,
+            cp_sel: None,
+            cp_asked: std::collections::HashMap::new(),
             race_keep: None,
             den_since: Vec::new(),
             den_since_ts: -1,
@@ -487,6 +508,9 @@ impl Brambler {
             team_hidden: false,
             team_scroll: ScrollHandle::new(),
             runner,
+            steer,
+            steer_tab: false,
+            rails: std::collections::HashMap::new(),
             run_out: Vec::new(),
             running: None,
             run_title: String::new(),
@@ -636,6 +660,9 @@ impl Brambler {
             s.open_accounts();
         }
         // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
+        if std::env::args().any(|a| a == "--steer") {
+            s.steer_tab = true;
+        }
         if std::env::args().any(|a| a == "--race") {
             s.race_open = true;
             {
@@ -1366,7 +1393,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
+        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
