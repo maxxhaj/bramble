@@ -176,8 +176,61 @@ async fn post(c: &PushConfig, item: &InboxItem) -> Result<u16> {
     Ok(r.status().as_u16())
 }
 
+/// Anti-spam gate. NeedsYou: once per session per 10 min. Limit: once per
+/// session per 2 h. Done/Info: at most one push per 30 min overall; the ones
+/// held back are counted into the next one ("+3 more finished").
+struct Gate {
+    last: HashMap<(String, bool), i64>,
+    done_at: i64,
+    held: u32,
+}
+
+fn gate() -> &'static parking_lot::Mutex<Gate> {
+    static G: std::sync::OnceLock<parking_lot::Mutex<Gate>> = std::sync::OnceLock::new();
+    G.get_or_init(|| parking_lot::Mutex::new(Gate { last: HashMap::new(), done_at: 0, held: 0 }))
+}
+
+const NEEDS_GAP: i64 = 600;
+const LIMIT_GAP: i64 = 7200;
+const DONE_GAP: i64 = 1800;
+
+/// Returns the item to send (maybe retitled), or None to stay quiet.
+fn throttle(g: &mut Gate, item: &InboxItem, now: i64) -> Option<InboxItem> {
+    let who = item.tmux.clone().unwrap_or_else(|| item.title.clone());
+    match item.kind {
+        InboxKind::NeedsYou | InboxKind::Limit => {
+            let gap = if item.kind == InboxKind::NeedsYou { NEEDS_GAP } else { LIMIT_GAP };
+            let k = (who, item.kind == InboxKind::NeedsYou);
+            if g.last.get(&k).is_some_and(|t| now - t < gap) {
+                return None;
+            }
+            g.last.insert(k, now);
+            Some(item.clone())
+        }
+        InboxKind::Done | InboxKind::Info => {
+            if now - g.done_at < DONE_GAP {
+                g.held += 1;
+                return None;
+            }
+            g.done_at = now;
+            let mut it = item.clone();
+            if g.held > 0 {
+                it.title = format!("{} (+{} more finished)", it.title, g.held);
+                g.held = 0;
+            }
+            Some(it)
+        }
+        _ => Some(item.clone()),
+    }
+}
+
 /// Push a new inbox item to every device that wants it. Never blocks.
 pub fn notify(item: &InboxItem) {
+    if !with(|m| m.values().any(|c| wanted(c, item.kind, crate::usage::now())), false) {
+        return;
+    }
+    let Some(item) = throttle(&mut gate().lock(), item, crate::usage::now()) else { return };
+    let item = &item;
     let targets: Vec<(String, PushConfig)> =
         with(|m| m.iter().filter(|(_, c)| wanted(c, item.kind, crate::usage::now())).map(|(d, c)| (d.clone(), c.clone())).collect(), false);
     if targets.is_empty() {
@@ -251,6 +304,21 @@ mod t {
         let p = key.open_in_place(aead::Nonce::try_assume_unique_for_key(&nonce).unwrap(), aead::Aad::empty(), &mut buf).unwrap();
         assert_eq!(p.last(), Some(&2));
         assert_eq!(&p[..p.len() - 1], msg);
+    }
+
+    #[test]
+    fn throttles() {
+        let mut g = Gate { last: HashMap::new(), done_at: 0, held: 0 };
+        let it = |k, s: &str| InboxItem { id: 1, ts: 0, kind: k, title: format!("t {s}"), body: String::new(), tmux: Some(s.into()), cwd: String::new(), options: vec![] };
+        assert!(throttle(&mut g, &it(InboxKind::NeedsYou, "a"), 1000).is_some());
+        assert!(throttle(&mut g, &it(InboxKind::NeedsYou, "a"), 1100).is_none());
+        assert!(throttle(&mut g, &it(InboxKind::NeedsYou, "b"), 1100).is_some());
+        assert!(throttle(&mut g, &it(InboxKind::NeedsYou, "a"), 1700).is_some());
+        assert!(throttle(&mut g, &it(InboxKind::Done, "a"), 10000).is_some());
+        assert!(throttle(&mut g, &it(InboxKind::Done, "b"), 10100).is_none());
+        assert!(throttle(&mut g, &it(InboxKind::Done, "c"), 10200).is_none());
+        let n = throttle(&mut g, &it(InboxKind::Done, "d"), 12000).unwrap();
+        assert_eq!(n.title, "t d (+2 more finished)");
     }
 
     #[test]
