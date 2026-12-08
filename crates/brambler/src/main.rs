@@ -14,6 +14,7 @@ mod chat;
 mod knife;
 mod moment;
 mod mesh;
+mod vault;
 mod race;
 mod recent;
 mod control;
@@ -210,6 +211,8 @@ struct Brambler {
     kn: knife::Knife,
     recent: Vec<(char, String)>,
     mesh: bramble_proto::MeshView,
+    vault: vault::Vault,
+    server_ver: u16,
     mesh_peer: usize,
     mesh_in: Entity<gpui_kit::component::input::InputState>,
     mesh_t: Option<std::time::Instant>,
@@ -533,6 +536,8 @@ impl Brambler {
             kn: knife::Knife::default(),
             recent: recent::load(),
             mesh: Default::default(),
+            vault: vault::Vault::new(window, cx),
+            server_ver: 0,
             mesh_peer: 0,
             mesh_in,
             mesh_t: None,
@@ -716,6 +721,13 @@ impl Brambler {
                 recent: vec![m("friend-a", "", "result", "Branch ready: fixed the flaky parser test in /home/friend/work/parser", true), m("you", "friend-a", "chat", "Can your agent look at the lexer error handling?", false)],
             };
         }
+        if std::env::args().any(|a| a == "--vault") {
+            let m = |n: &str, g: &str, k: &[&str]| bramble_proto::VaultModule { name: n.into(), group: g.into(), keys: k.iter().map(|x| x.to_string()).collect() };
+            s.server_ver = 36;
+            s.vault.mods = vec![m("infra", "infra", &["mesh.my_mesh_ip", "vm.public_ip"]), m("PostMortem", "projects", &["OPENAI_API_KEY", "DB_URL"]), m("bramble", "projects", &["GITHUB_TOKEN"]), m("ntfy", "local", &["token"])];
+            s.open_vault();
+            s.vault.mods_unfold_demo();
+        }
         // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
         if std::env::args().any(|a| a == "--cards") {
             let now = activity::now_s() as u64;
@@ -865,7 +877,10 @@ impl Brambler {
                 self.conn = Conn::Lost(e)
             }
             Event::Msg(m) => match m {
-                ServerMsg::Welcome { server, .. } => self.server = server,
+                ServerMsg::Welcome { server, version } => {
+                    self.server = server;
+                    self.server_ver = version;
+                }
                 ServerMsg::Runs(r) => {
                     self.runs = r;
                     self.open_needed();
@@ -937,6 +952,7 @@ impl Brambler {
                     self.race_settle();
                 }
                 ServerMsg::Mesh(v) => self.mesh = v,
+                m @ (ServerMsg::Vault(_) | ServerMsg::VaultValue { .. }) => self.on_vault(m, cx),
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
                     if self.mode == sys::Mode::Files && self.sys.root.is_none() {
@@ -1424,6 +1440,14 @@ impl Brambler {
             }
             return;
         }
+        if self.vault.open {
+            if ev.keystroke.key == "escape" {
+                self.close_vault(window, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         if self.ext_open || self.race_open || self.kn.beam_open {
             if ev.keystroke.key == "escape" {
                 self.kn.beam_open = false;
@@ -1691,6 +1715,7 @@ impl Render for Brambler {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.win_w = f32::from(window.viewport_size().width) - radial::RAIL;
         self.win_h = f32::from(window.viewport_size().height);
+        self.vault_fill(window, cx);
         let ph = match self.view {
             View::Run(r) if self.pending_ask(r).is_some() => "up/down choose · enter or 1-9 answers · or type what to do instead".to_string(),
             View::Run(r) if self.runs.iter().any(|x| x.id == r && x.status == AgentStatus::Working) => "type to queue a message · esc interrupts".to_string(),

@@ -90,6 +90,7 @@ impl Brambler {
             let alive = this
                 .update(cx, |app, cx| {
                     app.save_tick += 1;
+                    app.vault_tick(cx);
                     if app.save_tick % 15 == 0 {
                         app.ask_chat();
                         cx.notify();

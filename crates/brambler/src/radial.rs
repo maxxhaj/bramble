@@ -342,6 +342,10 @@ impl Brambler {
                 this.toggle_spaces();
                 cx.notify();
             })))
+            .child(room("r-vault", "key", "Vault", self.vault.open).on_click(cx.listener(|this, _, _, cx| {
+                this.open_vault();
+                cx.notify();
+            })))
             .child(div().flex_1())
             .child(kbd)
     }

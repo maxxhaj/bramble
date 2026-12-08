@@ -299,6 +299,9 @@ impl Brambler {
         if let Some(p) = self.race_view(cx) {
             root = root.child(p);
         }
+        if let Some(p) = self.vault_view(cx) {
+            root = root.child(p);
+        }
         if let Some(p) = self.beam_view(cx) {
             root = root.child(p);
         }

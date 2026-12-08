@@ -47,6 +47,7 @@ pub enum Act {
     ExtLibrary,
     Race,
     Beam,
+    Vault,
     SessionUi,
     ExtNew,
     ExtInstall(String),
@@ -138,6 +139,7 @@ impl Brambler {
             ("copy", "Send clipboard to VM".into(), "cmd+shift+c".into(), Act::SendClipboard),
             ("panel-left", "Sessions drawer".into(), "everything running".into(), Act::Sessions),
             ("layout-sidebar-left", "Agent page: moments, steer, scrubber".into(), "wrap the terminal with checkpoints and one-tap steering (toggle)".into(), Act::SessionUi),
+            ("key", "Vault".into(), "your keys and passwords, kept on the VM".into(), Act::Vault),
             ("cloud-download", "Beam".into(), "move files between your Mac, phone and the VM".into(), Act::Beam),
             ("git-compare", "The race".into(), "side by side: keep the best of N hunts".into(), Act::Race),
             ("library", "Your library".into(), "recipes, commands and tells you can run with ;trigger".into(), Act::ExtLibrary),
@@ -257,6 +259,7 @@ impl Brambler {
             Act::ExtLibrary => self.ext_open = true,
             Act::Race => self.race_open = true,
             Act::SessionUi => self.session_ui = !self.session_ui,
+            Act::Vault => self.open_vault(),
             Act::Beam => {
                 self.kn.beam_open = true;
                 self.send(ClientMsg::BeamList);
