@@ -353,7 +353,7 @@ impl Brambler {
                     }))),
             )
             .child(div().px(px(22.)).text_size(px(12.5)).text_color(rgb(if bad { RED } else { FAINT })).child(hint));
-        let mut scroll = div().id("den-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(26.)).child(head).children(ask).children(night).children(self.recent_view(cx));
+        let mut scroll = div().id("den-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(26.)).child(head).children(ask).children(night).children(self.mesh_view(cx)).children(self.recent_view(cx));
         scroll = scroll.child(div().flex().flex_col().gap(px(12.)).child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("AGENTS")).child(pack));
         div().size_full().flex().flex_col().gap(px(18.)).px(px(pad)).pt(px(34.)).pb(px(crate::home::DOCK_ROOM + 6.)).font_family(UI).child(scroll).child(bar)
     }

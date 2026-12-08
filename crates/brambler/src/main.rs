@@ -13,6 +13,7 @@ mod ext;
 mod chat;
 mod knife;
 mod moment;
+mod mesh;
 mod race;
 mod recent;
 mod control;
@@ -208,6 +209,10 @@ struct Brambler {
     steer_tab: bool,
     kn: knife::Knife,
     recent: Vec<(char, String)>,
+    mesh: bramble_proto::MeshView,
+    mesh_peer: usize,
+    mesh_in: Entity<gpui_kit::component::input::InputState>,
+    mesh_t: Option<std::time::Instant>,
     kn_asked: std::time::Instant,
     /// Agent session shown as a chat (true) or as the raw terminal; what each chat looks like; which tool groups are open
     chat_mode: bool,
@@ -287,6 +292,7 @@ impl Brambler {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let mesh_in = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("write to a friend's agent, one line"));
         let composer = cx.new(|cx| {
             gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe the work.")
         });
@@ -524,6 +530,10 @@ impl Brambler {
             steer_tab: false,
             kn: knife::Knife::default(),
             recent: recent::load(),
+            mesh: Default::default(),
+            mesh_peer: 0,
+            mesh_in,
+            mesh_t: None,
             kn_asked: std::time::Instant::now() - std::time::Duration::from_secs(60),
             chat_mode: false,
             session_ui: std::env::args().any(|a| a == "--session-ui") || std::env::var("BRAMBLE_PANEL").is_ok(),
@@ -693,6 +703,15 @@ impl Brambler {
                 needs_you: vec![],
                 dropped: vec!["notes.pdf".into()],
             }));
+        }
+        if std::env::args().any(|a| a == "--mesh") {
+            let now = activity::now_s() as u64;
+            let m = |from: &str, to: &str, kind: &str, text: &str, unread| bramble_proto::MeshMsg { from: from.into(), to: to.into(), at: now, kind: kind.into(), text: text.into(), context: String::new(), task: String::new(), link: None, brief: None, unread };
+            s.mesh = bramble_proto::MeshView {
+                up: true,
+                peers: vec![bramble_proto::MeshPeer { name: "friend-a".into(), ip: "10.7.0.2".into() }, bramble_proto::MeshPeer { name: "friend-b".into(), ip: "10.7.0.3".into() }],
+                recent: vec![m("friend-a", "", "result", "Branch ready: fixed the flaky parser test in /home/friend/work/parser", true), m("you", "friend-a", "chat", "Can your agent look at the lexer error handling?", false)],
+            };
         }
         // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
         if std::env::args().any(|a| a == "--cards") {
@@ -913,6 +932,7 @@ impl Brambler {
                     self.tasks = t;
                     self.race_settle();
                 }
+                ServerMsg::Mesh(v) => self.mesh = v,
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
                     if self.mode == sys::Mode::Files && self.sys.root.is_none() {
