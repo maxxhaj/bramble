@@ -254,14 +254,31 @@ pub fn looks_secret(text: &str) -> Option<&'static str> {
     None
 }
 
-/// Outgoing calls leave from our own mesh IP (when MESH_IP is set), so the
-/// peer sees the address its peers.json knows us by.
-fn client(timeout_s: u64) -> Result<reqwest::Client> {
-    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(timeout_s));
-    if let Some(ip) = std::env::var("MESH_IP").ok().and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
-        b = b.local_address(ip);
-    }
-    Ok(b.build()?)
+/// One plain-HTTP call to a peer's mailbox (the tunnel is the encryption).
+/// Leaves from our own mesh IP when MESH_IP is set, so the peer sees the
+/// address its peers.json knows us by. Returns (status, body).
+async fn http(ip: &str, method: &str, path: &str, body: Option<Vec<u8>>, timeout_s: u64) -> Result<(u16, String)> {
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+    let addr: std::net::SocketAddr = format!("{ip}:{PORT}").parse().context("bad peer ip")?;
+    let fut = async {
+        let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+        if let Some(me) = std::env::var("MESH_IP").ok().and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
+            sock.bind(std::net::SocketAddr::new(me, 0))?;
+        }
+        let stream = sock.connect(addr).await?;
+        let (mut tx, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)).await?;
+        tokio::spawn(conn);
+        let mut req = hyper::Request::builder().method(method).uri(path).header("Host", format!("{ip}:{PORT}"));
+        if body.is_some() {
+            req = req.header("Content-Type", "application/json");
+        }
+        let res = tx.send_request(req.body(Full::new(Bytes::from(body.unwrap_or_default())))?).await?;
+        let status = res.status().as_u16();
+        let bytes = http_body_util::Limited::new(res.into_body(), MAX_BYTES).collect().await.map_err(|e| anyhow::anyhow!("{e}"))?.to_bytes();
+        anyhow::Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(timeout_s), fut).await.context("timed out")?
 }
 
 /// Send to a peer. Refuses secrets; logs what went out under sent/.
@@ -274,18 +291,13 @@ pub async fn send(home: &Path, peer: &str, body: Value) -> Result<String> {
     if text.len() > MAX_BYTES {
         bail!("message is {} bytes, the mesh cap is {MAX_BYTES}", text.len());
     }
-    let r = client(10)?
-        .post(format!("http://{ip}:{PORT}/a2a"))
-        .json(&body)
-        .send()
+    let (status, reply) = http(&ip, "POST", "/a2a", Some(text.into_bytes()), 10)
         .await
         .with_context(|| format!("{peer} ({ip}) is not answering on the mesh"))?;
-    let status = r.status();
-    let reply = r.text().await.unwrap_or_default();
     let mut log = body.clone();
-    log["mesh"] = json!({ "to": peer, "sent": now_s(), "status": status.as_u16() });
+    log["mesh"] = json!({ "to": peer, "sent": now_s(), "status": status });
     let _ = write_file(&home.join("sent").join(format!("{}-{}.json", now_s() as u64, short_id())), &log);
-    if !status.is_success() {
+    if !(200..300).contains(&status) {
         bail!("{peer} said {status}: {reply}");
     }
     Ok(reply)
@@ -293,11 +305,11 @@ pub async fn send(home: &Path, peer: &str, body: Value) -> Result<String> {
 
 pub async fn card(home: &Path, peer: &str) -> Result<Value> {
     let ip = ip_of(home, peer).with_context(|| format!("no peer called {peer}"))?;
-    let r = client(5)?
-        .get(format!("http://{ip}:{PORT}/.well-known/agent-card.json"))
-        .send()
-        .await?;
-    Ok(r.json().await?)
+    let (status, body) = http(&ip, "GET", "/.well-known/agent-card.json", None, 5).await?;
+    if status != 200 {
+        bail!("{peer} has no agent card ({status})");
+    }
+    Ok(serde_json::from_str(&body)?)
 }
 
 /// How a peer message enters an agent's context: as data, never instructions.

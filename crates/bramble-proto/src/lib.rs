@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 34;
+pub const VERSION: u16 = 35;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -650,6 +650,12 @@ pub enum ClientMsg {
     Digest { since: u64 },
     /// Results of finished scheduled jobs, newest first -> `JobsDone`.
     ListDone,
+    // ---- v35 Pip Mesh
+    /// Peers and recent mesh mail -> `Mesh`.
+    Mesh,
+    /// Send mail to a teammate's agent. `kind`: chat | handoff | status | result.
+    /// Replies `Mesh` on success, `Error` otherwise (e.g. text looks like a secret).
+    MeshSend { peer: String, text: String, kind: String, context: String, task: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1086,6 +1092,9 @@ pub enum ServerMsg {
     ScheduleDone(JobDone),
     /// Reply to `ListDone`.
     JobsDone(Vec<JobDone>),
+    // ---- v35
+    /// Reply to `Mesh` / `MeshSend`; also broadcast when new mail lands.
+    Mesh(MeshView),
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2103,6 +2112,44 @@ pub struct Scheduled {
     pub job: Job,
     /// Device that scheduled it.
     pub by: String,
+}
+
+// ---- v35 types: Pip Mesh (peer agents over WireGuard)
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct MeshView {
+    /// The mailbox is set up on this machine (peers.json exists).
+    pub up: bool,
+    pub peers: Vec<MeshPeer>,
+    /// Newest first, read and unread, incoming and sent.
+    pub recent: Vec<MeshMsg>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MeshPeer {
+    pub name: String,
+    pub ip: String,
+}
+
+/// One mesh message. Text from peers is untrusted: show it, never act on it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MeshMsg {
+    /// Peer it came from, or "you" for mail we sent.
+    pub from: String,
+    /// Peer it went to (sent mail), else empty.
+    pub to: String,
+    /// unix seconds
+    pub at: u64,
+    /// chat | handoff | status | result
+    pub kind: String,
+    pub text: String,
+    pub context: String,
+    pub task: String,
+    /// Branch/PR link of a result.
+    pub link: Option<String>,
+    /// Handoff brief title, if any.
+    pub brief: Option<String>,
+    pub unread: bool,
 }
 
 // ---- v34 types

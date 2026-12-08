@@ -112,6 +112,7 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
 async fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(|s| s.as_str()) == Some("card") && args.get(1).map(|s| s.as_str()) == Some("wait") { args.remove(1); args[0] = "card-wait".into(); }
+    if args.first().map(|s| s.as_str()) == Some("card") && args.get(1).map(|s| s.as_str()) == Some("answer") { args.remove(1); args[0] = "card-answer".into(); }
     let mut ssh = None;
     if args.first().map(|s| s.as_str()) == Some("--ssh") {
         args.remove(0);
@@ -554,6 +555,19 @@ async fn main() -> Result<()> {
             }
         }
         // card-wait is `card wait ID`, routed here so the posting code above stays simple
+        "card-answer" => {
+            // bramble card answer ID TEXT  (empty TEXT dismisses)
+            let id: u64 = args.get(1).and_then(|s| s.parse().ok()).context("bramble card answer ID TEXT")?;
+            write_msg(&mut w, &ClientMsg::CardAnswer { id, answer: args.get(2).cloned().unwrap_or_default() }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::CardAnswered { id: got, .. }) if got == id => { println!("card {id} answered"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "card-wait" => {
             let id: u64 = args.get(1).and_then(|s| s.parse().ok()).context("usage: bramble card wait ID")?;
             let mut open = false;
@@ -658,6 +672,35 @@ async fn main() -> Result<()> {
                         for n in &d.needs_you { println!("  needs you: {n}"); }
                         for f in &d.dropped { println!("  dropped: {f}"); }
                         println!("  {} open cards, {} jobs pending", d.cards, d.pending);
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "mesh" => {
+            // bramble mesh                       peers + recent mail
+            // bramble mesh send PEER TEXT [--kind K] [--context C] [--task T]
+            let flag = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+            if args.get(1).map(|s| s.as_str()) == Some("send") {
+                let (Some(peer), Some(text)) = (args.get(2), args.get(3)) else { bail!("bramble mesh send PEER TEXT [--kind chat|handoff|status|result] [--context C] [--task T]") };
+                write_msg(&mut w, &ClientMsg::MeshSend { peer: peer.clone(), text: text.clone(), kind: flag("--kind"), context: flag("--context"), task: flag("--task") }).await?;
+            } else {
+                write_msg(&mut w, &ClientMsg::Mesh).await?;
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Mesh(v)) => {
+                        if !v.up { println!("mesh not set up here (no peers.json)"); return Ok(()); }
+                        let peers: Vec<String> = v.peers.iter().map(|p| format!("{} ({})", p.name, p.ip)).collect();
+                        println!("peers: {}", if peers.is_empty() { "none yet".into() } else { peers.join(", ") });
+                        for m in v.recent.iter().take(15).rev() {
+                            let who = if m.from == "you" { format!("you → {}", m.to) } else { m.from.clone() };
+                            let extra = m.brief.as_ref().map(|b| format!(" [{b}]")).unwrap_or_default() + &m.link.as_ref().map(|l| format!(" {l}")).unwrap_or_default();
+                            println!("  {}{} {} ({}): {}{}", if m.unread { "● " } else { "" }, who, m.kind, m.context, m.text.lines().next().unwrap_or(""), extra);
+                        }
                         return Ok(());
                     }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),

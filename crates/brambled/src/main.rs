@@ -29,6 +29,7 @@ mod rec;
 mod since;
 mod push;
 mod knife;
+mod mesh;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -426,6 +427,11 @@ async fn serve() -> Result<()> {
             tokio::time::sleep(Duration::from_millis(300)).await;
             std::process::exit(0);
         });
+    }
+    {
+        // v35 Pip Mesh: handoffs become cards, mail becomes a notification
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(mesh::watch(hub, events));
     }
     if std::env::var_os("BRAMBLE_NO_QUIC").is_none() {
         let (hub, events) = (hub.clone(), events.clone());
@@ -1532,7 +1538,14 @@ where
                 }
                 ClientMsg::CardAnswer { id, answer } => match hub.cards.answer(id) {
                     Ok(_) => {
-                        let _ = events.send(ServerMsg::CardAnswered { id, answer, by: device.clone() });
+                        let _ = events.send(ServerMsg::CardAnswered { id, answer: answer.clone(), by: device.clone() });
+                        let events = events.clone();
+                        tokio::spawn(async move {
+                            if let Some(note) = mesh::answered(id, &answer).await {
+                                let _ = events.send(ServerMsg::Notify { title: "mesh".into(), body: note, tmux: None });
+                                let _ = events.send(ServerMsg::Mesh(mesh::view()));
+                            }
+                        });
                     }
                     Err(e) => tx.send(ServerMsg::Error(format!("card: {e:#}"))).await?,
                 },
@@ -1550,6 +1563,13 @@ where
                 },
                 ClientMsg::ListSchedules => tx.send(ServerMsg::Schedules(hub.schedule.list())).await?,
                 ClientMsg::ListDone => tx.send(ServerMsg::JobsDone(hub.schedule.done())).await?,
+                ClientMsg::Mesh => tx.send(ServerMsg::Mesh(tokio::task::spawn_blocking(mesh::view).await?)).await?,
+                ClientMsg::MeshSend { peer, text, kind, context, task } => match mesh::send(&peer, &text, &kind, &context, &task).await {
+                    Ok(()) => {
+                        let _ = events.send(ServerMsg::Mesh(mesh::view()));
+                    }
+                    Err(e) => tx.send(ServerMsg::Error(format!("mesh: {e:#}"))).await?,
+                },
                 ClientMsg::Digest { since } => {
                     let tasks = hub.tasks.snapshot();
                     let needs: Vec<String> = hub
