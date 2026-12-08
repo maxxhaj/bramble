@@ -26,23 +26,23 @@ import kotlinx.coroutines.launch
 
 /** Screens, in the Mac rail's order (view.rs View + the rail extras). */
 enum class Tab(val label: String, val icon: String) {
-    Home("home", "layout-grid"),
-    Tend("needs you", "check"),
-    Live("live", "users"),
-    Inbox("inbox", "message-square"),
-    Control("control", "zap"),
-    Files("files", "folder"),
-    Git("git", "git-branch"),
-    Preview("preview", "globe"),
-    Client("client", "braces"),
-    Procs("procs", "cpu"),
-    Services("services", "server-cog"),
-    Logs("logs", "scroll-text"),
+    Home("Home", "layout-grid"),
+    Tend("Needs you", "check"),
+    Live("Agents", "users"),
+    Inbox("Inbox", "message-square"),
+    Control("Rules", "zap"),
+    Files("Files", "folder"),
+    Git("Tasks", "git-branch"),
+    Preview("Preview", "globe"),
+    Client("Requests", "braces"),
+    Procs("Processes", "cpu"),
+    Services("Services", "server-cog"),
+    Logs("Logs", "scroll-text"),
     Prs("PRs", "git-pull-request"),
-    Search("search", "search"),
-    Pair("pair", "qr-code"),
-    Vault("vault", "lock"),
-    Settings("settings", "settings"),
+    Search("Search", "search"),
+    Pair("Pair", "qr-code"),
+    Vault("Vault", "lock"),
+    Settings("Settings", "settings"),
 }
 
 /** What the bottom bar shows on a phone; the rest live under "more". */
@@ -224,7 +224,7 @@ private fun BottomBar(onMore: () -> Unit) {
     Divider()
     Row(Modifier.fillMaxWidth().height(60.dp).background(H.BG)) {
         for (t in PHONE_TABS) NavItem(t.label, t.icon, Nav.tab == t, Modifier.weight(1f)) { Nav.go(t) }
-        NavItem("more", "ellipsis", Nav.tab !in PHONE_TABS, Modifier.weight(1f), onMore)
+        NavItem("More", "ellipsis", Nav.tab !in PHONE_TABS, Modifier.weight(1f), onMore)
     }
 }
 
@@ -254,7 +254,7 @@ private fun MoreSheet(close: () -> Unit) {
     ModalBottomSheet(onDismissRequest = close, containerColor = H.PANEL, scrimColor = Color.Black.copy(alpha = .6f),
         dragHandle = { Box(Modifier.padding(10.dp).size(36.dp, 3.dp).background(H.LINE)) }) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            Label("more", Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+            Label("More", Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             for (t in Tab.entries.filter { it !in PHONE_TABS })
                 Row1(t.label, icon = t.icon, selected = Nav.tab == t) { Nav.go(t); close() }
         }
