@@ -14,6 +14,7 @@ mod chat;
 mod knife;
 mod moment;
 mod race;
+mod recent;
 mod control;
 mod client;
 mod demo;
@@ -206,6 +207,7 @@ struct Brambler {
     steer: Entity<gpui_kit::component::input::InputState>,
     steer_tab: bool,
     kn: knife::Knife,
+    recent: Vec<(char, String)>,
     kn_asked: std::time::Instant,
     /// Agent session shown as a chat (true) or as the raw terminal; what each chat looks like; which tool groups are open
     chat_mode: bool,
@@ -521,6 +523,7 @@ impl Brambler {
             steer,
             steer_tab: false,
             kn: knife::Knife::default(),
+            recent: recent::load(),
             kn_asked: std::time::Instant::now() - std::time::Duration::from_secs(60),
             chat_mode: false,
             session_ui: std::env::args().any(|a| a == "--session-ui") || std::env::var("BRAMBLE_PANEL").is_ok(),
@@ -1039,6 +1042,9 @@ impl Brambler {
                 ServerMsg::File { path, data, size, mtime, truncated } => {
                     let binary = data.iter().take(8000).any(|b| *b == 0);
                     let text = String::from_utf8_lossy(&data).into_owned();
+                    if !binary {
+                        self.remember('f', &path);
+                    }
                     if !self.sys.tabs.contains(&path) {
                         self.sys.tabs.push(path.clone());
                         if self.sys.tabs.len() > 12 {

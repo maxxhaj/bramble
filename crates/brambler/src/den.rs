@@ -233,6 +233,7 @@ impl Brambler {
         } else {
             pack
         };
+        let pack_section = div().flex().flex_col().gap(px(26.)).children(self.recent_view(cx)).child(pack_section);
 
         // ── the night, or the console when a `!command` ran
         let night = if !self.run_out.is_empty() || self.running.is_some() {
