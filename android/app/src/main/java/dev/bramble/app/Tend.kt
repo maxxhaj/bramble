@@ -79,7 +79,40 @@ fun TendScreen() {
         if (Link.inbox.isNotEmpty()) Row1("inbox", sub = "${Link.inbox.size} from agents", icon = "message-square") { Nav.go(Tab.Inbox) }
         ScheduleBlock()
         BeamBlock()
+        MeshBlock()
         RailsBlock()
+    }
+}
+
+/** v35: friends' agents. Only shown once the mailbox is set up on the VM. */
+@Composable
+private fun MeshBlock() {
+    val m = Link.mesh ?: return
+    if (!m.optBoolean("up")) return
+    val peers = (0 until (m.optJSONArray("peers")?.length() ?: 0)).map { m.getJSONArray("peers").getJSONObject(it) }
+    val recent = (0 until (m.optJSONArray("recent")?.length() ?: 0)).map { m.getJSONArray("recent").getJSONObject(it) }
+    val unread = recent.count { it.optBoolean("unread") }
+    var to by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    Panel(title = "mesh", sub = if (peers.isEmpty()) "no friends added yet" else peers.joinToString(" · ") { it.str("name") } + if (unread > 0) "  ·  $unread new" else "") {
+        if (recent.isEmpty()) Note("no mail yet. handoffs from friends show up above as cards", icon = "users")
+        for (r in recent.take(8)) {
+            val mine = r.str("from") == "you"
+            val who = if (mine) "you → ${r.str("to")}" else r.str("from")
+            val extra = listOfNotNull(r.optString("brief").takeIf { it.isNotEmpty() && it != "null" }, r.optString("link").takeIf { it.isNotEmpty() && it != "null" }).joinToString("  ")
+            Row1(r.str("text").lineSequence().firstOrNull().orEmpty().take(140),
+                sub = "$who · ${r.str("kind")}" + (if (extra.isNotEmpty()) " · $extra" else "") + " · ${ago(r.optLong("at"))}",
+                icon = if (mine) "send" else "users", pip = if (r.optBoolean("unread")) H.ACCENT else null) { to = if (mine) r.str("to") else r.str("from") }
+        }
+        if (peers.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (p in peers) Key(p.str("name"), icon = if (to == p.str("name")) "check" else "users") { to = p.str("name") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Field(text, { text = it }, if (to.isEmpty()) "pick a friend, then type" else "chat to $to", Modifier.weight(1f))
+                Key("send", icon = "send", enabled = to.isNotEmpty() && text.isNotBlank()) { Link.meshSend(to, text.trim()); text = "" }
+            }
+        }
     }
 }
 

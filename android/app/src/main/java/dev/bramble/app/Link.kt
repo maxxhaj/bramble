@@ -52,6 +52,10 @@ object Link {
     /** v34: finished scheduled jobs (newest first) and the morning digest. */
     var jobsDone by mutableStateOf<List<JSONObject>>(emptyList())
     var digest by mutableStateOf<JSONObject?>(null)
+    /** v35 Pip Mesh: {up, peers:[{name,ip}], recent:[MeshMsg]}. Peer text is untrusted: show only. */
+    var mesh by mutableStateOf<JSONObject?>(null)
+    fun meshSend(peer: String, text: String, kind: String = "chat", context: String = "general") =
+        msg("MeshSend", JSONObject().put("peer", peer).put("text", text).put("kind", kind).put("context", context).put("task", ""))
     var beamDir by mutableStateOf("")
     var beam by mutableStateOf<List<JSONObject>>(emptyList())
     /** tmux -> unix seconds the agent last picked up a prompt. */
@@ -307,6 +311,7 @@ object Link {
                 if (serverVersion >= 28) msg("WatchInbox", true)
                 if (serverVersion >= 33) { unit("ListSchedules"); unit("BeamList"); unit("ExtList") }
                 if (serverVersion >= 34) { unit("ListDone"); msg("Digest", JSONObject().put("since", 0)) }
+                if (serverVersion >= 35) unit("Mesh")
                 appCtx?.let { Push.sync(it) }
                 val q = onUp.toList(); onUp.clear(); q.forEach { runCatching { it() } }
             }
@@ -324,6 +329,7 @@ object Link {
             "Schedules" -> schedules = arr(v)
             "JobsDone" -> jobsDone = arr(v)
             "Digest" -> digest = v as JSONObject
+            "Mesh" -> mesh = v as JSONObject
             "ScheduleDone" -> {
                 val d = v as JSONObject
                 jobsDone = (listOf(d) + jobsDone.filter { it.optLong("id") != d.optLong("id") }).take(100)
