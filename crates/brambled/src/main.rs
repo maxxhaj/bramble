@@ -551,6 +551,9 @@ where
             if matches!(m, ServerMsg::ScheduleDone(_)) && ver_fwd.load(Ordering::Relaxed) < 34 {
                 continue;
             }
+            if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
+                continue;
+            }
             // v32 Show: older clients that know Jupyter (v15+) open the same page through it.
             let m = match m {
                 ServerMsg::Show { port, url, .. } if ver_fwd.load(Ordering::Relaxed) < 32 => {
