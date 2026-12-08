@@ -30,6 +30,7 @@ mod since;
 mod push;
 mod knife;
 mod mesh;
+mod vault;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1573,6 +1574,30 @@ where
                     }
                     Err(e) => tx.send(ServerMsg::Error(format!("mesh: {e:#}"))).await?,
                 },
+                // v36 vault: answered only to this client, never broadcast or logged.
+                ClientMsg::VaultList => {
+                    let v = tokio::task::spawn_blocking(vault::list).await.unwrap_or_default();
+                    tx.send(ServerMsg::Vault(v)).await?;
+                }
+                ClientMsg::VaultGet { module, key } => {
+                    let (m, k) = (module.clone(), key.clone());
+                    match tokio::task::spawn_blocking(move || vault::get(&m, &k)).await? {
+                        Ok(value) => tx.send(ServerMsg::VaultValue { module, key, value }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("vault: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::VaultSet { module, key, value } => {
+                    match tokio::task::spawn_blocking(move || vault::set(&module, &key, &value)).await? {
+                        Ok(()) => tx.send(ServerMsg::Vault(tokio::task::spawn_blocking(vault::list).await.unwrap_or_default())).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("vault: {e:#}"))).await?,
+                    }
+                }
+                ClientMsg::VaultDelete { module, key } => {
+                    match tokio::task::spawn_blocking(move || vault::delete(&module, &key)).await? {
+                        Ok(()) => tx.send(ServerMsg::Vault(tokio::task::spawn_blocking(vault::list).await.unwrap_or_default())).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("vault: {e:#}"))).await?,
+                    }
+                }
                 ClientMsg::Digest { since } => {
                     let tasks = hub.tasks.snapshot();
                     let needs: Vec<String> = hub

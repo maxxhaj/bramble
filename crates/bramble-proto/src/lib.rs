@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 35;
+pub const VERSION: u16 = 36;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -656,6 +656,14 @@ pub enum ClientMsg {
     /// Send mail to a teammate's agent. `kind`: chat | handoff | status | result.
     /// Replies `Mesh` on success, `Error` otherwise (e.g. text looks like a secret).
     MeshSend { peer: String, text: String, kind: String, context: String, task: String },
+    /// v36 vault: list modules and key names (never values).
+    VaultList,
+    /// v36: one value, answered only to the asking client.
+    VaultGet { module: String, key: String },
+    /// v36: set a key (new module lands in local/); answers Vault.
+    VaultSet { module: String, key: String, value: String },
+    /// v36: remove a key; answers Vault.
+    VaultDelete { module: String, key: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1095,6 +1103,10 @@ pub enum ServerMsg {
     // ---- v35
     /// Reply to `Mesh` / `MeshSend`; also broadcast when new mail lands.
     Mesh(MeshView),
+    /// v36 vault modules, names only.
+    Vault(Vec<VaultModule>),
+    /// v36: a revealed value, only ever sent to the client that asked.
+    VaultValue { module: String, key: String, value: String },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2198,4 +2210,12 @@ pub struct Digest {
     pub needs_you: Vec<String>,
     /// Files that landed in the drop folder since `since`.
     pub dropped: Vec<String>,
+}
+
+/// v36: one encrypted vault file. `name` like "PostMortem", `group` infra | projects | local.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct VaultModule {
+    pub name: String,
+    pub group: String,
+    pub keys: Vec<String>,
 }

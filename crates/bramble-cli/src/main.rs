@@ -709,6 +709,34 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "vault" => {
+            // bramble vault                      modules + key names (no values)
+            // bramble vault get MODULE KEY | set MODULE KEY (value from stdin) | rm MODULE KEY
+            let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+            let m = match a(1).as_str() {
+                "get" => ClientMsg::VaultGet { module: a(2), key: a(3) },
+                "set" => {
+                    let mut v = String::new();
+                    std::io::stdin().read_line(&mut v)?;
+                    ClientMsg::VaultSet { module: a(2), key: a(3), value: v.trim_end_matches(['\n', '\r']).to_string() }
+                }
+                "rm" => ClientMsg::VaultDelete { module: a(2), key: a(3) },
+                _ => ClientMsg::VaultList,
+            };
+            write_msg(&mut w, &m).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Vault(v)) => {
+                        for m in v { println!("{:<10} {:<28} {}", m.group, m.name, m.keys.join(" ")); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::VaultValue { value, .. }) => { println!("{value}"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "push" => {
             let m = match args.get(1).map(|s| s.as_str()) {
                 None => ClientMsg::GetPush,
