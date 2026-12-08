@@ -972,6 +972,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bramble-beam"
+version = "0.1.0"
+dependencies = [
+ "bramble-proto",
+]
+
+[[package]]
 name = "bramble-cli"
 version = "0.1.0"
 dependencies = [
@@ -1031,6 +1038,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "base64 0.22.1",
+ "bramble-beam",
  "bramble-proto",
  "bramble-scheduler",
  "iroh",
