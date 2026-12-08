@@ -1,0 +1,11 @@
+[package]
+name = "bramble-scheduler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bramble-proto.workspace = true
+anyhow.workspace = true
+parking_lot = "0.12"
+serde_json = "1"

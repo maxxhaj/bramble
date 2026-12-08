@@ -1,0 +1,8 @@
+[package]
+name = "bramble-beam"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bramble-proto.workspace = true

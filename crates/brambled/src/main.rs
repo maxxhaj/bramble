@@ -29,6 +29,7 @@ mod rec;
 mod since;
 mod push;
 mod knife;
+mod mesh;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -427,6 +428,11 @@ async fn serve() -> Result<()> {
             std::process::exit(0);
         });
     }
+    {
+        // v35 Pip Mesh: handoffs become cards, mail becomes a notification
+        let (hub, events) = (hub.clone(), events.clone());
+        tokio::spawn(mesh::watch(hub, events));
+    }
     if std::env::var_os("BRAMBLE_NO_QUIC").is_none() {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
@@ -540,6 +546,12 @@ where
                     | ServerMsg::Heard { .. }
             ) && ver_fwd.load(Ordering::Relaxed) < 33
             {
+                continue;
+            }
+            if matches!(m, ServerMsg::ScheduleDone(_)) && ver_fwd.load(Ordering::Relaxed) < 34 {
+                continue;
+            }
+            if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
                 continue;
             }
             // v32 Show: older clients that know Jupyter (v15+) open the same page through it.
@@ -1529,7 +1541,14 @@ where
                 }
                 ClientMsg::CardAnswer { id, answer } => match hub.cards.answer(id) {
                     Ok(_) => {
-                        let _ = events.send(ServerMsg::CardAnswered { id, answer, by: device.clone() });
+                        let _ = events.send(ServerMsg::CardAnswered { id, answer: answer.clone(), by: device.clone() });
+                        let events = events.clone();
+                        tokio::spawn(async move {
+                            if let Some(note) = mesh::answered(id, &answer).await {
+                                let _ = events.send(ServerMsg::Notify { title: "mesh".into(), body: note, tmux: None });
+                                let _ = events.send(ServerMsg::Mesh(mesh::view()));
+                            }
+                        });
                     }
                     Err(e) => tx.send(ServerMsg::Error(format!("card: {e:#}"))).await?,
                 },
@@ -1546,6 +1565,28 @@ where
                     Err(e) => tx.send(ServerMsg::Error(format!("schedule: {e:#}"))).await?,
                 },
                 ClientMsg::ListSchedules => tx.send(ServerMsg::Schedules(hub.schedule.list())).await?,
+                ClientMsg::ListDone => tx.send(ServerMsg::JobsDone(hub.schedule.done())).await?,
+                ClientMsg::Mesh => tx.send(ServerMsg::Mesh(tokio::task::spawn_blocking(mesh::view).await?)).await?,
+                ClientMsg::MeshSend { peer, text, kind, context, task } => match mesh::send(&peer, &text, &kind, &context, &task).await {
+                    Ok(()) => {
+                        let _ = events.send(ServerMsg::Mesh(mesh::view()));
+                    }
+                    Err(e) => tx.send(ServerMsg::Error(format!("mesh: {e:#}"))).await?,
+                },
+                ClientMsg::Digest { since } => {
+                    let tasks = hub.tasks.snapshot();
+                    let needs: Vec<String> = hub
+                        .world
+                        .tmux
+                        .lock()
+                        .iter()
+                        .filter(|t| t.agent.is_some() && t.status == bramble_proto::AgentStatus::NeedsYou)
+                        .map(|t| t.name.clone())
+                        .collect();
+                    let (done, pending, cards) = (hub.schedule.done(), hub.schedule.list().len(), hub.cards.open().len());
+                    let d = tokio::task::spawn_blocking(move || knife::digest(since, &tasks, &done, pending, cards, needs)).await?;
+                    tx.send(ServerMsg::Digest(d)).await?
+                }
                 ClientMsg::SetRails { tmux, rules } => {
                     if tmux.trim().is_empty() {
                         tx.send(ServerMsg::Error("rails: no tmux session".into())).await?;
@@ -2161,15 +2202,35 @@ async fn fire(hub: &Arc<Hub>, events: &broadcast::Sender<ServerMsg>, s: bramble_
                 Err(e) => Err(format!("tell {tmux}: {e}")),
             }
         }
-        Job::Run { cwd, cmd } => match knife::spawn_run(&cwd, &cmd) {
-            Ok(pid) => Ok(format!("ran `{cmd}` in {cwd} (pid {pid})")),
-            Err(e) => Err(format!("run `{cmd}`: {e:#}")),
-        },
+        Job::Run { cwd, cmd } => {
+            let (h, ev, id, what) = (hub.clone(), events.clone(), s.id, format!("`{cmd}` in {}", knife::short(&cwd)));
+            let w = what.clone();
+            match knife::spawn_run(s.id, &cwd, &cmd, move |ok, tail| {
+                let d = bramble_proto::JobDone { id, at: knife::now(), what: w.clone(), ok, tail: tail.clone() };
+                h.schedule.finish(d.clone());
+                let _ = ev.send(ServerMsg::ScheduleDone(d));
+                let title = if ok { "scheduled run finished" } else { "scheduled run failed" };
+                let _ = ev.send(ServerMsg::Notify { title: title.into(), body: format!("{w}\n{}", tail.lines().last().unwrap_or("")), tmux: None });
+            }) {
+                // finished later, by the watcher above
+                Ok(_) => return knife::log(&format!("#{} started: {what}", s.id)),
+                Err(e) => Err(format!("run {what}: {e:#}")),
+            }
+        }
     };
+    let d = bramble_proto::JobDone {
+        id: s.id,
+        at: knife::now(),
+        what: knife::unhome(match &what { Ok(b) | Err(b) => b }),
+        ok: what.is_ok(),
+        tail: match &what { Ok(_) => String::new(), Err(e) => knife::unhome(e) },
+    };
+    hub.schedule.finish(d.clone());
+    let _ = events.send(ServerMsg::ScheduleDone(d));
     let (title, body) = match &what {
         Ok(b) => ("scheduled job ran".to_string(), b.clone()),
         Err(b) => ("scheduled job failed".to_string(), b.clone()),
     };
     knife::log(&format!("#{} {}: {}", s.id, if what.is_ok() { "ok" } else { "FAILED" }, body));
-    let _ = events.send(ServerMsg::Notify { title, body, tmux: None });
+    let _ = events.send(ServerMsg::Notify { title, body: knife::unhome(&body), tmux: None });
 }

@@ -1,0 +1,28 @@
+# mesh: Pip Mesh mailbox (WireGuard peers, A2A-shaped mail, never executes) (docs/SERVICES.md stage 1).
+# Linux runner on purpose (private repo: Linux minutes are 1x, macOS 10x).
+name: mesh
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "services/mesh/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+  push:
+    branches: [master]
+    paths:
+      - "services/mesh/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+concurrency:
+  group: mesh-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: mesh }
+      - run: cargo test -p bramble-mesh

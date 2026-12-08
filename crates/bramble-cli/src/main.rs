@@ -111,6 +111,8 @@ async fn connect(ssh: Option<&str>) -> Result<(Rd, Wr, Option<tokio::process::Ch
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|s| s.as_str()) == Some("card") && args.get(1).map(|s| s.as_str()) == Some("wait") { args.remove(1); args[0] = "card-wait".into(); }
+    if args.first().map(|s| s.as_str()) == Some("card") && args.get(1).map(|s| s.as_str()) == Some("answer") { args.remove(1); args[0] = "card-answer".into(); }
     let mut ssh = None;
     if args.first().map(|s| s.as_str()) == Some("--ssh") {
         args.remove(0);
@@ -482,12 +484,14 @@ async fn main() -> Result<()> {
         "card" => {
             let sub = args.get(1).cloned().unwrap_or_default();
             let mut opts = vec![];
+            let mut items = vec![];
             let (mut title, mut note, mut free, mut wait) = (None, String::new(), true, true);
             let mut pos = vec![];
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
                     "-o" | "--option" => { i += 1; opts.push(args.get(i).cloned().context("-o needs a value")?); }
+                    "-i" | "--item" => { i += 1; items.push(args.get(i).cloned().context("-i needs a value")?); }
                     "--title" => { i += 1; title = args.get(i).cloned(); }
                     "--note" => { i += 1; note = args.get(i).cloned().unwrap_or_default(); }
                     "--no-free" => free = false,
@@ -514,14 +518,30 @@ async fn main() -> Result<()> {
                     title.get_or_insert_with(|| format!("look at this diff ({})", dir.rsplit('/').next().unwrap_or("")));
                     bramble_proto::CardBody::Diff { dir, note, files: vec![], options: opts }
                 }
-                _ => bail!("usage: bramble card ask QUESTION [-o OPT]... | card diff [DIR] [--note TEXT]"),
+                // plan: items are "-i TEXT"; prefix "[x] " done, "[~] " in progress
+                "plan" => {
+                    let text = pos.join(" ");
+                    if items.is_empty() { bail!("usage: bramble card plan [TEXT] -i ITEM [-i ITEM]..."); }
+                    title.get_or_insert_with(|| if text.trim().is_empty() { "plan".into() } else { text.lines().next().unwrap_or("").chars().take(80).collect() });
+                    let items = items
+                        .into_iter()
+                        .map(|t| {
+                            let (state, t) = if let Some(r) = t.strip_prefix("[x] ") { ("completed", r) } else if let Some(r) = t.strip_prefix("[~] ") { ("in_progress", r) } else { ("pending", t.as_str()) };
+                            bramble_proto::PlanItem { text: t.to_string(), state: state.into() }
+                        })
+                        .collect();
+                    bramble_proto::CardBody::Plan { text, items }
+                }
+                _ => bail!("usage: bramble card ask QUESTION [-o OPT]... | card diff [DIR] [--note TEXT] | card plan [TEXT] -i ITEM..."),
             };
             let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u64;
             let card = bramble_proto::AskCard { id, from, title: title.unwrap_or_default(), body, at: 0 };
             write_msg(&mut w, &ClientMsg::PostCard(card)).await?;
+            let mut seen = false;
             loop {
                 match read_msg(&mut r).await? {
                     Some(ServerMsg::Card(c)) if c.id == id && !wait => { println!("card {id} posted"); return Ok(()); }
+                    Some(ServerMsg::Card(c)) if c.id == id && !seen => { seen = true; eprintln!("card {id} is on every screen; waiting for the answer"); }
                     Some(ServerMsg::CardAnswered { id: got, answer, by }) if got == id => {
                         if answer.is_empty() { eprintln!("dismissed on {by}"); std::process::exit(2); }
                         eprintln!("answered on {by}");
@@ -529,7 +549,41 @@ async fn main() -> Result<()> {
                         return Ok(());
                     }
                     Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => { eprintln!("lost the connection; card {id} is still open. wait again with: bramble card wait {id}"); std::process::exit(3) }
+                    _ => {}
+                }
+            }
+        }
+        // card-wait is `card wait ID`, routed here so the posting code above stays simple
+        "card-answer" => {
+            // bramble card answer ID TEXT  (empty TEXT dismisses)
+            let id: u64 = args.get(1).and_then(|s| s.parse().ok()).context("bramble card answer ID TEXT")?;
+            write_msg(&mut w, &ClientMsg::CardAnswer { id, answer: args.get(2).cloned().unwrap_or_default() }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::CardAnswered { id: got, .. }) if got == id => { println!("card {id} answered"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
                     None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "card-wait" => {
+            let id: u64 = args.get(1).and_then(|s| s.parse().ok()).context("usage: bramble card wait ID")?;
+            let mut open = false;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Card(c)) if c.id == id => open = true,
+                    // Rails comes right after the open cards in the welcome burst
+                    Some(ServerMsg::Rails(_)) if !open => { eprintln!("card {id} is not open (answered or dismissed already)"); std::process::exit(4) }
+                    Some(ServerMsg::CardAnswered { id: got, answer, by }) if got == id => {
+                        if answer.is_empty() { eprintln!("dismissed on {by}"); std::process::exit(2); }
+                        eprintln!("answered on {by}");
+                        println!("{answer}");
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => { eprintln!("lost the connection; card {id} is still open. wait again with: bramble card wait {id}"); std::process::exit(3) }
                     _ => {}
                 }
             }
@@ -544,6 +598,7 @@ async fn main() -> Result<()> {
             let a = |i: usize| args.get(i).cloned().unwrap_or_default();
             let m = match a(1).as_str() {
                 "" | "ls" => ClientMsg::ListSchedules,
+                "done" => ClientMsg::ListDone,
                 "rm" => ClientMsg::Unschedule { id: a(2).parse().context("at rm ID")? },
                 when => {
                     let at: u64 = match when.parse() {
@@ -586,6 +641,65 @@ async fn main() -> Result<()> {
                                 bramble_proto::Job::Run { cwd, cmd } => format!("run `{cmd}` in {cwd}"),
                             };
                             println!("#{:<3} {when:<10} {what}  (by {})", s.id, s.by);
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::JobsDone(v)) => {
+                        if v.is_empty() { println!("no finished jobs"); }
+                        for d in v.iter().take(20) {
+                            println!("#{:<3} {} {}", d.id, if d.ok { "ok    " } else { "FAILED" }, d.what);
+                            for l in d.tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev() { println!("       {l}"); }
+                        }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        // digest [SINCE_UNIX] [--raw]: the morning card as text
+        "digest" => {
+            let since = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            write_msg(&mut w, &ClientMsg::Digest { since }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Digest(d)) => {
+                        if args.iter().any(|a| a == "--raw") { println!("{d:#?}"); return Ok(()); }
+                        println!("{}", d.headline);
+                        for t in &d.tasks { println!("  task #{} {:?} {} ({}) +{} -{}", t.id, t.state, t.title, t.repo, t.added, t.removed); }
+                        for j in &d.done { println!("  job #{} {} {}", j.id, if j.ok { "ok" } else { "FAILED" }, j.what); }
+                        for n in &d.needs_you { println!("  needs you: {n}"); }
+                        for f in &d.dropped { println!("  dropped: {f}"); }
+                        println!("  {} open cards, {} jobs pending", d.cards, d.pending);
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "mesh" => {
+            // bramble mesh                       peers + recent mail
+            // bramble mesh send PEER TEXT [--kind K] [--context C] [--task T]
+            let flag = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+            if args.get(1).map(|s| s.as_str()) == Some("send") {
+                let (Some(peer), Some(text)) = (args.get(2), args.get(3)) else { bail!("bramble mesh send PEER TEXT [--kind chat|handoff|status|result] [--context C] [--task T]") };
+                write_msg(&mut w, &ClientMsg::MeshSend { peer: peer.clone(), text: text.clone(), kind: flag("--kind"), context: flag("--context"), task: flag("--task") }).await?;
+            } else {
+                write_msg(&mut w, &ClientMsg::Mesh).await?;
+            }
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Mesh(v)) => {
+                        if !v.up { println!("mesh not set up here (no peers.json)"); return Ok(()); }
+                        let peers: Vec<String> = v.peers.iter().map(|p| format!("{} ({})", p.name, p.ip)).collect();
+                        println!("peers: {}", if peers.is_empty() { "none yet".into() } else { peers.join(", ") });
+                        for m in v.recent.iter().take(15).rev() {
+                            let who = if m.from == "you" { format!("you → {}", m.to) } else { m.from.clone() };
+                            let extra = m.brief.as_ref().map(|b| format!(" [{b}]")).unwrap_or_default() + &m.link.as_ref().map(|l| format!(" {l}")).unwrap_or_default();
+                            println!("  {}{} {} ({}): {}{}", if m.unread { "● " } else { "" }, who, m.kind, m.context, m.text.lines().next().unwrap_or(""), extra);
                         }
                         return Ok(());
                     }

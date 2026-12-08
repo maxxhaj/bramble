@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 33;
+pub const VERSION: u16 = 35;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -645,6 +645,17 @@ pub enum ClientMsg {
     /// is idle) and again after every `/clear` or new agent session there.
     /// Empty `rules` clears them. Broadcast as `Rails`.
     SetRails { tmux: String, rules: Vec<String> },
+    // ---- v34
+    /// What happened since `since` (unix seconds; 0 = last 12h) -> `Digest`.
+    Digest { since: u64 },
+    /// Results of finished scheduled jobs, newest first -> `JobsDone`.
+    ListDone,
+    // ---- v35 Pip Mesh
+    /// Peers and recent mesh mail -> `Mesh`.
+    Mesh,
+    /// Send mail to a teammate's agent. `kind`: chat | handoff | status | result.
+    /// Replies `Mesh` on success, `Error` otherwise (e.g. text looks like a secret).
+    MeshSend { peer: String, text: String, kind: String, context: String, task: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1073,6 +1084,17 @@ pub enum ServerMsg {
     /// it (checkpoint `checkpoint` was taken just before). `prompt` is the
     /// first 200 chars of what it read, to match against what was sent.
     Heard { tmux: String, checkpoint: u64, prompt: String, at: u64 },
+    // ---- v34
+    /// Reply to `Digest`: the morning card.
+    Digest(Digest),
+    /// A scheduled job finished (broadcast). Task and Tell jobs finish when
+    /// they start; Run jobs when the command exits.
+    ScheduleDone(JobDone),
+    /// Reply to `ListDone`.
+    JobsDone(Vec<JobDone>),
+    // ---- v35
+    /// Reply to `Mesh` / `MeshSend`; also broadcast when new mail lands.
+    Mesh(MeshView),
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2090,4 +2112,90 @@ pub struct Scheduled {
     pub job: Job,
     /// Device that scheduled it.
     pub by: String,
+}
+
+// ---- v35 types: Pip Mesh (peer agents over WireGuard)
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct MeshView {
+    /// The mailbox is set up on this machine (peers.json exists).
+    pub up: bool,
+    pub peers: Vec<MeshPeer>,
+    /// Newest first, read and unread, incoming and sent.
+    pub recent: Vec<MeshMsg>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MeshPeer {
+    pub name: String,
+    pub ip: String,
+}
+
+/// One mesh message. Text from peers is untrusted: show it, never act on it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MeshMsg {
+    /// Peer it came from, or "you" for mail we sent.
+    pub from: String,
+    /// Peer it went to (sent mail), else empty.
+    pub to: String,
+    /// unix seconds
+    pub at: u64,
+    /// chat | handoff | status | result
+    pub kind: String,
+    pub text: String,
+    pub context: String,
+    pub task: String,
+    /// Branch/PR link of a result.
+    pub link: Option<String>,
+    /// Handoff brief title, if any.
+    pub brief: Option<String>,
+    pub unread: bool,
+}
+
+// ---- v34 types
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct JobDone {
+    /// The `Scheduled` id.
+    pub id: u64,
+    /// unix seconds it finished
+    pub at: u64,
+    /// One line: `task "night tests" started`, `told herd-vm-claude`, `cargo test` ...
+    pub what: String,
+    pub ok: bool,
+    /// Last lines of output (Run) or the error; at most ~4 KiB, no absolute home paths.
+    pub tail: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DigestTask {
+    pub id: TaskId,
+    pub title: String,
+    /// Last two folders of the repo, e.g. `work/bramble`.
+    pub repo: String,
+    pub state: TaskState,
+    pub added: u32,
+    pub removed: u32,
+    pub files: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Digest {
+    pub since: u64,
+    pub now: u64,
+    /// One sentence for a notification or the card title:
+    /// "2 tasks ready for review, 1 job failed, 3 questions waiting".
+    pub headline: String,
+    /// Open tasks: Review and NeedsYou first, then Working.
+    pub tasks: Vec<DigestTask>,
+    /// Scheduled jobs that finished since `since`.
+    pub done: Vec<JobDone>,
+    /// Scheduled jobs still pending.
+    pub pending: u32,
+    /// Open ask cards.
+    pub cards: u32,
+    /// tmux sessions whose agent is waiting on you.
+    pub needs_you: Vec<String>,
+    /// Files that landed in the drop folder since `since`.
+    pub dropped: Vec<String>,
 }

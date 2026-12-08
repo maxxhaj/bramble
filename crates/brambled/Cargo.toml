@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 bramble-proto.workspace = true
+bramble-scheduler.workspace = true
+bramble-beam.workspace = true
+bramble-mesh.workspace = true
 anyhow.workspace = true
 iroh.workspace = true
 iroh-relay = { version = "1.5", features = ["server"] }
