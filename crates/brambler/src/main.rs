@@ -679,6 +679,21 @@ impl Brambler {
         if std::env::args().any(|a| a == "--accounts") {
             s.open_accounts();
         }
+        if std::env::args().any(|a| a == "--digest") {
+            let now = activity::now_s() as u64;
+            let t = |id, title: &str, repo: &str, state, a, r, f| bramble_proto::DigestTask { id, title: title.into(), repo: repo.into(), state, added: a, removed: r, files: f };
+            s.on_knife(ServerMsg::Digest(bramble_proto::Digest {
+                since: now - 12 * 3600,
+                now,
+                headline: "2 tasks ready for review, 1 scheduled job failed".into(),
+                tasks: vec![t(1, "Split the scheduler into its own crate", "work/bramble", bramble_proto::TaskState::Review, 412, 96, 9), t(2, "Fix the beam listing sort", "work/bramble", bramble_proto::TaskState::Review, 18, 4, 2), t(3, "Port the phone cards screen", "work/lookout", bramble_proto::TaskState::Working, 0, 0, 0)],
+                done: vec![bramble_proto::JobDone { id: 4, at: now - 5 * 3600, what: "cargo test".into(), ok: false, tail: "error[E0432]: unresolved import `bramble_beam`".into() }, bramble_proto::JobDone { id: 5, at: now - 7 * 3600, what: "task \"night tests\" started".into(), ok: true, tail: String::new() }],
+                pending: 1,
+                cards: 0,
+                needs_you: vec![],
+                dropped: vec!["notes.pdf".into()],
+            }));
+        }
         // --library opens the extension library; --palette=QUERY opens cmd+K with a query (used to check screens)
         if std::env::args().any(|a| a == "--cards") {
             let now = activity::now_s() as u64;
@@ -943,7 +958,7 @@ impl Brambler {
                 ServerMsg::Devices(d) => self.ctl.devices = d,
                 ServerMsg::Audit(a) => self.ctl.audit = a,
                 ServerMsg::Inbox(v) => self.on_inbox(v),
-                m @ (ServerMsg::Card(_) | ServerMsg::CardAnswered { .. } | ServerMsg::Schedules(_) | ServerMsg::Rails(_) | ServerMsg::Heard { .. } | ServerMsg::Beam { .. } | ServerMsg::TaskExtras(_) | ServerMsg::Ext { .. }) => self.on_knife(m),
+                m @ (ServerMsg::Card(_) | ServerMsg::CardAnswered { .. } | ServerMsg::Schedules(_) | ServerMsg::Rails(_) | ServerMsg::Heard { .. } | ServerMsg::Beam { .. } | ServerMsg::TaskExtras(_) | ServerMsg::Ext { .. } | ServerMsg::Digest(_) | ServerMsg::ScheduleDone(_)) => self.on_knife(m),
                 ServerMsg::Checkpoints { tmux, list } => self.on_checkpoints(tmux, list),
                 ServerMsg::CheckpointDone { ok, msg } => self.on_checkpoint_done(ok, msg),
                 ServerMsg::Usage(u) => self.act.usage = Some(u),

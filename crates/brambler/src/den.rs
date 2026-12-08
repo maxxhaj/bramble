@@ -99,7 +99,7 @@ impl Brambler {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(div().flex().flex_wrap().gap(px(12.)).text_size(px(40.)).line_height(px(46.)).child(div().text_color(rgb(FG)).child(greeting(now))).child(div().text_color(rgb(tone)).child(line)))
+            .child(div().flex().flex_wrap().gap(px(12.)).text_size(px(if self.win_w < 800.0 { 30. } else { 40. })).line_height(px(if self.win_w < 800.0 { 36. } else { 46. })).child(div().text_color(rgb(FG)).child(greeting(now))).child(div().text_color(rgb(tone)).child(line)))
             .child(
                 div()
                     .flex()
@@ -233,7 +233,6 @@ impl Brambler {
         } else {
             pack
         };
-        let pack_section = div().flex().flex_col().gap(px(26.)).children(self.recent_view(cx)).child(pack_section);
 
         // ── the night, or the console when a `!command` ran
         let night = if !self.run_out.is_empty() || self.running.is_some() {
@@ -254,6 +253,8 @@ impl Brambler {
                     })),
                 ))
                 .child(out)
+        } else if let Some(d) = self.digest_view(cx) {
+            d
         } else {
             let mut story: Vec<(u32, String, String)> = vec![];
             let mut inbox: Vec<_> = self.act.inbox.iter().collect();
@@ -352,9 +353,8 @@ impl Brambler {
                     }))),
             )
             .child(div().px(px(22.)).text_size(px(12.5)).text_color(rgb(if bad { RED } else { FAINT })).child(hint));
-        let mut scroll = div().id("den-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(26.)).child(head).children(ask);
+        let mut scroll = div().id("den-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(26.)).child(head).children(ask).children(night).children(self.recent_view(cx));
         scroll = scroll.child(div().flex().flex_col().gap(px(12.)).child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("AGENTS")).child(pack));
-        scroll = scroll.children(night);
         div().size_full().flex().flex_col().gap(px(18.)).px(px(pad)).pt(px(34.)).pb(px(crate::home::DOCK_ROOM + 6.)).font_family(UI).child(scroll).child(bar)
     }
 }

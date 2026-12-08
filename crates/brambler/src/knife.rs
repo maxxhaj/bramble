@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use bramble_proto::*;
 use gpui_kit::*;
 
-use crate::view::{alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, UI};
+use crate::view::{alpha, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, RED, STEEL, UI};
 use crate::{Brambler, View};
 
 const INK: u32 = 0x12142a;
@@ -25,6 +25,9 @@ pub struct Knife {
     pub beam_open: bool,
     pub scheds: Vec<Scheduled>,
     pub extras: HashMap<TaskId, TaskExtra>,
+    /// The morning card: what happened since you last looked, from the server (v34).
+    pub digest: Option<Digest>,
+    pub digest_t: Option<std::time::Instant>,
 }
 
 pub use bramble_logic::plan::plan_answer;
@@ -53,6 +56,86 @@ pub fn size(b: u64) -> String {
 }
 
 impl Brambler {
+    /// "While you were away": the server's one-sentence headline, then what is ready for you, what ran, what landed.
+    pub(crate) fn digest_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let d = self.kn.digest.as_ref()?;
+        if d.tasks.is_empty() && d.done.is_empty() && d.dropped.is_empty() {
+            return None;
+        }
+        let dot = |c: u32| div().size(px(7.)).flex_none().rounded_full().bg(rgb(c));
+        let mut col = div().flex().flex_col().gap(px(10.)).child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("WHILE YOU WERE AWAY"));
+        if !d.headline.is_empty() {
+            col = col.child(div().text_size(px(20.)).text_color(rgb(FG)).child(d.headline.clone()));
+        }
+        let mut rows = div().flex().flex_col().gap(px(2.));
+        let row = |id: ElementId| div().id(id).min_h(px(48.)).px(px(12.)).py(px(6.)).flex().items_center().gap(px(12.)).rounded(px(10.));
+        for (i, t) in d.tasks.iter().take(6).enumerate() {
+            let color = match t.state {
+                TaskState::NeedsYou => RED,
+                TaskState::Review => GREEN,
+                _ => AMBER,
+            };
+            let state = match t.state {
+                TaskState::NeedsYou => "needs you",
+                TaskState::Review => "ready to review",
+                _ => "working",
+            };
+            let change = if t.files > 0 { format!("  ·  +{} −{}  ·  {} file{}", t.added, t.removed, t.files, if t.files == 1 { "" } else { "s" }) } else { String::new() };
+            rows = rows.child(
+                row(ElementId::Name(format!("dg-t{i}").into()))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .child(dot(color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().truncate().text_size(px(15.)).text_color(rgb(FG)).child(t.title.clone()))
+                            .child(div().truncate().text_size(px(12.5)).text_color(rgb(MUTED)).child(format!("{state}  ·  {}{change}", t.repo))),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_mode(crate::sys::Mode::Git);
+                        cx.notify();
+                    })),
+            );
+        }
+        for (i, j) in d.done.iter().take(4).enumerate() {
+            let last = j.tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+            let sub = if j.ok { format!("{}  ·  done", crate::den::clock(j.at as i64)) } else { format!("{}  ·  failed  ·  {last}", crate::den::clock(j.at as i64)) };
+            rows = rows.child(
+                row(ElementId::Name(format!("dg-j{i}").into()))
+                    .child(dot(if j.ok { GREEN } else { RED }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().truncate().text_size(px(15.)).text_color(rgb(FG)).child(j.what.clone()))
+                            .child(div().truncate().text_size(px(12.5)).text_color(rgb(if j.ok { MUTED } else { RED })).child(sub)),
+                    ),
+            );
+        }
+        if !d.dropped.is_empty() {
+            rows = rows.child(
+                row(ElementId::Name("dg-beam".into()))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(PANEL)))
+                    .child(dot(STEEL))
+                    .child(div().text_size(px(15.)).text_color(rgb(FG)).child(format!("{} file{} in Beam", d.dropped.len(), if d.dropped.len() == 1 { "" } else { "s" })))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.kn.beam_open = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(col.child(rows))
+    }
+
     pub(crate) fn on_knife(&mut self, m: ServerMsg) {
         let k = &mut self.kn;
         match m {
@@ -66,6 +149,8 @@ impl Brambler {
             }
             ServerMsg::CardAnswered { id, .. } => k.cards.retain(|c| c.id != id),
             ServerMsg::Schedules(v) => k.scheds = v,
+            ServerMsg::Digest(d) => k.digest = Some(d),
+            ServerMsg::ScheduleDone(_) => k.digest_t = None,
             ServerMsg::Rails(v) => k.rails = v.into_iter().map(|r| (r.tmux, r.rules)).collect(),
             ServerMsg::Heard { tmux, at, .. } => {
                 if let Some(c) = self.chats.get_mut(&tmux) {
@@ -94,6 +179,10 @@ impl Brambler {
             self.kn_asked = std::time::Instant::now();
             self.send(ClientMsg::BeamList);
             self.send(ClientMsg::ListSchedules);
+        }
+        if self.conn == crate::Conn::Online && self.kn.digest_t.map_or(true, |t| t.elapsed().as_secs() >= 60) {
+            self.kn.digest_t = Some(std::time::Instant::now());
+            self.send(ClientMsg::Digest { since: 0 });
         }
     }
 
