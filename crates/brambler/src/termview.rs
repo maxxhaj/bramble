@@ -127,6 +127,12 @@ impl Brambler {
             return;
         }
         for (id, _, _, w, h) in self.pane_rects() {
+            // another device (the phone) can hold a terminal's size; the pane you are looking at takes it back, once per focus
+            if self.view == View::Term(id) && self.taken != Some(id) && self.size_owner.get(&id).map_or(false, |(you, _)| !*you) {
+                self.taken = Some(id);
+                self.send(ClientMsg::TakeSize { session: id });
+                self.sent_sizes.remove(&id);
+            }
             let (top, bot) = self.skip(id);
             let cols = (((w - 2.0 - PADX * 2.0) / cw).floor() as u16).max(20);
             let rows = (((h - 2.0 - HEAD - PADY * 2.0) / lh).floor() as u16).max(4) + top + bot;
@@ -406,6 +412,11 @@ impl Brambler {
         }
         window.focus(&self.focus, cx);
         cx.notify();
+        // a click is you saying "this is the screen I am using": take the size if another device holds it
+        if self.size_owner.get(&id).map_or(false, |(you, _)| !*you) {
+            self.send(ClientMsg::TakeSize { session: id });
+            self.sent_sizes.remove(&id);
+        }
         let Some(c) = self.cell_at(id, ev.position) else { return };
         // alt-drag hands the whole gesture to the program
         if ev.modifiers.alt && self.wants_mouse(id) {

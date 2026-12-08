@@ -257,6 +257,8 @@ struct Brambler {
     sys: sys::Sys,
     confirm: Option<sys::Confirm>,
     size_owner: HashMap<SessionId, (bool, String)>,
+    /// The pane that already took the size back this time it came into focus.
+    taken: Option<SessionId>,
     _rx: Task<()>,
 }
 
@@ -569,6 +571,7 @@ impl Brambler {
             sys: sys::Sys::default(),
             confirm: None,
             size_owner: HashMap::new(),
+            taken: None,
             _rx: rx,
         };
         s._home_tick = Some(Self::home_ticker(cx));
@@ -829,6 +832,7 @@ impl Brambler {
                 self.opened.clear();
                 self.attach_q.clear();
                 self.sent_sizes.clear();
+                self.taken = None;
                 self.execs.clear();
                 self.team_msgs.clear();
                 self.pstate.clear();
@@ -1148,6 +1152,9 @@ impl Brambler {
                     let _ = tmux;
                 }
                 ServerMsg::SizeOwner { session, you, device } => {
+                    if you && self.taken == Some(session) {
+                        self.sent_sizes.remove(&session);
+                    }
                     self.size_owner.insert(session, (you, device));
                 }
                 _ => {} // layout: later
