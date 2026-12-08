@@ -52,6 +52,9 @@ pub struct OpenFile {
 
 #[derive(Default)]
 pub struct Sys {
+    /// A file and line to scroll to (and mark) once it has loaded: from a compiler error in a terminal.
+    pub goto: Option<(String, u32)>,
+    pub view_scroll: ScrollHandle,
     /// The open project or worktree: Files shows it as a tree, quick open and search stay inside it.
     pub root: Option<String>,
     pub tree: std::collections::HashMap<String, Vec<DirEntry>>,
@@ -1061,21 +1064,24 @@ impl Brambler {
                 } else if f.binary {
                     right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child(format!("binary file, {}", size(f.size))));
                 } else {
-                    let mut body = div().flex().flex_col().py(px(8.)).font_family(MONO).text_size(px(12.));
+                    let mark = self.sys.goto.as_ref().filter(|(p, _)| *p == f.path).map(|(_, l)| *l as usize);
+                    let mut body = div().id("viewer").flex_1().min_h_0().overflow_scroll().track_scroll(&self.sys.view_scroll).flex().flex_col().py(px(8.)).font_family(MONO).text_size(px(12.));
                     for (n, l) in f.text.lines().enumerate().take(5000) {
                         body = body.child(
                             div()
                                 .flex()
                                 .h(px(19.))
+                                .flex_none()
                                 .whitespace_nowrap()
-                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(0x3a3633)).child(format!("{}", n + 1)))
+                                .bg(if mark == Some(n + 1) { alpha(ACCENT, 0.22) } else { alpha(BG, 0.0) })
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(if mark == Some(n + 1) { ACCENT } else { 0x3a3633 })).child(format!("{}", n + 1)))
                                 .child(div().text_color(rgb(0xcdbfb3)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
                         );
                     }
                     if f.truncated {
                         body = body.child(div().px(px(64.)).py(px(8.)).text_color(rgb(AMBER)).child("... truncated; the file is larger than what was loaded"));
                     }
-                    right = right.child(div().id("viewer").flex_1().min_h_0().overflow_scroll().child(body));
+                    right = right.child(body);
                 }
             }
         }

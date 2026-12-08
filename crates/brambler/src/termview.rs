@@ -161,6 +161,19 @@ impl Brambler {
 
     // ───────────────────────── tmux questions ─────────────────────────
 
+    /// cmd-click on `file:line` in a pane: open it, relative to that session's folder.
+    fn open_ref(&mut self, id: SessionId, path: String, line: u32) {
+        let abs = if path.starts_with('/') || path.starts_with('~') {
+            path
+        } else {
+            let cwd = self.tmux_name(id).and_then(|n| self.tmux.iter().find(|t| t.name == n)).map(|t| t.cwd.clone()).unwrap_or_default();
+            let rel = path.trim_start_matches("./");
+            format!("{}/{}", cwd.trim_end_matches('/'), rel)
+        };
+        self.sys.goto = Some((abs.clone(), line));
+        self.show_file(abs);
+    }
+
     pub(crate) fn tmux_name(&self, id: SessionId) -> Option<String> {
         self.tmux_att.iter().find(|(_, v)| **v == id).map(|(n, _)| n.clone())
     }
@@ -408,6 +421,8 @@ impl Brambler {
                     Some((port, path)) => self.preview_port(port, path, cx),
                     None => cx.open_url(&url),
                 }
+            } else if let Some((path, line)) = termrender::file_at(&row, c.1) {
+                self.open_ref(id, path, line);
             }
             return;
         }

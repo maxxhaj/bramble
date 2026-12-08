@@ -33,8 +33,29 @@ pub fn tidy(s: &str) -> String {
         .collect()
 }
 
+/// `src/main.c:12:5:` or `./a.rs:7` as a compiler prints it: the file and the 1-based line.
+pub fn file_ref(word: &str) -> Option<(String, u32)> {
+    let w = word.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '\'' | '"' | '`' | ',' | ';'));
+    let mut parts = w.splitn(3, ':');
+    let path = parts.next()?;
+    let line: u32 = parts.next()?.parse().ok()?;
+    let ok = (path.contains('/') || path.contains('.')) && !path.is_empty() && !path.contains("//") && line > 0;
+    ok.then(|| (path.to_string(), line))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compiler_references() {
+        use super::file_ref;
+        assert_eq!(file_ref("src/main.c:12:5:"), Some(("src/main.c".into(), 12)));
+        assert_eq!(file_ref("./a.rs:7"), Some(("./a.rs".into(), 7)));
+        assert_eq!(file_ref("(foo.go:3:1)"), Some(("foo.go".into(), 3)));
+        assert_eq!(file_ref("https://x.dev:8080/a"), None);
+        assert_eq!(file_ref("12:30"), None);
+        assert_eq!(file_ref("error:"), None);
+    }
+
     use super::{short_path, tidy};
 
     #[test]

@@ -1057,6 +1057,10 @@ impl Brambler {
                             self.sys.tabs.remove(0);
                         }
                     }
+                    match self.sys.goto.clone() {
+                        Some((p, line)) if p == path => self.sys.view_scroll.scroll_to_item((line as usize).saturating_sub(6)),
+                        _ => self.sys.goto = None,
+                    }
                     self.sys.file = Some(sys::OpenFile { path, text, size, mtime, truncated, binary });
                 }
                 ServerMsg::Chunk { path, offset, data, size, eof } => self.on_chunk(path, offset, data, size, eof),

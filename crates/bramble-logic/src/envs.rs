@@ -29,6 +29,21 @@ pub fn detect(root: &[String]) -> Vec<Env> {
     if has("go.mod") {
         v.push(Env { name: "Go", tasks: vec![("download", "go mod download"), ("build", "go build ./..."), ("test", "go test ./...")] });
     }
+    if has("CMakeLists.txt") {
+        v.push(Env { name: "C/C++", tasks: vec![("configure", "cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"), ("build", "cmake --build build -j"), ("test", "ctest --test-dir build --output-on-failure")] });
+    } else if has("meson.build") {
+        v.push(Env { name: "C/C++", tasks: vec![("setup", "meson setup build"), ("build", "meson compile -C build"), ("test", "meson test -C build")] });
+    } else if has("Makefile") || has("makefile") || has("GNUmakefile") {
+        v.push(Env { name: "Make", tasks: vec![("build", "make -j"), ("test", "make test"), ("clean", "make clean")] });
+    }
+    if has("pom.xml") {
+        v.push(Env { name: "Java", tasks: vec![("build", "mvn -q package"), ("test", "mvn -q test")] });
+    } else if has("build.gradle") || has("build.gradle.kts") {
+        v.push(Env { name: "Java", tasks: vec![("build", "./gradlew build"), ("test", "./gradlew test")] });
+    }
+    if has("build.zig") {
+        v.push(Env { name: "Zig", tasks: vec![("build", "zig build"), ("test", "zig build test")] });
+    }
     if has("flake.nix") {
         v.push(Env { name: "Nix", tasks: vec![("shell", "nix develop")] });
     }

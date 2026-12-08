@@ -84,6 +84,12 @@ pub fn word_at(row: &Row, col: u16) -> Option<(u16, u16)> {
     span_at(row, col, "()[]{}<>\"'`|,;│┃").map(|(a, b, _)| (a, b))
 }
 
+/// A compiler's `file:line:col` under a cell, for cmd-click.
+pub fn file_at(row: &Row, col: u16) -> Option<(String, u32)> {
+    let (_, _, word) = span_at(row, col, "<>\"'`│┃ ")?;
+    bramble_logic::paths::file_ref(&word)
+}
+
 /// The http(s) link under a cell, for cmd-click.
 pub fn url_at(row: &Row, col: u16) -> Option<String> {
     let (_, _, word) = span_at(row, col, "<>\"'`│┃")?;
