@@ -106,7 +106,7 @@ pub fn set(module: &str, key: &str, value: &str) -> Result<()> {
     ensure!(ok_key(key), "key names: letters, digits, _ - (dots for nested yaml)");
     match find(module) {
         Ok(p) => {
-            let o = Command::new("sops").arg("set").arg(&p).arg(path_expr(key)).arg(serde_json::to_string(value)?).stdin(Stdio::null()).output()?;
+            let o = Command::new("sops").current_dir(dir().parent().unwrap_or(Path::new("/"))).arg("set").arg(&p).arg(path_expr(key)).arg(serde_json::to_string(value)?).stdin(Stdio::null()).output()?;
             if !o.status.success() {
                 bail!("sops set failed: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
             }
@@ -117,7 +117,9 @@ pub fn set(module: &str, key: &str, value: &str) -> Result<()> {
             let d = dir().join("local");
             std::fs::create_dir_all(&d)?;
             let p = d.join(format!("{module}.enc.env"));
+            // run from the repo so sops finds herd-vm/.sops.yaml (creation rules)
             let mut c = Command::new("sops")
+                .current_dir(dir().parent().unwrap_or(Path::new("/")))
                 .args(["-e", "--input-type", "dotenv", "--output-type", "dotenv", "--filename-override"])
                 .arg(&p)
                 .arg("/dev/stdin")
