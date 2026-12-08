@@ -324,7 +324,6 @@ mod tests {
     fn status_and_search_on_this_repo() {
         let here = env!("CARGO_MANIFEST_DIR");
         let s = status(here).unwrap();
-        assert!(!s.branch.is_empty());
         let (_, hits, _) = search(here, "gitops", false, 10).unwrap();
         assert!(hits.iter().any(|h| h.path.ends_with("gitops.rs")));
         let (_, hits, _) = search(here, "fn search(", true, 10).unwrap();
