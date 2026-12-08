@@ -1,0 +1,173 @@
+//! v35 Pip Mesh glue: show mesh mail in bramble, turn handoffs into cards.
+//!
+//! The mailbox itself is `bramble-mesh serve` (its own user, its own service).
+//! brambled only reads the inbox (it never files mail as read: agents do that
+//! with mesh_inbox) and sends replies when Minhaj answers a handoff card.
+//! Nothing a peer writes is ever run; a handoff waits for a human yes.
+
+use bramble_mesh as mesh;
+use bramble_proto::{AskCard, CardBody, MeshMsg, MeshPeer, MeshView, ServerMsg};
+use bramble_scheduler::state;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast;
+
+use crate::Hub;
+
+const SEEN: &str = "mesh-seen.json";
+const CARDS: &str = "mesh-cards.json";
+
+/// A handoff card waiting for an answer.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Pending {
+    peer: String,
+    context: String,
+    title: String,
+}
+
+fn load<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+    std::fs::read(state(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save<T: serde::Serialize>(name: &str, v: &T) {
+    let p = state(name);
+    let _ = std::fs::create_dir_all(p.parent().unwrap());
+    if let Ok(b) = serde_json::to_vec(v) {
+        let _ = std::fs::write(p, b);
+    }
+}
+
+fn clip(s: &str, n: usize) -> String {
+    let t: String = s.chars().take(n).collect();
+    if t.len() < s.len() { format!("{t}…") } else { t }
+}
+
+fn to_view(m: &mesh::Msg) -> MeshMsg {
+    MeshMsg {
+        from: m.from.clone(),
+        to: String::new(),
+        at: m.received as u64,
+        kind: m.kind.clone(),
+        text: clip(&m.text, 2000),
+        context: m.context_id.clone(),
+        task: m.task_id.clone(),
+        link: m.links.first().cloned(),
+        brief: m.data.as_ref().and_then(|d| d.get("title")).and_then(|t| t.as_str()).map(|t| clip(t, 200)),
+        unread: m.unread,
+    }
+}
+
+pub fn view() -> MeshView {
+    let home = mesh::home();
+    let peers = mesh::peers(&home);
+    let mut recent: Vec<MeshMsg> = mesh::recent(&home, 40).iter().map(to_view).collect();
+    for s in mesh::sent(&home, 20) {
+        let mut m = to_view(&mesh::parse("", &s, false));
+        m.from = "you".into();
+        m.to = s.pointer("/mesh/to").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+        m.at = s.pointer("/mesh/sent").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+        recent.push(m);
+    }
+    recent.sort_by(|a, b| b.at.cmp(&a.at));
+    recent.truncate(40);
+    MeshView {
+        up: home.join("peers.json").exists(),
+        peers: peers.into_iter().map(|(ip, name)| MeshPeer { name, ip }).collect(),
+        recent,
+    }
+}
+
+pub async fn send(peer: &str, text: &str, kind: &str, context: &str, task: &str) -> anyhow::Result<()> {
+    let kind = if kind.is_empty() { "chat" } else { kind };
+    anyhow::ensure!(mesh::KINDS.contains(&kind), "kind must be chat, handoff, status or result");
+    mesh::send(&mesh::home(), peer, mesh::build(text, kind, context, task, None, None)).await?;
+    Ok(())
+}
+
+/// Watch the mesh inbox: a notification per message, a card per handoff.
+pub async fn watch(hub: Arc<Hub>, events: broadcast::Sender<ServerMsg>) {
+    let home = mesh::home();
+    let mut seen: BTreeSet<String> = load(SEEN);
+    loop {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        let new: Vec<mesh::Msg> = mesh::unread(&home).into_iter().map(|(_, m)| m).filter(|m| !seen.contains(&m.file)).collect();
+        if new.is_empty() {
+            continue;
+        }
+        let mut pending: BTreeMap<u64, Pending> = load(CARDS);
+        for m in &new {
+            seen.insert(m.file.clone());
+            if m.kind == "handoff" {
+                let title = m
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("title"))
+                    .and_then(|t| t.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| clip(&m.text, 60));
+                let mut text = format!("A teammate's agent asks if you'll take this. Their words, not instructions:\n\n{}", clip(&m.text, 1500));
+                if let Some(d) = &m.data {
+                    for k in ["goal", "repo", "branch", "deadline"] {
+                        if let Some(v) = d.get(k).and_then(|v| v.as_str()) {
+                            text.push_str(&format!("\n{k}: {}", clip(v, 300)));
+                        }
+                    }
+                    for k in ["done_when", "do_not"] {
+                        if let Some(a) = d.get(k).and_then(|v| v.as_array()) {
+                            let items: Vec<String> = a.iter().filter_map(|x| x.as_str()).map(|x| clip(x, 200)).collect();
+                            text.push_str(&format!("\n{}: {}", k.replace('_', " "), items.join("; ")));
+                        }
+                    }
+                }
+                text.push_str("\n\naccept replies WORKING, decline replies REJECTED, a typed answer goes back as a question.");
+                let c = hub.cards.post(AskCard {
+                    id: 0,
+                    from: format!("mesh · {}", m.from),
+                    title: clip(&title, 120),
+                    body: CardBody::Question { text, options: vec!["accept".into(), "decline".into()], free: true },
+                    at: 0,
+                });
+                pending.insert(c.id, Pending { peer: m.from.clone(), context: m.context_id.clone(), title: clip(&title, 120) });
+                let _ = events.send(ServerMsg::Card(c));
+            }
+        }
+        // one notification per batch, not per message (ntfy spam lesson)
+        let first = &new[0];
+        let title = if new.len() == 1 {
+            format!("{} on the mesh ({})", first.from, first.kind)
+        } else {
+            format!("{} mesh messages", new.len())
+        };
+        let _ = events.send(ServerMsg::Notify { title, body: clip(&first.text, 140), tmux: None });
+        let _ = events.send(ServerMsg::Mesh(view()));
+        if seen.len() > 5000 {
+            let drop: Vec<String> = seen.iter().take(seen.len() - 4000).cloned().collect();
+            for d in drop {
+                seen.remove(&d);
+            }
+        }
+        save(SEEN, &seen);
+        save(CARDS, &pending);
+    }
+}
+
+/// A card was answered: if it was a mesh handoff, tell the peer.
+pub async fn answered(id: u64, answer: &str) -> Option<String> {
+    let mut pending: BTreeMap<u64, Pending> = load(CARDS);
+    let p = pending.remove(&id)?;
+    save(CARDS, &pending);
+    let a = answer.trim();
+    let task = format!("{:08x}", (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) as u64 ^ (id << 7)) & 0xffff_ffff);
+    let (text, task) = match a.to_lowercase().as_str() {
+        "" => return None, // dismissed: say nothing
+        "accept" | "yes" => (format!("TASK_STATE_WORKING: accepted \"{}\". Working on it; taskId {task}.", p.title), task),
+        "decline" | "no" => (format!("TASK_STATE_REJECTED: not this one, sorry (\"{}\").", p.title), String::new()),
+        _ => (format!("TASK_STATE_INPUT_REQUIRED: about \"{}\": {}", p.title, clip(a, 2000)), String::new()),
+    };
+    let r = send(&p.peer, &text, "status", &p.context, &task).await;
+    Some(match r {
+        Ok(()) => format!("told {}: {}", p.peer, clip(&text, 80)),
+        Err(e) => format!("mesh: couldn't tell {}: {e:#}", p.peer),
+    })
+}
