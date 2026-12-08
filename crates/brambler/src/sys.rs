@@ -52,6 +52,8 @@ pub struct OpenFile {
 
 #[derive(Default)]
 pub struct Sys {
+    /// Files opened in the editor this session, in the order you opened them (tabs).
+    pub tabs: Vec<String>,
     pub procs: Vec<Proc>,
     pub sort: Option<SortBy>,
     pub filter: String,
@@ -286,6 +288,91 @@ impl Brambler {
                 self.send(ClientMsg::ReadFile { path: p, max: 2 << 20 });
             }
         }
+    }
+
+    /// Switch to another open tab; unsaved edits stay put until you save or cancel.
+    pub(crate) fn goto_tab(&mut self, path: String, cx: &mut Context<Self>) {
+        let dirty = match (&self.sys.editor, &self.sys.file) {
+            (Some(ed), Some(f)) => ed.read(cx).value().as_ref() != f.text.as_str(),
+            _ => false,
+        };
+        if dirty {
+            self.say(true, "Unsaved changes: save (cmd+S) or cancel (esc) first.".into());
+            return;
+        }
+        self.drop_editor();
+        self.send(ClientMsg::ReadFile { path, max: 2 << 20 });
+    }
+
+    pub(crate) fn close_tab(&mut self, path: &str, cx: &mut Context<Self>) {
+        let i = self.sys.tabs.iter().position(|p| p == path);
+        let active = self.sys.file.as_ref().map_or(false, |f| f.path == path);
+        if active && self.sys.editor.is_some() && !self.sys.editor.as_ref().map_or(true, |ed| self.sys.file.as_ref().map_or(true, |f| ed.read(cx).value().as_ref() == f.text.as_str())) {
+            self.say(true, "Unsaved changes: save (cmd+S) or cancel (esc) first.".into());
+            return;
+        }
+        if let Some(i) = i {
+            self.sys.tabs.remove(i);
+            if active {
+                self.drop_editor();
+                match self.sys.tabs.get(i.saturating_sub(1)).or(self.sys.tabs.first()).cloned() {
+                    Some(next) => self.send(ClientMsg::ReadFile { path: next, max: 2 << 20 }),
+                    None => self.sys.file = None,
+                }
+            }
+        }
+    }
+
+    fn tab_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.sys.tabs.is_empty() {
+            return None;
+        }
+        let cur = self.sys.file.as_ref().map(|f| f.path.clone());
+        let mut row = div().flex_none().h(px(38.)).px(px(10.)).flex().items_center().gap(px(6.)).border_b_1().border_color(rgb(LINE)).overflow_hidden();
+        for (k, p) in self.sys.tabs.iter().enumerate() {
+            let on = cur.as_deref() == Some(p.as_str());
+            let name = p.rsplit('/').next().unwrap_or(p).to_string();
+            let (go, shut) = (p.clone(), p.clone());
+            row = row.child(
+                div()
+                    .id(ElementId::Name(format!("tab{k}").into()))
+                    .h(px(28.))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .flex_none()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(alpha(ACCENT, if on { 0.16 } else { 0.0 }))
+                    .hover(|d| d.bg(alpha(ACCENT, 0.1)))
+                    .text_size(px(13.))
+                    .text_color(rgb(if on { FG } else { MUTED }))
+                    .child(name)
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("tabx{k}").into()))
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .hover(|d| d.bg(alpha(ACCENT, 0.25)))
+                            .child(crate::view::icon("close", 11., FAINT))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(&shut, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.goto_tab(go.clone(), cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(row)
     }
 
     /// Open a file (from search) in the Files screen.
@@ -753,6 +840,7 @@ impl Brambler {
 
         // right: viewer or editor
         let mut right = div().flex_1().min_w_0().h_full().flex().flex_col();
+        right = right.children(self.tab_strip(cx));
         match (&self.sys.file, &self.sys.editor) {
             (None, _) => {
                 right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child("enter or double-click opens a file · e edits it · cmd+S saves"));

@@ -233,6 +233,7 @@ impl Brambler {
         } else {
             pack
         };
+        let pack_section = div().flex().flex_col().gap(px(26.)).children(self.recent_view(cx)).child(pack_section);
 
         // ── the night, or the console when a `!command` ran
         let night = if !self.run_out.is_empty() || self.running.is_some() {
@@ -311,17 +312,17 @@ impl Brambler {
                 None => "no recipe with that trigger. cmd+K > Your library lists them".to_string(),
             }
         } else {
-            match crate::intent::parse(draft, &names) {
-                Ok(crate::intent::Intent::Hunt(_)) => format!("a new {kind} hunt in {repo}, in its own worktree"),
-                Ok(crate::intent::Intent::Tell { to, .. }) => format!("tell {to}; if it is busy it gets this when it goes idle"),
-                Ok(crate::intent::Intent::All(_)) => format!("tell all {} agents", names.len()),
-                Ok(crate::intent::Intent::Race { n, .. }) => format!("{n} {kind} hunts race this in {repo}; keep the best"),
-                Ok(crate::intent::Intent::Run(_)) => "run on the VM, output shows above".to_string(),
-                Ok(crate::intent::Intent::Later { h, m, .. }) => format!("starts at {h:02}:{m:02} on the VM, even if your Mac is asleep"),
+            match bramble_logic::intent::parse(draft, &names) {
+                Ok(bramble_logic::intent::Intent::Hunt(_)) => format!("a new {kind} hunt in {repo}, in its own worktree"),
+                Ok(bramble_logic::intent::Intent::Tell { to, .. }) => format!("tell {to}; if it is busy it gets this when it goes idle"),
+                Ok(bramble_logic::intent::Intent::All(_)) => format!("tell all {} agents", names.len()),
+                Ok(bramble_logic::intent::Intent::Race { n, .. }) => format!("{n} {kind} hunts race this in {repo}; keep the best"),
+                Ok(bramble_logic::intent::Intent::Run(_)) => "run on the VM, output shows above".to_string(),
+                Ok(bramble_logic::intent::Intent::Later { h, m, .. }) => format!("starts at {h:02}:{m:02} on the VM, even if your Mac is asleep"),
                 Err(e) => e,
             }
         };
-        let bad = !draft.is_empty() && !draft.starts_with(';') && crate::intent::parse(draft, &names).is_err();
+        let bad = !draft.is_empty() && !draft.starts_with(';') && bramble_logic::intent::parse(draft, &names).is_err();
         let chipb = |id: &'static str, text: String| div().id(id).flex_none().h(px(28.)).px(px(10.)).flex().items_center().rounded(px(8.)).bg(rgb(BG)).cursor_pointer().hover(|d| d.bg(rgb(LINE))).text_size(px(12.)).text_color(rgb(MUTED)).child(text);
         let bar = div()
             .flex_none()

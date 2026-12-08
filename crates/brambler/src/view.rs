@@ -417,6 +417,13 @@ impl Brambler {
         if !matches!(self.view, View::Term(_)) {
             self.view = self.panes.first().map_or(View::Live, |p| View::Term(*p));
         }
+        // nothing open yet: go straight to the agent that needs you, else one that is working, else the first
+        if self.panes.is_empty() {
+            let pick = |st: AgentStatus| self.tmux.iter().find(|t| t.agent.is_some() && t.status == st).map(|t| t.name.clone());
+            if let Some(name) = pick(AgentStatus::NeedsYou).or_else(|| pick(AgentStatus::Working)).or_else(|| self.tmux.iter().find(|t| t.agent.is_some()).map(|t| t.name.clone())) {
+                self.open_tmux(&name);
+            }
+        }
         self.want_focus = Some(false);
     }
 

@@ -1,0 +1,14 @@
+# The Mac app. Run by hand only: a macOS runner costs 10x a Linux one on a private repo.
+# Day to day the app is built and tested on the Mac itself (cargo test -p brambler, scripts/install-mac.sh).
+name: mac
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: mac }
+      - run: cargo test -p brambler

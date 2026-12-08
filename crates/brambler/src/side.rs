@@ -48,6 +48,7 @@ impl Brambler {
     }
 
     pub(crate) fn open_tmux(&mut self, name: &str) {
+        self.remember('a', name);
         if let Some(id) = self.tmux_att.get(name).copied() {
             if self.sessions.iter().any(|s| s.id == id && s.alive) {
                 self.go(View::Term(id));

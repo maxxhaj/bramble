@@ -1,0 +1,28 @@
+# logic: tests only this crate (and re-runs when something it depends on changes).
+# Linux runner on purpose (private repo: Linux minutes are 1x, macOS 10x).
+name: logic
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/bramble-logic/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  push:
+    branches: [master]
+    paths:
+      - "crates/bramble-logic/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+concurrency:
+  group: logic-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: logic }
+      - run: cargo test -p bramble-logic

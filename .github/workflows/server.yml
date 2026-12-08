@@ -1,0 +1,28 @@
+# server: tests only this crate (and re-runs when something it depends on changes).
+# Linux runner on purpose (private repo: Linux minutes are 1x, macOS 10x).
+name: server
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/brambled/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+  push:
+    branches: [master]
+    paths:
+      - "crates/brambled/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: server }
+      - run: cargo test -p brambled
