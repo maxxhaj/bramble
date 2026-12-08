@@ -1,13 +1,13 @@
 # Forge: the IDE
 
-Decision (2026-12-08): two tracks, in this order.
+Decision (2026-12-08, owner): **the IDE lives in the Mac app. No Zed fork.** Terminal first; the editor is for reading,
+small edits and jumping from compiler errors.
 
-1. **In the Mac app now** (brambler): Files has tabs, an editor with the VM's language servers, quick open and content search
-   in cmd+K, and the Tasks screen for git. Next in this track: rename and go-to-definition keys, project search with
-   replace (asks before writing), a diagnostics list.
-2. **Forge = Zed with a Bramble panel**, built on CI (the Mac has too little disk for a Zed release build, about 24 GB free
-   against 20-30 GB needed). Steps: fork `zed-industries/zed` into the owner's GitHub account, add a `bramble` crate
-   (inbox, cards, rails, beam panels using `bramble-proto`), a GitHub Actions macOS job that uploads `Forge.app` as an
-   artifact. Until it is green, `zed ssh://bramble/<path>` with Zed 1.19.2 is the full IDE ("Open in Zed" in cmd+K).
+What exists: a project workspace in Files (tree, tabs, VM language servers, quick open and content search in cmd+K),
+environment buttons per project (Rust, Node, Python, Go, CMake, Meson, Make, Maven, Gradle, Zig, Nix) that run in a
+visible terminal, cmd-click on `file:line` in a terminal, and the Tasks screen for git.
 
-Not done without the owner's yes: creating the fork (public), any paid CI minutes, publishing releases.
+Next, in this order, only if the owner misses it: project search with replace (asks before writing), rename and
+go-to-definition keys, a diagnostics list. Not planned: debugger, devcontainers, a fork of another editor.
+
+"Open project in Zed" in cmd+K stays as an optional shortcut for anyone who has Zed; Bramble does not depend on it.
