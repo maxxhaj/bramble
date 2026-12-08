@@ -161,7 +161,7 @@ private fun CardView(c: JSONObject) {
                 Choices(opts, send)
                 FreeAnswer(send)
             }
-            "Plan" -> PlanEditor(id, b, send)
+            "Plan" -> PlanEditor(id, c.str("title"), b, send)
             else -> T("this card kind ($kind) needs a newer app", Paper.SOFT, 12.sp)
         }
         Row(Modifier.clickable { Link.answerCard(id, "") }.padding(vertical = 6.dp)) { T("dismiss", Paper.SOFT, 12.sp) }
@@ -202,7 +202,7 @@ private fun DiffFiles(b: JSONObject) {
 private class Item(var text: String, var mark: Char)
 
 @Composable
-private fun PlanEditor(id: Long, b: JSONObject, send: (String) -> Unit) {
+private fun PlanEditor(id: Long, title: String, b: JSONObject, send: (String) -> Unit) {
     val items = remember(id) {
         mutableStateListOf<Item>().apply {
             val a = b.optJSONArray("items")
@@ -214,8 +214,8 @@ private fun PlanEditor(id: Long, b: JSONObject, send: (String) -> Unit) {
     }
     var tick by remember { mutableStateOf(0) } // recompose after in-place edits
     var add by remember { mutableStateOf("") }
-    if (b.str("text").isNotEmpty() && b.str("text") != "plan") T(b.str("text"), Paper.INK, 14.sp, maxLines = 6)
-    T("tap to tick · hold to strike · arrows reorder", Paper.SOFT, 11.sp)
+    if (b.str("text").isNotEmpty() && b.str("text") != "plan" && !b.str("text").startsWith(title)) T(b.str("text"), Paper.INK, 14.sp, maxLines = 6)
+    T("tap to tick · ✕ to strike · arrows reorder", Paper.SOFT, 11.sp)
     androidx.compose.runtime.key(tick) {
         items.forEachIndexed { i, it ->
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
