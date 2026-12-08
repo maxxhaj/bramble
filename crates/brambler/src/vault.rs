@@ -37,6 +37,10 @@ pub struct Vault {
     form: bool,
     /// A value on its way into the edit form (needs the window, so the next render applies it).
     fill: Option<(String, String, String)>,
+    /// When the list was last asked for (retried every 5 s while it is empty).
+    asked: Option<Instant>,
+    /// One line inside the card: what is happening, or what went wrong (text, is_error).
+    note: Option<(String, bool)>,
     pub filter: Entity<InputState>,
     f_mod: Entity<InputState>,
     f_key: Entity<InputState>,
@@ -55,6 +59,8 @@ impl Vault {
             confirm: None,
             form: false,
             fill: None,
+            asked: None,
+            note: None,
             filter: cx.new(|cx| InputState::new(window, cx).placeholder("search names")),
             f_mod: cx.new(|cx| InputState::new(window, cx).placeholder("module, e.g. PostMortem or local/ntfy")),
             f_key: cx.new(|cx| InputState::new(window, cx).placeholder("key, e.g. OPENAI_API_KEY")),
@@ -92,6 +98,10 @@ impl Vault {
 }
 
 impl Brambler {
+    pub(crate) fn vault_note(&mut self, n: Option<(String, bool)>) {
+        self.vault.note = n;
+    }
+
     pub(crate) fn open_vault(&mut self) {
         self.vault.open = true;
         if self.server_ver >= 36 {
@@ -104,6 +114,7 @@ impl Brambler {
         let v = &mut self.vault;
         v.open = false;
         v.shown = None;
+        v.note = None;
         v.fill = None;
         v.want = None;
         v.confirm = None;
@@ -115,9 +126,24 @@ impl Brambler {
 
     pub(crate) fn on_vault(&mut self, m: ServerMsg, cx: &mut Context<Self>) {
         match m {
-            ServerMsg::Vault(v) => self.vault.mods = v,
+            ServerMsg::Vault(v) => {
+                if std::env::var("BRAMBLER_LOG").is_ok() {
+                    eprintln!("[vault] list: {} modules", v.len());
+                }
+                self.vault.mods = v;
+                self.vault.note = None;
+                if std::env::var("BRAMBLER_VAULT_PROBE").is_ok() {
+                    if let Some((m, k)) = self.vault.mods.iter().find_map(|m| m.keys.first().map(|k| (m.name.clone(), k.clone()))) {
+                        self.ask_value(&m, &k, Want::Reveal);
+                    }
+                }
+            }
             ServerMsg::VaultValue { module, key, value } => {
+                if std::env::var("BRAMBLER_LOG").is_ok() {
+                    eprintln!("[vault] value for {module}/{key}, {} chars, wanted={}", value.chars().count(), self.vault.want.is_some());
+                }
                 let Some((wm, wk, what)) = self.vault.want.take() else { return };
+                self.vault.note = None;
                 if (wm, wk) != (module.clone(), key.clone()) {
                     return;
                 }
@@ -149,6 +175,10 @@ impl Brambler {
     /// Called from the 33 ms ticker: hide what timed out, wipe the clipboard if it still holds our value.
     pub(crate) fn vault_tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        if self.vault.open && self.vault.mods.is_empty() && self.server_ver >= 36 && self.vault.asked.map_or(true, |t| t.elapsed() > Duration::from_secs(5)) {
+            self.vault.asked = Some(now);
+            self.send(ClientMsg::VaultList);
+        }
         if self.vault.shown.as_ref().map_or(false, |s| now >= s.3) {
             self.vault.shown = None;
             cx.notify();
@@ -164,6 +194,10 @@ impl Brambler {
     }
 
     fn ask_value(&mut self, module: &str, key: &str, what: Want) {
+        if std::env::var("BRAMBLER_LOG").is_ok() {
+            eprintln!("[vault] asking {module}/{key}");
+        }
+        self.vault.note = Some((format!("asking the VM for {key}..."), false));
         self.vault.want = Some((module.into(), key.into(), what));
         self.send(ClientMsg::VaultGet { module: module.into(), key: key.into() });
     }
@@ -331,7 +365,7 @@ impl Brambler {
                 .justify_center()
                 .bg(alpha_bg())
                 .font_family(UI)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .occlude()
                 .child(
                     div()
                         .id("vault-card")
@@ -346,6 +380,7 @@ impl Brambler {
                         .border_1()
                         .border_color(rgb(LINE))
                         .child(head)
+                        .children(v.note.as_ref().map(|(t, bad)| div().text_size(px(14.)).text_color(rgb(if *bad { RED } else { AMBER })).child(t.clone())))
                         .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("Values stay on the VM. Reveal hides itself after 20 seconds; a copy is wiped from the clipboard after 30."))
                         .child(div().id("vault-list").flex_1().min_h_0().overflow_y_scroll().child(body)),
                 )

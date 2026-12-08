@@ -721,6 +721,9 @@ impl Brambler {
                 recent: vec![m("friend-a", "", "result", "Branch ready: fixed the flaky parser test in /home/friend/work/parser", true), m("you", "friend-a", "chat", "Can your agent look at the lexer error handling?", false)],
             };
         }
+        if std::env::args().any(|a| a == "--vault-live") {
+            s.vault.open = true;
+        }
         if std::env::args().any(|a| a == "--vault") {
             let m = |n: &str, g: &str, k: &[&str]| bramble_proto::VaultModule { name: n.into(), group: g.into(), keys: k.iter().map(|x| x.to_string()).collect() };
             s.server_ver = 36;
@@ -809,6 +812,7 @@ impl Brambler {
                 // tokens, clipboard text and file contents stay out of logs
                 Event::Msg(ServerMsg::Jupyter { port, .. }) => format!("Jupyter on :{port}"),
                 Event::Msg(ServerMsg::Clip { from, .. }) => format!("Clip from {from}"),
+                Event::Msg(ServerMsg::VaultValue { module, key, .. }) => format!("VaultValue {module}/{key} (value hidden)"),
                 Event::Msg(ServerMsg::Chunk { offset, data, .. }) => format!("Chunk at {offset}, {} bytes", data.len()),
                 Event::Msg(ServerMsg::TailLines { lines, .. }) => format!("TailLines: {}", lines.len()),
                 Event::Msg(ServerMsg::HttpResp { status, ms, .. }) => format!("HttpResp {status} in {ms} ms"),
@@ -1076,6 +1080,9 @@ impl Brambler {
                     self.view = View::Run(run);
                 }
                 ServerMsg::Error(e) => {
+                    if self.vault.open {
+                        self.vault_note(Some((e.clone(), true)));
+                    }
                     self.event(view::RED, e.clone());
                     self.say(true, e)
                 }

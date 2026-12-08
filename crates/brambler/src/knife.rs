@@ -441,7 +441,7 @@ impl Brambler {
                 .justify_center()
                 .bg(alpha(BG, 0.86))
                 .font_family(UI)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .occlude()
                 .child(
                     div()
                         .id("beam-card")
