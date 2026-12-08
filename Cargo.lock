@@ -1011,6 +1011,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bramble-mesh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "bramble-proto"
 version = "0.1.0"
 dependencies = [
