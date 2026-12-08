@@ -32,7 +32,7 @@ if [ ${#victims[@]} -gt 0 ]; then
 fi
 [ $dry -eq 1 ] && { echo "dry run: ok to restart"; exit 0; }
 cargo build --release -p brambled -p bramble-cli
-install -m755 target/release/brambled target/release/bramble ~/.local/bin/
+install -m755 "${CARGO_TARGET_DIR:-target}"/release/brambled "${CARGO_TARGET_DIR:-target}"/release/bramble ~/.local/bin/
 ln -sf "$PWD/systemd/brambled.service" ~/.config/systemd/user/brambled.service
 systemctl --user daemon-reload
 systemctl --user restart brambled
