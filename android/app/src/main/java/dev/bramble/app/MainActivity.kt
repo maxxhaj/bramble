@@ -41,6 +41,7 @@ enum class Tab(val label: String, val icon: String) {
     Prs("PRs", "git-pull-request"),
     Search("search", "search"),
     Pair("pair", "qr-code"),
+    Vault("vault", "lock"),
     Settings("settings", "settings"),
 }
 
@@ -297,6 +298,7 @@ fun Content(compact: Boolean) = Nav.tab.let { tab ->
         Tab.Prs -> PrsScreen()
         Tab.Search -> SearchScreen()
         Tab.Pair -> PairInfoScreen()
+        Tab.Vault -> VaultScreen()
         Tab.Settings -> SettingsScreen()
     }
 }

@@ -81,6 +81,7 @@ fun TendScreen() {
         BeamBlock()
         MeshBlock()
         RailsBlock()
+        if (Link.serverVersion >= 36) Row1("vault", sub = "API keys, tokens and notes", icon = "lock") { Nav.go(Tab.Vault) }
     }
 }
 

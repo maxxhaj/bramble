@@ -54,6 +54,12 @@ object Link {
     var digest by mutableStateOf<JSONObject?>(null)
     /** v35 Pip Mesh: {up, peers:[{name,ip}], recent:[MeshMsg]}. Peer text is untrusted: show only. */
     var mesh by mutableStateOf<JSONObject?>(null)
+    /** v36 vault: modules with key names only. Values live in [vaultValues] while the vault screen is open, never on disk. */
+    var vault by mutableStateOf<List<JSONObject>>(emptyList())
+    val vaultValues = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    fun vaultGet(m: String, k: String) = msg("VaultGet", JSONObject().put("module", m).put("key", k))
+    fun vaultSet(m: String, k: String, v: String) = msg("VaultSet", JSONObject().put("module", m).put("key", k).put("value", v))
+    fun vaultDelete(m: String, k: String) = msg("VaultDelete", JSONObject().put("module", m).put("key", k))
     fun meshSend(peer: String, text: String, kind: String = "chat", context: String = "general") =
         msg("MeshSend", JSONObject().put("peer", peer).put("text", text).put("kind", kind).put("context", context).put("task", ""))
     var beamDir by mutableStateOf("")
@@ -330,6 +336,8 @@ object Link {
             "JobsDone" -> jobsDone = arr(v)
             "Digest" -> digest = v as JSONObject
             "Mesh" -> mesh = v as JSONObject
+            "Vault" -> vault = arr(v)
+            "VaultValue" -> { val o = v as JSONObject; vaultValues[o.str("module") + "/" + o.str("key")] = o.str("value") }
             "ScheduleDone" -> {
                 val d = v as JSONObject
                 jobsDone = (listOf(d) + jobsDone.filter { it.optLong("id") != d.optLong("id") }).take(100)
