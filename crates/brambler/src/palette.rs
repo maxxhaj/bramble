@@ -70,7 +70,7 @@ pub fn fuzzy(q: &str, text: &str) -> Option<usize> {
 
 impl Brambler {
     pub(crate) fn open_palette(&mut self) {
-        let root = self.repos.get(self.repo_pick).map(|r| r.path.clone()).unwrap_or_else(|| "~".into());
+        let root = self.sys.root.clone().or_else(|| self.repos.get(self.repo_pick).map(|r| r.path.clone())).unwrap_or_else(|| "~".into());
         self.anim_gen += 1;
         self.ptasks.clear();
         self.send(ClientMsg::ProjectTasks { root: root.clone() });
@@ -153,7 +153,7 @@ impl Brambler {
             all.push((match t.agent { Some(bramble_proto::AgentKind::Agy) => "sparkles", Some(_) => "bot", None => "terminal" }, crate::side::pretty(t), format!("session · {}", t.cwd.replace("/home/herd", "~")), Act::Session(t.name.clone())));
         }
         for (i, r) in self.repos.iter().enumerate() {
-            all.push(("folder", r.name.clone(), format!("project · {} · choose", r.branch), Act::Project(i)));
+            all.push(("folder", r.name.clone(), format!("project · {} · open", r.branch), Act::Project(i)));
             if r.dirty > 0 {
                 all.push(("git-branch", format!("git {}", r.name), format!("{} changed", r.dirty), Act::Git(i)));
             }
@@ -223,9 +223,8 @@ impl Brambler {
             Act::Sessions => self.drawer_open = true,
             Act::Session(n) => self.open_tmux(&n),
             Act::Project(i) => {
-                self.repo_pick = i;
-                if let Some(r) = self.repos.get(i) {
-                    self.say(false, format!("project: {}", r.name));
+                if let Some(path) = self.repos.get(i).map(|r| r.path.clone()) {
+                    self.open_workspace(path, true);
                 }
             }
             Act::Git(i) => {

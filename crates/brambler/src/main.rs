@@ -900,7 +900,12 @@ impl Brambler {
                 }
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
-
+                    if self.mode == sys::Mode::Files && self.sys.root.is_none() {
+                        let last = self.recent.iter().find(|(k, _)| *k == 'w').map(|(_, n)| n.clone());
+                        if let Some(root) = last.or_else(|| self.repos.get(self.repo_pick).map(|r| r.path.clone())) {
+                            self.open_workspace(root, false);
+                        }
+                    }
                 }
                 ServerMsg::Ports(p) => self.ports = p,
                 ServerMsg::Machine(m) => {
@@ -1036,6 +1041,7 @@ impl Brambler {
                 ServerMsg::Dir { path, entries } => {
                     let mut e = entries;
                     e.sort_by_key(|x| (!matches!(x.kind, bramble_proto::EntryKind::Dir), x.name.starts_with('.'), x.name.to_lowercase()));
+                    self.sys.tree.insert(path.clone(), e.clone());
                     self.sys.dir = Some((path, e));
                     self.sys.file_sel = self.sys.file_sel.min(self.sys.dir.as_ref().map_or(0, |d| d.1.len()));
                 }

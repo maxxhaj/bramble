@@ -76,4 +76,15 @@ impl Brambler {
         self.send(ClientMsg::NewTmux { name: name.clone(), cwd, cmd });
         self.say(false, format!("starting {name}..."));
     }
+
+    /// A terminal in `cwd` (a project or worktree), optionally starting with `script`, and a shell left open after it.
+    pub(crate) fn shell_in(&mut self, cwd: String, script: Option<String>) {
+        self.set_mode(crate::sys::Mode::Work);
+        let base = cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("sh").to_string();
+        let name = format!("{base}-sh");
+        let cmd = script.map(|s| vec!["bash".to_string(), "-lc".to_string(), format!("{s}; exec bash -l")]).unwrap_or_default();
+        self.attach_q.push_back(name.clone());
+        self.send(ClientMsg::NewTmux { name: name.clone(), cwd, cmd });
+        self.say(false, format!("starting {name}..."));
+    }
 }

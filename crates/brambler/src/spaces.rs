@@ -140,6 +140,7 @@ impl Brambler {
             want = self.sessions_in(&wt).iter().map(|t| t.name.clone()).collect();
         }
         self.spaces.current = Some(wt.clone());
+        self.open_workspace(wt.clone(), false);
         if want.is_empty() {
             let repo = self.repos.iter().position(|r| r.path == wt || self.spaces.trees.get(&r.path).map_or(false, |ws| ws.iter().any(|w| w.0 == wt)));
             if let Some(i) = repo {

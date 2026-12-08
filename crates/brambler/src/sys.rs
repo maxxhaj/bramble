@@ -52,6 +52,10 @@ pub struct OpenFile {
 
 #[derive(Default)]
 pub struct Sys {
+    /// The open project or worktree: Files shows it as a tree, quick open and search stay inside it.
+    pub root: Option<String>,
+    pub tree: std::collections::HashMap<String, Vec<DirEntry>>,
+    pub open: std::collections::HashSet<String>,
     /// Files opened in the editor this session, in the order you opened them (tabs).
     pub tabs: Vec<String>,
     pub procs: Vec<Proc>,
@@ -145,8 +149,13 @@ impl Brambler {
         if m == Mode::Web {
             self.list_artifacts();
         }
-        if m == Mode::Files && self.sys.dir.is_none() {
-            self.send(ClientMsg::ListDir { path: "~".into() });
+        if m == Mode::Files && self.sys.root.is_none() {
+            let last = self.recent.iter().find(|(k, _)| *k == 'w').map(|(_, n)| n.clone());
+            match last.or_else(|| self.repos.get(self.repo_pick).map(|r| r.path.clone())) {
+                Some(r) => self.open_workspace(r, false),
+                None if self.sys.dir.is_none() => self.send(ClientMsg::ListDir { path: "~".into() }),
+                None => {}
+            }
         }
     }
 
@@ -207,7 +216,7 @@ impl Brambler {
                 }
             }
             Mode::Files => {
-                let n = self.sys.dir.as_ref().map_or(0, |d| d.1.len() + 1); // +1 for ".."
+                let n = if self.sys.root.is_some() { self.tree_rows().len() } else { self.sys.dir.as_ref().map_or(0, |d| d.1.len() + 1) }; // +1 for ".."
                 if let Some(i) = mv(Some(self.sys.file_sel).filter(|_| n > 0), n) {
                     self.sys.file_sel = i;
                     self.sys.list_scroll.scroll_to_item(i);
@@ -273,7 +282,83 @@ impl Brambler {
         self.say(false, "sent...".into());
     }
 
+    /// The tree as rows: (path, name, kind, depth), folders you opened expanded in place.
+    pub(crate) fn tree_rows(&self) -> Vec<(String, String, EntryKind, usize)> {
+        fn walk(s: &Sys, dir: &str, depth: usize, out: &mut Vec<(String, String, EntryKind, usize)>) {
+            for e in s.tree.get(dir).into_iter().flatten().filter(|e| e.name != ".git") {
+                let p = join(dir, &e.name);
+                out.push((p.clone(), e.name.clone(), e.kind, depth));
+                if matches!(e.kind, EntryKind::Dir) && s.open.contains(&p) {
+                    walk(s, &p, depth + 1, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(r) = &self.sys.root {
+            walk(&self.sys, r, 0, &mut out);
+        }
+        out
+    }
+
+    /// Open a project or worktree as the workspace: tree, quick open, search and git follow it.
+    pub(crate) fn open_workspace(&mut self, root: String, to_files: bool) {
+        if let Some(i) = self.repos.iter().position(|r| r.path == root) {
+            self.repo_pick = i;
+        }
+        if self.sys.root.as_deref() != Some(root.as_str()) {
+            self.sys.root = Some(root.clone());
+            self.sys.open.clear();
+            self.sys.file_sel = 0;
+            self.remember('w', &root);
+        }
+        self.sys.open.insert(root.clone());
+        self.send(ClientMsg::ListDir { path: root });
+        if to_files {
+            self.set_mode(Mode::Files);
+        }
+    }
+
+    /// Show where a file is: open every folder above it (inside the workspace) and read it.
+    pub(crate) fn reveal(&mut self, path: &str) {
+        let Some(root) = self.sys.root.clone() else { return };
+        if !path.starts_with(&root) {
+            return;
+        }
+        let mut dir = parent(path);
+        let mut chain = vec![];
+        while dir.len() > root.len() && dir.starts_with(&root) {
+            chain.push(dir.clone());
+            dir = parent(&dir);
+        }
+        for d in chain {
+            if self.sys.open.insert(d.clone()) && !self.sys.tree.contains_key(&d) {
+                self.send(ClientMsg::ListDir { path: d });
+            }
+        }
+    }
+
+    fn toggle_dir(&mut self, p: String) {
+        if !self.sys.open.remove(&p) {
+            self.sys.open.insert(p.clone());
+            if !self.sys.tree.contains_key(&p) {
+                self.send(ClientMsg::ListDir { path: p });
+            }
+        }
+    }
+
     fn open_entry(&mut self) {
+        if self.sys.root.is_some() {
+            if let Some((p, _, kind, _)) = self.tree_rows().get(self.sys.file_sel).cloned() {
+                match kind {
+                    EntryKind::Dir | EntryKind::Link => self.toggle_dir(p),
+                    _ => {
+                        self.drop_editor();
+                        self.send(ClientMsg::ReadFile { path: p, max: 2 << 20 });
+                    }
+                }
+            }
+            return;
+        }
         let Some((path, entries)) = self.sys.dir.clone() else { return };
         if self.sys.file_sel == 0 {
             self.go_dir(parent(&path));
@@ -379,7 +464,11 @@ impl Brambler {
     pub(crate) fn show_file(&mut self, path: String) {
         self.set_mode(Mode::Files);
         self.drop_editor();
-        self.go_dir(parent(&path));
+        if self.sys.root.as_ref().map_or(false, |r| path.starts_with(r.as_str())) {
+            self.reveal(&path);
+        } else {
+            self.go_dir(parent(&path));
+        }
         self.send(ClientMsg::ReadFile { path, max: 2 << 20 });
     }
 
@@ -547,6 +636,11 @@ impl Brambler {
             (Mode::Units, "r") => self.ask_unit(UnitOp::Restart),
             (Mode::Units, "enter") | (Mode::Units, "j") => self.load_journal(),
             (Mode::Files, "enter") | (Mode::Files, "right") => self.open_entry(),
+            (Mode::Files, "backspace") | (Mode::Files, "left") if self.sys.root.is_some() => {
+                if let Some((p, _, EntryKind::Dir, _)) = self.tree_rows().get(self.sys.file_sel).cloned() {
+                    self.sys.open.remove(&p);
+                }
+            }
             (Mode::Files, "backspace") | (Mode::Files, "left") => {
                 if let Some((p, _)) = &self.sys.dir {
                     let p = parent(p);
@@ -554,7 +648,10 @@ impl Brambler {
                 }
             }
             (Mode::Files, "e") => self.start_edit(window, cx),
-            (Mode::Files, "~") => self.go_dir("~".into()),
+            (Mode::Files, "~") => {
+                self.sys.root = None;
+                self.go_dir("~".into())
+            }
             _ => return false,
         }
         true
@@ -799,10 +896,72 @@ impl Brambler {
         let mut list = div().flex().flex_col();
         let mut all: Vec<(String, EntryKind, u64, i64, u32)> = vec![("..".into(), EntryKind::Dir, 0, 0, 0)];
         all.extend(entries.iter().map(|e| (e.name.clone(), e.kind, e.size, e.mtime, e.mode)));
-        if self.sys.dir.is_none() {
+        if self.sys.dir.is_none() && self.sys.root.is_none() {
             list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("listing ~ ..."));
         }
-        for (i, (name, kind, sz, mt, mode)) in all.iter().enumerate().take(if self.sys.dir.is_some() { usize::MAX } else { 0 }) {
+        let in_tree = self.sys.root.is_some();
+        if let Some(root) = self.sys.root.clone() {
+            let names: Vec<String> = self.sys.tree.get(&root).map(|v| v.iter().map(|e| e.name.clone()).collect()).unwrap_or_default();
+            let mut env = div().flex().flex_col().gap(px(6.)).px(px(12.)).pt(px(10.)).pb(px(8.)).border_b_1().border_color(rgb(LINE));
+            let r0 = root.clone();
+            env = env.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(13.)).text_color(rgb(FG)).child(self.repos.iter().find(|r| r.path == root).map_or(crate::tools::short_path(&root), |r| format!("{}  ·  {}", r.name, r.branch))))
+                    .child(keycap("env-term", "terminal".into(), None, false, false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.shell_in(r0.clone(), None);
+                        cx.notify();
+                    }))),
+            );
+            for (ei, e) in bramble_logic::envs::detect(&names).into_iter().enumerate() {
+                let mut row = div().flex().flex_wrap().items_center().gap(px(6.)).child(div().w(px(52.)).text_size(px(11.)).text_color(rgb(FAINT)).child(e.name));
+                for (ti, (label, script)) in e.tasks.into_iter().enumerate() {
+                    let r1 = root.clone();
+                    row = row.child(keycap(ElementId::Name(format!("env-{ei}-{ti}").into()), label.into(), None, ti == 0, false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.shell_in(r1.clone(), Some(script.to_string()));
+                        cx.notify();
+                    })));
+                }
+                env = env.child(row);
+            }
+            list = list.child(env);
+        }
+        if in_tree {
+            let rows = self.tree_rows();
+            if rows.is_empty() {
+                list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("opening..."));
+            }
+            for (i, (p, name, kind, depth)) in rows.into_iter().enumerate() {
+                let sel = self.sys.file_sel == i;
+                let is_dir = matches!(kind, EntryKind::Dir | EntryKind::Link);
+                let opened = self.sys.open.contains(&p);
+                let current = self.sys.file.as_ref().map_or(false, |f| f.path == p);
+                list = list.child(
+                    div()
+                        .id(ElementId::Name(format!("t{i}").into()))
+                        .flex()
+                        .items_center()
+                        .h(px(26.))
+                        .pl(px(12. + depth as f32 * 14.))
+                        .pr(px(12.))
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .bg(if sel || current { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
+                        .rounded(px(6.))
+                        .hover(|d| d.bg(rgb(PANEL)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.sys.file_sel = i;
+                            this.open_entry();
+                            cx.notify();
+                        }))
+                        .child(crate::view::icon(if is_dir { if opened { "chevron-down" } else { "chevron-right" } } else { "file" }, 12., FAINT))
+                        .child(div().flex_1().truncate().text_color(rgb(if is_dir { STEEL } else { FG })).child(name)),
+                );
+            }
+        }
+        for (i, (name, kind, sz, mt, mode)) in all.iter().enumerate().take(if self.sys.dir.is_some() && !in_tree { usize::MAX } else { 0 }) {
             let sel = self.sys.file_sel == i;
             let is_dir = matches!(kind, EntryKind::Dir);
             let glyph = match kind {
@@ -920,7 +1079,10 @@ impl Brambler {
                 }
             }
         }
-        let crumbs = path.replace("/home/herd", "~");
+        let crumbs = match &self.sys.root {
+            Some(r) => crate::tools::short_path(r),
+            None => path.replace("/home/herd", "~"),
+        };
         div()
             .id("files-drop")
             .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(alpha(ACCENT, 0.08)))
@@ -933,7 +1095,7 @@ impl Brambler {
             .flex_col()
             .font_family(UI)
             .text_size(px(14.))
-            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), "enter open   bksp up   e edit   drop a file to upload"))
+            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), if self.sys.root.is_some() { "enter open or fold   e edit   ~ whole home   drop a file to upload" } else { "enter open   bksp up   e edit   drop a file to upload" }))
             .child(
                 div()
                     .flex_1()

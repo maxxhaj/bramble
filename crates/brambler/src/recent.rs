@@ -45,7 +45,7 @@ impl Brambler {
         let mut col = div().flex().flex_col().gap(px(2.)).child(div().mb(px(8.)).text_size(px(11.)).text_color(rgb(FAINT)).child("RECENT"));
         for (i, (kind, name)) in rows.into_iter().enumerate() {
             let (kind, name) = (*kind, name.clone());
-            let label = if kind == 'f' { crate::tools::short_path(&name) } else { crate::side::pretty_name(&name) };
+            let label = if kind == 'a' { crate::side::pretty_name(&name) } else { crate::tools::short_path(&name) };
             let go = name.clone();
             col = col.child(
                 div()
@@ -58,14 +58,14 @@ impl Brambler {
                     .rounded(px(10.))
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(PANEL)))
-                    .child(icon(if kind == 'f' { "file" } else { "bot" }, 16., MUTED))
+                    .child(icon(match kind { 'f' => "file", 'w' => "folder-open", _ => "bot" }, 16., MUTED))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).text_color(rgb(FG)).child(label))
-                    .child(div().flex_none().text_size(px(12.)).text_color(rgb(ACCENT)).child(if kind == 'f' { "open" } else { "go" }))
+                    .child(div().flex_none().text_size(px(12.)).text_color(rgb(ACCENT)).child(if kind == 'a' { "go" } else { "open" }))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if kind == 'f' {
-                            this.show_file(go.clone());
-                        } else {
-                            this.open_tmux(&go);
+                        match kind {
+                            'f' => this.show_file(go.clone()),
+                            'w' => this.open_workspace(go.clone(), true),
+                            _ => this.open_tmux(&go),
                         }
                         cx.notify();
                     })),
