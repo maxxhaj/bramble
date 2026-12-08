@@ -1015,6 +1015,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bramble-scheduler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bramble-proto",
+ "parking_lot",
+ "serde_json",
+]
+
+[[package]]
 name = "brambled"
 version = "0.1.0"
 dependencies = [
@@ -1022,6 +1032,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bramble-proto",
+ "bramble-scheduler",
  "iroh",
  "iroh-relay",
  "libc",
