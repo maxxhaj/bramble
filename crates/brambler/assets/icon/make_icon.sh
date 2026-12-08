@@ -1,5 +1,5 @@
 #!/bin/sh
-# Draw the app icon (the wolf mark on black, red eyes) and write Bramble.icns here.
+# Draw the app icon (the wolf mark on navy, saffron eyes: the app's palette) and write Bramble.icns here.
 # Needs macOS: swift, sips, iconutil.
 set -e
 cd "$(dirname "$0")"
@@ -23,9 +23,9 @@ let ctx = NSGraphicsContext.current!.cgContext
 let body = CGRect(x: 100, y: 100, width: 824, height: 824)
 let path = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
 ctx.addPath(path); ctx.clip()
-let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [NSColor(red: 0.10, green: 0.07, blue: 0.07, alpha: 1).cgColor, NSColor(red: 0.02, green: 0.02, blue: 0.02, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [NSColor(red: 0.082, green: 0.102, blue: 0.208, alpha: 1).cgColor, NSColor(red: 0.043, green: 0.051, blue: 0.102, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
 ctx.drawLinearGradient(g, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
-let tones = [NSColor(white: 0.45, alpha: 1), NSColor(white: 0.66, alpha: 1), NSColor(red: 0.90, green: 0.87, blue: 0.84, alpha: 1)]
+let tones = [NSColor(red: 0.29, green: 0.32, blue: 0.44, alpha: 1), NSColor(red: 0.55, green: 0.58, blue: 0.71, alpha: 1), NSColor(red: 0.94, green: 0.90, blue: 0.85, alpha: 1)]
 // the face on a 100 x 100 field, centred, 560 px wide; y is flipped
 let k: CGFloat = 5.6, ox: CGFloat = 512 - 280, oy: CGFloat = 512 - 280
 func P(_ p: CGPoint, mirror: Bool) -> CGPoint { CGPoint(x: ox + (mirror ? 100 - p.x : p.x) * k, y: oy + (100 - p.y) * k) }
@@ -37,7 +37,7 @@ for mirror in [false, true] {
   }
   let e = pts(eye)
   ctx.beginPath(); ctx.move(to: P(e[0], mirror: mirror)); for p in e.dropFirst() { ctx.addLine(to: P(p, mirror: mirror)) }; ctx.closePath()
-  ctx.setFillColor(NSColor(red: 0.85, green: 0.22, blue: 0.20, alpha: 1).cgColor); ctx.fillPath()
+  ctx.setFillColor(NSColor(red: 0.949, green: 0.757, blue: 0.306, alpha: 1).cgColor); ctx.fillPath()
 }
 img.unlockFocus()
 let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
