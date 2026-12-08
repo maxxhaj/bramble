@@ -1,73 +1,16 @@
-//! v33 "swiss knife": extension library, beam drop folder, ask cards, the
-//! digest (the scheduler lives in services/scheduler) and the per-task extras (prompt, lead status).
+//! v33 "swiss knife": ask cards, the digest (scheduler, beam and the
+//! extension library live in services/) and the per-task extras (prompt, lead status).
 //! Everything here is small on purpose; state lives in ~/.local/state/bramble.
 
 use anyhow::{Context, Result};
-use bramble_proto::{AskCard, BeamFile, Digest, DigestTask, ExtFile, JobDone, RailSet, Role, RunInfo, TaskExtra, TaskInfo, TaskState};
+use bramble_proto::{AskCard, Digest, DigestTask, JobDone, RailSet, Role, RunInfo, TaskExtra, TaskInfo, TaskState};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub use bramble_scheduler::{log, now, short, spawn_run, unhome, Schedule};
-use bramble_scheduler::{home, state};
-
-// ---- extension library ----
-
-pub fn ext_dir() -> PathBuf {
-    std::env::var_os("BRAMBLE_EXT_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".config/bramble/ext"))
-}
-
-/// Every `<name>/ext.toml` (max 256 KiB each), sorted by name. Read-only.
-pub fn ext_list() -> Vec<ExtFile> {
-    let mut v = vec![];
-    let Ok(rd) = std::fs::read_dir(ext_dir()) else { return v };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        let f = e.path().join("ext.toml");
-        match std::fs::metadata(&f) {
-            Ok(m) if m.is_file() && m.len() <= 256 * 1024 => {}
-            _ => continue,
-        }
-        if let Ok(toml) = std::fs::read_to_string(&f) {
-            v.push(ExtFile { name, toml });
-        }
-    }
-    v.sort_by(|a, b| a.name.cmp(&b.name));
-    v
-}
-
-// ---- beam: a drop folder shared by every screen ----
-
-pub fn beam_dir() -> PathBuf {
-    std::env::var_os("BRAMBLE_BEAM_DIR").map(PathBuf::from).unwrap_or_else(|| home().join("beam"))
-}
-
-/// Visible files in ~/beam (created if missing), newest first, max 200.
-pub fn beam_list() -> (String, Vec<BeamFile>) {
-    let d = beam_dir();
-    let _ = std::fs::create_dir_all(&d);
-    let mut v = vec![];
-    if let Ok(rd) = std::fs::read_dir(&d) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let Ok(m) = e.metadata() else { continue };
-            if !m.is_file() {
-                continue;
-            }
-            let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            v.push(BeamFile { name, size: m.len(), mtime });
-        }
-    }
-    v.sort_by(|a, b| b.mtime.cmp(&a.mtime).then(a.name.cmp(&b.name)));
-    v.truncate(200);
-    (d.to_string_lossy().into_owned(), v)
-}
+use bramble_scheduler::state;
+pub use bramble_beam::{beam_list, ext_list};
 
 // ---- ask cards ----
 
