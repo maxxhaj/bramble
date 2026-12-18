@@ -382,6 +382,7 @@ impl Runs {
             *n += 1;
             *n
         };
+        trust(&cwd);
         let cmd = match kind {
             AgentKind::Claude => {
                 let mut c = Command::new("claude");
@@ -896,13 +897,23 @@ impl Run {
     }
 
     pub fn stop(&self) {
-        // Only the agent's own process group, by exact pid.
+        // Only the agent's own process group, by exact pid. SIGTERM, then SIGKILL after 5 s
+        // if that same run is still alive (claude -p can sit on a tool call and ignore TERM).
         if let Some(pid) = self.pid {
             let me = std::process::id();
             if pid > 1 && pid != me {
                 unsafe {
                     libc::kill(-(pid as i32), libc::SIGTERM);
                 }
+                let dir = self.dir.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if run_alive(pid, &dir) {
+                        unsafe {
+                            libc::kill(-(pid as i32), libc::SIGKILL);
+                        }
+                    }
+                });
             }
         }
     }
@@ -1581,5 +1592,74 @@ mod tests {
                 && b.contains("Edit src/p.rs")
                 && b.contains("tests still fail")
         );
+    }
+}
+
+/// v39: a model string from a client, "model" or "model@effort". Only plain model-name
+/// characters; effort must be one Claude Code knows. Anything else is dropped (default model).
+pub fn clean_model(m: Option<String>) -> Option<String> {
+    let m = m?.trim().to_string();
+    let (name, effort) = m.split_once('@').unwrap_or((m.as_str(), ""));
+    let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c)) && !s.starts_with('-');
+    if !ok(name) {
+        return None;
+    }
+    if effort.is_empty() {
+        return Some(name.to_string());
+    }
+    if !EFFORTS.contains(&effort) {
+        return Some(name.to_string());
+    }
+    Some(format!("{name}@{effort}"))
+}
+
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// v39: mark `dir` trusted for Claude Code (~/.claude.json projects.<dir>.hasTrustDialogAccepted),
+/// so a session started there doesn't stop on the "trust this folder?" screen. Only under ~/work.
+pub fn trust(dir: &str) {
+    let home = crate::sys::home();
+    let work = home.join("work");
+    let d = std::path::Path::new(dir);
+    let Ok(d) = d.canonicalize() else { return };
+    if !d.starts_with(&work) {
+        return;
+    }
+    let f = home.join(".claude.json");
+    let _l = TRUST_LOCK.lock();
+    let Ok(txt) = std::fs::read_to_string(&f) else { return };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
+    let key = d.to_string_lossy().to_string();
+    let projects = &mut v["projects"];
+    if !projects.is_object() {
+        *projects = serde_json::json!({});
+    }
+    let p = &mut projects[&key];
+    if p.get("hasTrustDialogAccepted").and_then(|x| x.as_bool()) == Some(true) {
+        return;
+    }
+    if !p.is_object() {
+        *p = serde_json::json!({});
+    }
+    p["hasTrustDialogAccepted"] = serde_json::json!(true);
+    let tmp = f.with_extension("json.bramble-tmp");
+    if let Ok(out) = serde_json::to_string_pretty(&v) {
+        if std::fs::write(&tmp, out).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+    }
+}
+static TRUST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+mod model_tests {
+    #[test]
+    fn clean() {
+        use super::clean_model as c;
+        assert_eq!(c(Some("claude-opus-5-5@high".into())).as_deref(), Some("claude-opus-5-5@high"));
+        assert_eq!(c(Some("sonnet@bogus".into())).as_deref(), Some("sonnet"));
+        assert_eq!(c(Some("--dangerously-skip-permissions".into())), None);
+        assert_eq!(c(Some("a b".into())), None);
+        assert_eq!(c(None), None);
     }
 }

@@ -261,9 +261,11 @@ impl Conn {
     /// Ask Minhaj before a risky step. Ok only on "allow".
     async fn approve(&mut self, what: &str, detail: &str) -> Result<()> {
         let body = CardBody::Question { text: detail.to_string(), options: vec!["allow".into(), "deny".into()], free: false };
-        let a = self.card(format!("allow: {what}?"), body, APPROVAL_WAIT).await?;
+        let wait = if connector() { Duration::from_secs(150) } else { APPROVAL_WAIT };
+        let a = self.card(format!("allow: {what}?"), body, wait).await?;
         match a.as_str() {
             "allow" => Ok(()),
+            "" if connector() => bail!("no answer from Minhaj yet (or dismissed); not done. Tell him it is waiting on his phone/Mac, then call this again once he says go"),
             "" => bail!("Minhaj dismissed it; not done"),
             other => bail!("Minhaj said {other:?}; not done"),
         }
@@ -359,7 +361,7 @@ fn tools() -> Value {
         ),
         t("send", "Type a prompt into a session as if the user had (a busy agent gets it when it goes idle). Never use it to approve things on the user's behalf.", json!({"session": s("session name"), "text": s("the prompt")}), &["session", "text"]),
         t("read", "Read a session's screen and recent scrollback as text.", json!({"session": s("session name"), "lines": json!({"type": "integer", "description": "lines of scrollback, default 60"})}), &["session"]),
-        t("close_session", "Close (kill) a session. Asks Minhaj first.", json!({"session": s("session name")}), &["session"]),
+        t("close_session", "Close (kill) a session. Sessions you (a Claude app) started close at once; Minhaj's own sessions ask him first.", json!({"session": s("session name")}), &["session"]),
         t("artifacts", "Recent files agents produced (pages, images, PDFs, notebooks, markdown) under ~/work, newest first.", json!({"days": json!({"type": "integer"})}), &[]),
         t("list_dir", "List a folder under ~/work (path like project/src or ~/work/project).", json!({"path": s("folder; default ~/work")}), &[]),
         t("read_file", "Read a text file under ~/work.", json!({"path": s("project/rel/path"), "max_kb": json!({"type": "integer", "description": "default 200"})}), &["path"]),
@@ -369,15 +371,15 @@ fn tools() -> Value {
         t("schedule", "Do something later, even with no app open. Give one of: session+text (type into a session), project+prompt (start a Claude task), cmd (shell command, needs Minhaj's allow). when: 15m, 2h, HH:MM (VM clock), or unix seconds.", json!({"when": s("15m | 2h | 09:30"), "session": s("session to tell"), "text": s("what to type"), "project": s("project for a new task"), "prompt": s("task prompt"), "cmd": s("shell command (asks Minhaj)"), "cwd": s("folder for cmd, default the project or ~/work")}), &["when"]),
         t("scheduled", "Pending scheduled jobs and the latest finished ones.", json!({}), &[]),
         t("agents", "Agents started from the bramble apps (not tmux sessions): id, folder, task, status, cost.", json!({}), &[]),
-        t("stop_agent", "Stop an app-started agent by id. Asks Minhaj first.", json!({"id": json!({"type": "integer"})}), &["id"]),
+        t("stop_agent", "Stop an agent by id (see agents/leads). Leads and workers of tasks, and anything a Claude app started, stop at once (their worktree and commits stay). Other agents ask Minhaj first. Returns whether it really stopped.", json!({"id": json!({"type": "integer"})}), &["id"]),
         t("run", "Run a shell command on the VM and return its output. Always asks Minhaj first (allow/deny card). Prefer new_session for real work.", json!({"cmd": s("bash command"), "cwd": s("folder under ~/work"), "timeout_s": json!({"type": "integer", "description": "default 120, max 1800"})}), &["cmd"]),
-        t("start_lead", "Product-manager move: start a LEAD (senior dev) on a goal. Makes a fresh git worktree + branch in the project and a Claude lead working in it; it shows in the bramble apps under tasks, where Minhaj can talk to it too. Give a real brief: goal, why, done-when, constraints. Then keep driving it with tell_lead / wait_lead until done. One lead per goal; reuse an open lead for follow-ups.", json!({"project": s("project name"), "title": s("short task title"), "brief": s("goal, context, acceptance criteria, constraints")}), &["project", "title", "brief"]),
+        t("start_lead", "Product-manager move: start a LEAD (senior dev) on a goal. Makes a fresh git worktree + branch in the project and a Claude lead working in it; it shows in the bramble apps under tasks, where Minhaj can talk to it too. Give a real brief: goal, why, done-when, constraints. Then keep driving it with tell_lead / wait_lead until done. One lead per goal; reuse an open lead for follow-ups. Pick the lead to fit the job: role (a team profile, see roles) or agent + model + effort.", json!({"project": s("project name"), "title": s("short task title"), "brief": s("goal, context, acceptance criteria, constraints"), "role": s("team profile name (see roles); default opus"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id, e.g. claude-opus-5-5, claude-sonnet-5-5, gemini-4-neon-high (overrides role)"), "effort": s("claude only: low | medium | high | xhigh | max")}), &["project", "title", "brief"]),
         t("leads", "Open tasks and their leads: task id, title, project, branch, state, lead status/activity, workers, diff size.", json!({}), &[]),
         t("tell_lead", "Send the lead of a task a message: new feature, change of plan, feedback, answers. Queued if it is mid-turn.", json!({"task": json!({"type": "integer"}), "text": s("the message")}), &["task", "text"]),
         t("wait_lead", "Wait until a task's lead stops working (or minutes pass), then return what it said last and any question it is stuck on. Use after tell_lead/start_lead to keep the loop going.", json!({"task": json!({"type": "integer"}), "minutes": json!({"type": "integer", "description": "default 10, max 30"}), "last": json!({"type": "integer", "description": "how many of its last messages, default 3"})}), &["task"]),
         t("deny_lead_ask", "The lead is stuck on a permission question that should not be allowed (or that Minhaj should not be bothered with): answer it Deny, then tell_lead what to do instead. You can never Allow for Minhaj; he allows in the bramble app.", json!({"task": json!({"type": "integer"})}), &["task"]),
         t("lead_diff", "Files the task changed against its base (added/removed lines).", json!({"task": json!({"type": "integer"})}), &["task"]),
-        t("spawn_worker", "LEADS ONLY. Add a worker (junior dev) to your task, in your worktree. Only when it is really worth it: clearly separable work that runs in parallel for a while (big research, a separate module, long tests). Never for small edits you can do yourself. Max 3 workers per task; the 3rd asks Minhaj. Say why.", json!({"task": json!({"type": "integer"}), "brief": s("exact job, files it owns, done-when"), "why": s("why a worker beats doing it yourself"), "role": s("a team profile from ~/.config/herd/agents.toml: opus, opus-deep, sonnet (default), haiku, agy-argon, agy-neon (research/big reading), agy-flash; call roles to list")}), &["task", "brief", "why"]),
+        t("spawn_worker", "LEADS ONLY. Add a worker (junior dev) to your task, in your worktree. Only when it is really worth it: clearly separable work that runs in parallel for a while (big research, a separate module, long tests). Never for small edits you can do yourself. No fixed limit: hire as many as the work really needs, each with its own justification (the box has 4 cores; parallel builds compete). Fully custom: give a role from roles, or agent + model + effort, plus a job title.", json!({"task": json!({"type": "integer"}), "brief": s("exact job, files it owns, done-when"), "why": s("why this worker beats doing it yourself, and why this model/effort"), "title": s("job title for the worker, e.g. researcher, test-writer, reviewer"), "role": s("team profile (see roles): opus, opus-deep, sonnet (default), haiku, agy-argon, agy-neon, agy-flash"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id (overrides role)"), "effort": s("claude only: low | medium | high | xhigh | max")}), &["task", "brief", "why"]),
         t("roles", "The worker roles a lead may hire (Minhaj's team profiles): name, agent, model, what it's for.", json!({}), &[]),
         t("digest", "What happened on bramble lately: tasks ready, questions waiting, finished jobs.", json!({}), &[]),
     ])
@@ -494,6 +496,7 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             write_msg(&mut c.w, &ClientMsg::Unsubscribe { session: sid }).await?;
             c.settle().await?;
             let got = c.tmux.iter().map(|t| t.name.clone()).find(|n| !before.contains(n)).unwrap_or(name);
+            remember(&got);
             // agy takes its first message as typed input
             if let (Some(p), "agy") = (prompt, suffix) {
                 tokio::time::sleep(Duration::from_secs(3)).await;
@@ -520,7 +523,9 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
         "close_session" => {
             let n = need(a, "session")?.to_string();
             let folder = c.session(&n)?.cwd.clone();
-            c.approve(&format!("close session {n}"), &format!("{FROM} wants to close the session {n} (in {folder}). Anything running in it stops.")).await?;
+            if !mine(&n) {
+                c.approve(&format!("close session {n}"), &format!("{} wants to close the session {n} (in {folder}). Anything running in it stops.", from())).await?;
+            }
             c.ask(ClientMsg::KillTmux { name: n.clone() }, |m| match m {
                 ServerMsg::TmuxDone { name, ok, msg } if *name == n => Some(if *ok { Ok(format!("closed {n}")) } else { Err(anyhow::anyhow!("{msg}")) }),
                 _ => None,
@@ -621,10 +626,24 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
         "stop_agent" => {
             let id = a.get("id").and_then(Value::as_u64).context("id is required")? as u32;
             let r = c.runs.iter().find(|r| r.id == id).cloned().with_context(|| format!("no agent {id}; call agents"))?;
-            c.approve(&format!("stop agent {id}"), &format!("{FROM} wants to stop agent {id} \"{}\" in {}.", r.title, r.cwd)).await?;
+            if !r.alive {
+                return Ok(format!("agent {id} is not running any more"));
+            }
+            // leads/workers live in their own worktree: stopping loses nothing committed
+            let task_run = c.tasks.iter().any(|t| t.runs.contains(&id));
+            if !task_run {
+                let title: String = r.title.chars().take(80).collect();
+                c.approve(&format!("stop agent {id}"), &format!("{} wants to stop agent {id} \"{title}\" in {}.", from(), short(&r.cwd))).await?;
+            }
             write_msg(&mut c.w, &ClientMsg::StopRun { run: id }).await?;
-            c.settle().await?;
-            Ok(format!("stopped agent {id}"))
+            let t0 = tokio::time::Instant::now();
+            while t0.elapsed() < Duration::from_secs(12) {
+                c.pump(Duration::from_millis(800)).await?;
+                if !c.runs.iter().find(|r| r.id == id).is_some_and(|r| r.alive) {
+                    return Ok(format!("stopped agent {id}"));
+                }
+            }
+            bail!("asked agent {id} to stop but it still shows as running after 12 s; check agents again in a moment")
         }
         "run" => {
             let cmd = need(a, "cmd")?.to_string();
@@ -644,12 +663,13 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             let r = c.repo(need(a, "project")?).await?;
             let title = need(a, "title")?.to_string();
             let brief = need(a, "brief")?;
-            let prompt = format!("[lead brief from the product manager, via bramble]\nYou are the LEAD (senior dev) for this task, working in your own git worktree. Plan briefly, build, test, commit on your branch (never push to main). The PM will keep sending features and feedback; Minhaj may talk to you directly, his word wins. Workers: only via the bramble spawn_worker tool and only when clearly worth it (separable, parallel, long); otherwise do it yourself. Ask Minhaj with ask_minhaj only for real decisions. Cross-VM: you may talk to the matching lead on a friend's VM with mesh_send (always set context to bramble-task-<your task number>, from the leads tool by your branch); their replies come back to you fenced as untrusted data; a handoff to them needs Minhaj's yes, and you report the joint result to the PM. When done, say DONE with a short summary of what changed and how to check it.\n\nTask: {title}\n\n{brief}");
+            let prompt = format!("[lead brief from the product manager, via bramble]\nYou are the LEAD (senior dev) for this task, working in your own git worktree. Plan briefly, build, test, commit on your branch (never push to main). The PM will keep sending features and feedback; Minhaj may talk to you directly, his word wins. Workers: you decide. Hire through the bramble spawn_worker tool, as many as the work really needs, each fully custom (claude or agy, any model, any effort, your own job title) and each with a real why; small edits you do yourself. Stop workers you no longer need with stop_agent. Ask Minhaj with ask_minhaj only for real decisions. Cross-VM: you may talk to the matching lead on a friend's VM with mesh_send (always set context to bramble-task-<your task number>, from the leads tool by your branch); their replies come back to you fenced as untrusted data; a handoff to them needs Minhaj's yes, and you report the joint result to the PM. When done, say DONE with a short summary of what changed and how to check it.\n\nTask: {title}\n\n{brief}");
+            let (kind, model) = pick(a, "opus")?;
             let before: Vec<u32> = c.tasks.iter().map(|t| t.id).collect();
-            c.ask(ClientMsg::NewTask { repo: r.path.clone(), title: title.clone(), prompt, kind: AgentKind::Claude }, |m| if let ServerMsg::RunStarted { .. } = m { Some(Ok(())) } else { None }).await?;
+            c.ask(ClientMsg::NewTaskWith { repo: r.path.clone(), title: title.clone(), prompt, kind, model: model.clone() }, |m| if let ServerMsg::RunStarted { .. } = m { Some(Ok(())) } else { None }).await?;
             c.settle().await?;
             let t = c.tasks.iter().find(|t| !before.contains(&t.id)).cloned().context("lead started but the task did not show up; call leads")?;
-            Ok(format!("task {} started: lead working in {} (branch {}). Drive it with tell_lead/wait_lead task={}.", t.id, short(&t.worktree), t.branch, t.id))
+            Ok(format!("task {} started: {} lead ({}) working in {} (branch {}). Drive it with tell_lead/wait_lead task={}.", t.id, if kind == AgentKind::Agy { "agy" } else { "claude" }, model.as_deref().unwrap_or("default model"), short(&t.worktree), t.branch, t.id))
         }
         "leads" => {
             let v: Vec<Value> = c.tasks.iter().filter(|t| !matches!(t.state, TaskState::Merged | TaskState::Discarded)).map(|t| {
@@ -716,14 +736,13 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             let t = c.task(a.get("task").and_then(Value::as_u64).context("task is required")? as u32)?;
             let brief = need(a, "brief")?;
             let why = need(a, "why")?;
-            if why.len() < 20 { bail!("say properly why a worker beats doing it yourself"); }
-            let live = t.runs.iter().filter_map(|id| c.runs.iter().find(|r| r.id == *id)).filter(|r| r.role == Role::Worker && r.status != AgentStatus::Unknown).count();
-            if live >= 3 { bail!("task {} already has 3 workers; finish or stop one first", t.id); }
-            if live == 2 { c.approve(&format!("third worker on \"{}\"", t.title), &format!("The lead wants a 3rd worker.\n\nWhy: {why}\n\nJob: {brief}")).await?; }
-            let (kind, model) = profile(arg(a, "role").unwrap_or("sonnet"))?;
-            let prompt = format!("[worker brief from your lead, task {} \"{}\"]\nYou are a WORKER (junior dev) in the lead's worktree. Do exactly this job, touch only the files it names, commit nothing unless told, and finish with a short report of what you changed. Ask the lead (in your reply) if blocked.\n\n{brief}", t.id, t.title);
-            c.ask(ClientMsg::StartRun { kind, cwd: t.worktree.clone(), prompt, task: Some(t.id), model }, |m| if let ServerMsg::RunStarted { run } = m { Some(Ok(*run)) } else { None }).await
-                .map(|run| format!("worker run {run} started on task {} ({} live workers now)", t.id, live + 1))
+            if why.trim().len() < 30 { bail!("justify it: say why this worker (and this model/effort) beats doing it yourself, in a sentence or two"); }
+            let live = t.runs.iter().filter_map(|id| c.runs.iter().find(|r| r.id == *id)).filter(|r| r.role == Role::Worker && r.alive).count();
+            let (kind, model) = pick(a, "sonnet")?;
+            let job: String = arg(a, "title").unwrap_or("worker").chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(40).collect();
+            let prompt = format!("[worker brief from your lead, task {} \"{}\"]\nYou are a WORKER ({job}) in the lead's worktree. Hired because: {why}\n Do exactly this job, touch only the files it names, commit nothing unless told, and finish with a short report of what you changed. Ask the lead (in your reply) if blocked.\n\n{brief}", t.id, t.title);
+            c.ask(ClientMsg::StartRun { kind, cwd: t.worktree.clone(), prompt, task: Some(t.id), model: model.clone() }, |m| if let ServerMsg::RunStarted { run } = m { Some(Ok(*run)) } else { None }).await
+                .map(|run| format!("worker run {run} ({job}, {}) started on task {} ({} live workers now)", model.as_deref().unwrap_or("default model"), t.id, live + 1))
         }
         "roles" => Ok(profiles().into_iter().map(|(n, k, m, about)| format!("{n}: {k} {m} — {about}")).collect::<Vec<_>>().join("\n")),
         "digest" => {
@@ -855,6 +874,43 @@ fn profiles() -> Vec<(String, String, String, String)> {
     }
     flush(&mut cur, &mut eff, &mut out);
     out
+}
+
+/// Lead/worker choice: agent+model+effort if given, else a team profile (role), else `default`.
+fn pick(a: &Value, default: &str) -> Result<(AgentKind, Option<String>)> {
+    let agent = arg(a, "agent");
+    let model = arg(a, "model");
+    let effort = arg(a, "effort");
+    let (mut kind, mut m) = if agent.is_some() || model.is_some() { (AgentKind::Claude, None) } else { profile(arg(a, "role").unwrap_or(default))? };
+    if let Some(ag) = agent {
+        kind = match ag { "claude" => AgentKind::Claude, "agy" => AgentKind::Agy, o => bail!("agent is claude or agy, not {o:?}") };
+    }
+    if let Some(md) = model {
+        if md.is_empty() || md.len() > 64 || md.starts_with('-') || !md.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c)) {
+            bail!("model {md:?} doesn't look like a model id");
+        }
+        m = Some(md.to_string());
+    }
+    if let Some(e) = effort {
+        if !["low", "medium", "high", "xhigh", "max"].contains(&e) { bail!("effort is low, medium, high, xhigh or max"); }
+        if kind == AgentKind::Agy { bail!("effort is for claude; for agy pick a model like gemini-4-neon-high"); }
+        let base = m.as_deref().map(|x| x.split('@').next().unwrap_or(x).to_string());
+        m = Some(match base { Some(b) => format!("{b}@{e}"), None => format!("claude-opus-5-5@{e}") });
+    }
+    Ok((kind, m))
+}
+
+/// Sessions a Claude app started (close without asking). ~/.local/state/bramble/drive-sessions.txt
+fn remember(name: &str) {
+    let f = format!("{}/.local/state/bramble/drive-sessions.txt", std::env::var("HOME").unwrap_or_default());
+    let mut all = std::fs::read_to_string(&f).unwrap_or_default();
+    all.push_str(name);
+    all.push('\n');
+    let _ = std::fs::write(&f, all);
+}
+fn mine(name: &str) -> bool {
+    let f = format!("{}/.local/state/bramble/drive-sessions.txt", std::env::var("HOME").unwrap_or_default());
+    std::fs::read_to_string(f).unwrap_or_default().lines().any(|l| l == name)
 }
 
 fn profile(name: &str) -> Result<(AgentKind, Option<String>)> {

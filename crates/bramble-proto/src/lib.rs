@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 38;
+pub const VERSION: u16 = 39;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -676,6 +676,8 @@ pub enum ClientMsg {
     MeshLeave { peer: String },
     /// v37 viewer: PNG of a page, `target` is a URL or a local port number; answers SnapPng.
     Snap { target: String },
+    /// v39: NewTask with the lead's model ("model" or "model@effort"); same answers as NewTask.
+    NewTaskWith { repo: String, title: String, prompt: String, kind: AgentKind, model: Option<String> },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

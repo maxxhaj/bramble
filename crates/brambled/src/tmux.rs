@@ -162,6 +162,7 @@ pub fn create_env(name: &str, cwd: &str, cmd: &[String], env: &[(String, String)
     } else {
         cwd.replacen('~', &home, 1)
     };
+    crate::agents::trust(&cwd); // v39: no "trust this folder?" stop for claude started here
     // If this starts the tmux server, it must not live in brambled's cgroup:
     // `systemctl restart brambled` kills the whole cgroup and every agent in
     // tmux with it. A transient scope gives the server a home of its own.
