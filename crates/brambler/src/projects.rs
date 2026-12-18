@@ -29,6 +29,8 @@ pub struct Pj {
     pub all: bool,
     pub more: bool,
     pub rail_hidden: bool,
+    /// The launchd tunnel for :8421 is on (More → Tunnel).
+    pub tunnel: bool,
     armed: Option<String>,
 }
 
@@ -43,6 +45,7 @@ impl Pj {
             all: false,
             more: false,
             rail_hidden: false,
+            tunnel: crate::tunnel::enabled(),
             armed: None,
         }
     }

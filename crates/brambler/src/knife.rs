@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use bramble_proto::*;
 use gpui_kit::*;
 
-use crate::view::{alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, UI};
+use crate::view::{alpha, icon, ACCENT, AMBER, BG, FAINT, FG, GREEN, LINE, MUTED, PANEL, RED, UI};
 use crate::Brambler;
 
 const INK: u32 = 0xc9d1d9;
@@ -63,6 +63,11 @@ impl Brambler {
                 if !k.cards.iter().any(|x| x.id == c.id) {
                     if let CardBody::Plan { items, .. } = &c.body {
                         k.plans.insert(c.id, plan_items(items));
+                    }
+                    if is_allow(&c) {
+                        if let CardBody::Question { text, .. } = &c.body {
+                            crate::tools::notify_mac(&format!("{} asks", c.from), text);
+                        }
                     }
                     k.cards.push(c);
                 }
@@ -155,13 +160,69 @@ impl Brambler {
             .child(text)
     }
 
+    /// An approval from a Claude app: what it wants to do, then allow / deny as two big buttons.
+    fn allow_card(&self, c: &AskCard, cx: &mut Context<Self>) -> Div {
+        let id = c.id;
+        let (text, options) = match &c.body {
+            CardBody::Question { text, options, .. } => (text.clone(), options.clone()),
+            _ => (c.title.clone(), vec![]),
+        };
+        let opts = if options.is_empty() { vec!["allow".to_string(), "deny".to_string()] } else { options };
+        let mut row = div().flex().gap(px(10.));
+        for (k, o) in opts.into_iter().enumerate() {
+            let yes = k == 0;
+            let o2 = o.clone();
+            row = row.child(
+                div()
+                    .id(ElementId::Name(format!("ka-{id}-{k}").into()))
+                    .flex_1()
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(if yes { GREEN } else { RED }))
+                    .bg(alpha(if yes { GREEN } else { RED }, if yes { 1.0 } else { 0.0 }))
+                    .text_size(px(15.))
+                    .text_color(rgb(if yes { BG } else { RED }))
+                    .cursor_pointer()
+                    .hover(|d| d.opacity(0.85))
+                    .child(o)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.send(ClientMsg::CardAnswer { id, answer: o2.clone() });
+                        this.kn.cards.retain(|c| c.id != id);
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(16.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(AMBER))
+            .bg(rgb(PANEL))
+            .font_family(UI)
+            .child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(AMBER)).child(format!("{} · needs your ok", c.from)).child(div().text_color(rgb(FAINT)).child(ago(c.at))))
+            .child(div().text_size(px(15.)).line_height(px(21.)).text_color(rgb(FG)).child(text))
+            .child(row)
+    }
+
     /// Cards agents posted, as paper, newest last. They go away when answered anywhere.
     pub(crate) fn cards_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.kn.cards.is_empty() {
             return None;
         }
         let mut col = div().flex().flex_col().gap(px(12.));
-        for c in self.kn.cards.iter().take(4) {
+        // "allow: ..." cards from Claude apps come first, all of them; the rest after, up to four.
+        let (allow, rest): (Vec<&AskCard>, Vec<&AskCard>) = self.kn.cards.iter().partition(|c| is_allow(c));
+        for c in &allow {
+            col = col.child(self.allow_card(c, cx));
+        }
+        for c in rest.into_iter().take(4) {
             let id = c.id;
             let mut card = div().flex().flex_col().gap(px(12.)).p(px(20.)).rounded(px(8.)).bg(rgb(PAPER)).text_color(rgb(INK)).font_family(UI);
             card = card.child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0x8b949e)).child(format!("{} ASKS", c.from.to_uppercase())).child(ago(c.at)));
@@ -389,4 +450,23 @@ impl Brambler {
         )
     }
 
+}
+
+/// Approval cards from the Claude apps (bramble-drive) are titled or worded "allow: ...".
+pub(crate) fn is_allow(c: &AskCard) -> bool {
+    let t = |s: &str| s.trim_start().to_lowercase().starts_with("allow:");
+    t(&c.title) || matches!(&c.body, CardBody::Question { text, .. } if t(text))
+}
+
+#[cfg(test)]
+mod allow_tests {
+    use super::is_allow;
+    use bramble_proto::{AskCard, CardBody};
+    #[test]
+    fn allow_titles() {
+        let mk = |title: &str, text: &str| AskCard { id: 1, from: "Claude app (drive)".into(), title: title.into(), at: 0, body: CardBody::Question { text: text.into(), options: vec![], free: false } };
+        assert!(is_allow(&mk("allow: run `ls`?", "")));
+        assert!(is_allow(&mk("x", "Allow: connect")));
+        assert!(!is_allow(&mk("ship?", "allow me")));
+    }
 }

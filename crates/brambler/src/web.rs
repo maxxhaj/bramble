@@ -141,6 +141,9 @@ impl Brambler {
         if self.web.waiting == Some(port) {
             return;
         }
+        if port == crate::tunnel::PORT && self.pj.tunnel {
+            return self.preview_url(format!("http://127.0.0.1:{port}/{}", self.web.path), cx);
+        }
         match self.tunnels.get(&port).map(|t| t.1) {
             Some(local) => self.preview_url(format!("http://127.0.0.1:{local}/{}", self.web.path), cx),
             None => {
@@ -412,7 +415,7 @@ impl Brambler {
                     v.read(cx).raw().open_devtools();
                 }
             })))
-            .child(button("w-out", "external-link").on_click(cx.listener(|this, _, _, cx| {
+            .child(keycap("w-out", "open in browser".into(), Some("cmd+shift+O".into()), false, false).on_click(cx.listener(|this, _, _, cx| {
                 if !this.web.url.is_empty() {
                     cx.open_url(&this.web.url);
                 }

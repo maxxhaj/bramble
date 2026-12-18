@@ -350,12 +350,25 @@ impl Brambler {
         }
     }
 
+    /// A file the artifact server (:8421) already serves (html, markdown, pdf, images): show it as a page, where it
+    /// scrolls and selects properly, instead of as lines of text.
+    fn artifact_for(&self, path: &str) -> Option<(u16, String)> {
+        let (base, items) = self.web.files.as_ref()?;
+        let rel = path.strip_prefix("/home/herd/work/").or_else(|| path.split_once("/work/").map(|x| x.1))?;
+        items.iter().find(|a| a.rel == rel && a.kind != "notebook")?;
+        crate::web::artifact_target(base, rel)
+    }
+
     fn open_entry(&mut self) {
         if self.sys.root.is_some() {
             if let Some((p, _, kind, _)) = self.tree_rows().get(self.sys.file_sel).cloned() {
                 match kind {
                     EntryKind::Dir | EntryKind::Link => self.toggle_dir(p),
                     _ => {
+                        if let Some(target) = self.artifact_for(&p) {
+                            self.web.jump = Some(target);
+                            return;
+                        }
                         self.drop_editor();
                         self.send(ClientMsg::ReadFile { path: p, max: 2 << 20 });
                     }

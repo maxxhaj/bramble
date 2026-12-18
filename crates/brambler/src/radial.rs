@@ -328,6 +328,10 @@ impl Brambler {
                 .child(room("r-client", "Requests", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
                 .child(room("r-procs", "Processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
                 .child(room("r-units", "Services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
+                .child(room("r-tunnel", if self.pj.tunnel { "Tunnel: on" } else { "Tunnel: off" }, false).on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_tunnel_agent();
+                    cx.notify();
+                })))
                 .child(room("r-vault", "Vault", self.vault.open).on_click(cx.listener(|this, _, _, cx| {
                     this.open_vault();
                     cx.notify();

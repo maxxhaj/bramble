@@ -77,6 +77,9 @@ impl Brambler {
     /// links work in Safari or any terminal. Quiet: retried every 15 s until the QUIC link is there.
     pub(crate) fn ensure_artifact_tunnel(&mut self, cx: &mut Context<Self>) {
         const PORT: u16 = 8421;
+        if self.pj.tunnel {
+            return; // launchd's ssh owns 127.0.0.1:8421; do not fight it for the port
+        }
         if self.demo || self.conn != crate::Conn::Online || self.tunnels.contains_key(&PORT) || !crate::transport::link_up() {
             return;
         }
@@ -96,6 +99,24 @@ impl Brambler {
             });
         })
         .detach();
+    }
+
+    /// More → Tunnel: keep (or stop keeping) the :8421 tunnel up with launchd, independent of this window.
+    pub(crate) fn toggle_tunnel_agent(&mut self) {
+        if self.pj.tunnel {
+            crate::tunnel::remove();
+            self.pj.tunnel = false;
+            self.say(false, "tunnel off: artifact links open only while the app is running".into());
+        } else {
+            match crate::tunnel::install(&self.host) {
+                Ok(()) => {
+                    self.pj.tunnel = true;
+                    self.tunnels.remove(&8421);
+                    self.say(false, "tunnel on: artifact links work on this Mac even with the app closed".into());
+                }
+                Err(e) => self.say(true, e),
+            }
+        }
     }
 
     /// Run a project task in its own terminal pane (so its output stays and can be rerun).

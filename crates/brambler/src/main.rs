@@ -18,6 +18,7 @@ mod vault;
 mod race;
 mod files_ops;
 mod projects;
+mod tunnel;
 mod recent;
 mod control;
 mod client;
@@ -280,6 +281,12 @@ impl Brambler {
         } else {
             transport::start(host.clone(), ui_tx)
         };
+        if !demo && tunnel::enabled() {
+            let h = host.clone();
+            std::thread::spawn(move || {
+                let _ = tunnel::install(&h);
+            });
+        }
         let rx = cx.spawn(async move |this, cx| {
             while let Some(ev) = ui_rx.next().await {
                 if this
@@ -1529,6 +1536,11 @@ impl Brambler {
             window.focus(&self.focus, cx);
             cx.stop_propagation();
             cx.notify();
+            return;
+        }
+        if m.platform && m.shift && k.key == "o" && self.mode == crate::sys::Mode::Web && !self.web.url.is_empty() {
+            cx.open_url(&self.web.url);
+            cx.stop_propagation();
             return;
         }
         if m.platform && m.shift && k.key == "c" {
