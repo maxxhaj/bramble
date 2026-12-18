@@ -180,10 +180,6 @@ impl Brambler {
         }
     }
 
-    pub(crate) fn inbox_count(&self) -> usize {
-        self.act.inbox.iter().filter(|i| matches!(i.kind, InboxKind::NeedsYou | InboxKind::Limit | InboxKind::Failed)).count()
-    }
-
     pub(crate) fn activity_subscribe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.act.reply.clone();
         cx.subscribe_in(&input, window, |this: &mut Self, st, ev: &InputEvent, window, cx| {
@@ -265,16 +261,16 @@ impl Brambler {
         Some(
             (if inline { div() } else { div().absolute().top(px(crate::view::TOPBAR + 10.)).right(px(16.)).w(px(420.)) })
                 .id(ElementId::Name(format!("ask-card-{id}").into()))
-                .p(px(18.))
+                .p(px(16.))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .rounded(px(18.))
+                .gap(px(8.))
+                .rounded(px(14.))
                 .bg(rgb(PAPER))
                 .shadow(vec![BoxShadow { color: alpha(0x000000, 0.55), offset: point(px(0.), px(22.)), blur_radius: px(50.), spread_radius: px(0.), inset: false }])
                 .font_family(UI)
                 .child(div().flex().items_center().gap(px(8.)).text_size(px(11.)).text_color(rgb(0x5b5e7a)).child(div().size(px(8.)).rounded_full().bg(rgb(RED))).child("waiting on you"))
-                .child(div().text_size(px(20.)).line_height(px(25.)).text_color(rgb(INK)).child(crate::tools::tidy(&it.title)))
+                .child(div().max_h(px(88.)).overflow_hidden().text_size(px(16.)).line_height(px(22.)).text_color(rgb(INK)).child(crate::tools::tidy(&it.title)))
                 .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0xe0d9c7)).text_color(rgb(0x3a3d5c)).child(crate::tools::tidy(&it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"))))
                 .child(row)
                 .with_animation(crate::fx::id("ask", id as u32), crate::fx::ms(420, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * -24.0)))

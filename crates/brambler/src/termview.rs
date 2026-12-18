@@ -56,6 +56,8 @@ pub enum Ask {
     DropDir,
     /// The plain text of an agent's pane, for the chat view.
     Chat(String),
+    /// Making a new project folder (name), then a session in it.
+    NewProject(String),
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -237,7 +239,7 @@ impl Brambler {
                 }
                 self.run_out = termrender::parse_ansi(&String::from_utf8_lossy(buf));
             }
-            Some((Ask::Launch | Ask::Acted(_), buf)) => buf.extend(data),
+            Some((Ask::Launch | Ask::Acted(_) | Ask::NewProject(_), buf)) => buf.extend(data),
             Some((_, buf)) if !stderr => buf.extend(data),
             _ => {}
         }
@@ -336,6 +338,7 @@ impl Brambler {
             Ask::Launch => self.on_prepared(&text),
             Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
             Ask::Acted(what) => self.on_acted(what, &text),
+            Ask::NewProject(name) => self.on_project_made(name, &text),
             Ask::PasteDir => self.finish_paste(id, body.unwrap_or("").trim()),
             Ask::DropDir => self.finish_drop(id, body.unwrap_or("").trim()),
             Ask::Chat(name) => {
@@ -747,6 +750,21 @@ impl Brambler {
                     .child(icon(ic, 12., if focused { MUTED } else { FAINT }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             };
+            let word = |key: String, text: &'static str| {
+                div()
+                    .id(ElementId::Name(key.into()))
+                    .h(px(20.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .hover(|d| d.bg(rgb(LINE)).text_color(rgb(FG)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(text)
+            };
             let header = div()
                 .id(ElementId::Name(format!("head{id}").into()))
                 .flex_none()
@@ -820,6 +838,23 @@ impl Brambler {
                             this.team_hidden = false;
                             cx.notify();
                         }))))
+                        .children((agent && focused && w > 620.0 && !session_page).then(|| {
+                            word(format!("stop{id}"), "Stop").on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.send(ClientMsg::Input { session: id, data: vec![0x1b] });
+                                cx.notify();
+                            }))
+                        }))
+                        .children((focused && w > 620.0 && !session_page).then(|| {
+                            let cwd = self.tmux_name(id).and_then(|n| self.tmux.iter().find(|t| t.name == n).map(|t| t.cwd.clone()));
+                            word(format!("files{id}"), "Files").on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(c) = &cwd {
+                                    this.open_workspace(c.clone(), true);
+                                }
+                                cx.notify();
+                            }))
+                        }))
                         .child(button("split", "plus").on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_launcher(crate::launch::Who::Solo(Some(bramble_proto::AgentKind::Claude)), Some(id));

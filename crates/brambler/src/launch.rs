@@ -313,6 +313,15 @@ impl Brambler {
             self.team_worktree_done(ok, msg, path);
             return;
         }
+        if let Some(kind) = self.pj.wt_wait.take() {
+            if ok {
+                let base = path.rsplit('/').next().unwrap_or("wt").to_string();
+                self.quick_start(kind, path, base);
+            } else {
+                self.say(true, msg);
+            }
+            return;
+        }
         match self.launch.plan.take() {
             Some(plan) if plan.wt.is_some() && ok => self.start(plan, path),
             _ => self.say(!ok, msg),
@@ -320,7 +329,7 @@ impl Brambler {
     }
 
     /// A session name nobody uses yet.
-    fn free(&self, want: String) -> String {
+    pub(crate) fn free(&self, want: String) -> String {
         let taken = |n: &str| self.tmux.iter().any(|t| t.name == n || t.name.starts_with(&format!("{n}-lead")) || t.name.starts_with(&format!("{n}-w")));
         (1..).map(|i| if i == 1 { want.clone() } else { format!("{want}{i}") }).find(|n| !taken(n)).unwrap_or(want)
     }

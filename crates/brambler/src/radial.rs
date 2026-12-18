@@ -9,7 +9,7 @@ use crate::fx;
 
 use crate::launch::Who;
 use crate::sys::Mode;
-use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FG, LINE, MUTED, PANEL, PANEL_HI, RED, TOPBAR, UI};
+use crate::view::{alpha, icon, ACCENT, BG, BRONZE, FG, LINE, MUTED, PANEL, RED, TOPBAR, UI};
 use crate::{Brambler, View};
 
 /// The rooms bar on the left (Den, Pack, Hunts, Land, Beam).
@@ -228,51 +228,29 @@ impl Brambler {
         Some(root.with_animation(fx::id("rad-scrim", gen), fx::ms(200, fx::out_quint), |el, e| el.bg(alpha(0x000000, 0.5 * e))).into_any_element())
     }
 
-    /// The rooms bar: where you are in the family. The wolf opens the ring (start something); five rooms, a few
-    /// tools, and cmd+K.
+    /// The left bar: four places, and More for the rest. Words only.
     pub(crate) fn rail(&self, cx: &mut Context<Self>) -> Div {
         let need = self.tmux.iter().filter(|t| t.status == AgentStatus::NeedsYou).count();
         let home_on = self.mode == Mode::Work && self.view == View::Board;
         let live_on = self.mode == Mode::Work && !home_on;
-        let room = |id: &'static str, ic: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
+        let room = |id: &'static str, name: &'static str, on: bool| -> Stateful<Div> {
             div()
                 .id(id)
                 .relative()
                 .w(px(112.))
-                .h(px(36.))
+                .h(px(34.))
                 .flex()
                 .items_center()
-                .gap(px(10.))
                 .px(px(12.))
                 .cursor_pointer()
-                .rounded_full()
-                .bg(if on { alpha(ACCENT, 0.16) } else { alpha(BG, 0.0) })
-                .hover(|d| d.bg(if on { alpha(ACCENT, 0.2) } else { alpha(PANEL, 1.0) }))
+                .rounded(px(8.))
+                .bg(if on { alpha(ACCENT, 0.14) } else { alpha(BG, 0.0) })
+                .hover(|d| d.bg(if on { alpha(ACCENT, 0.18) } else { alpha(PANEL, 1.0) }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .text_size(px(14.))
+                .text_size(px(15.))
                 .text_color(rgb(if on { FG } else { MUTED }))
-                .child(crate::view::icon(ic, 16., if on { ACCENT } else { MUTED }))
                 .child(name)
         };
-        let wolf = div()
-            .id("rail-wolf")
-            .size(px(46.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .bg(rgb(PANEL))
-            .border_2()
-            .border_color(alpha(ACCENT, 0.55))
-            .hover(|d| d.border_color(rgb(ACCENT)).bg(rgb(PANEL_HI)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.open_radial(Kind::Start);
-                cx.notify();
-            }))
-            .child(svg().path("brand/ico/wolf-howl.svg").size(px(30.)).text_color(rgb(FG)));
         let go = |m: Mode| move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
             this.set_mode(m);
             cx.notify();
@@ -293,13 +271,14 @@ impl Brambler {
             .text_size(px(12.))
             .text_color(rgb(MUTED))
             .child(div().font_family(crate::view::MONO).text_size(px(12.)).child("⌘K"))
-            .child("go")
+            .child("search")
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_palette();
                 window.focus(&this.focus, cx);
                 cx.notify();
             }));
-        div()
+        let more = self.pj.more || matches!(self.mode, Mode::Git | Mode::Client | Mode::Procs | Mode::Units | Mode::Logs | Mode::Prs) || self.vault.open;
+        let mut rail = div()
             .absolute()
             .top(px(TOPBAR))
             .bottom_0()
@@ -308,46 +287,46 @@ impl Brambler {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(4.))
-            .pt(px(18.))
+            .gap(px(2.))
+            .pt(px(14.))
             .pb(px(14.))
             .bg(rgb(BG))
             .border_r_1()
             .border_color(rgb(LINE))
             .font_family(UI)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().mb(px(14.)).child(wolf))
-            .child(room("r-home", "home", "Home", home_on).on_click(cx.listener(|this, _, _, cx| {
+            .child(room("r-home", "Home", home_on).on_click(cx.listener(|this, _, _, cx| {
                 this.set_mode(Mode::Work);
                 this.view = View::Board;
                 this.want_focus = Some(false);
                 cx.notify();
             })))
             .child(
-                room("r-live", "bot", "Agents", live_on)
-                    .children((need > 0).then(|| div().absolute().top(px(9.)).right(px(10.)).size(px(8.)).rounded_full().bg(rgb(RED)).with_animation("need-pulse", Animation::new(std::time::Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.0)), |el, d| el.opacity(d))))
+                room("r-live", "Sessions", live_on)
+                    .children((need > 0).then(|| div().absolute().top(px(13.)).right(px(12.)).size(px(8.)).rounded_full().bg(rgb(RED))))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_live();
                         cx.notify();
                     })),
             )
-            .child(room("r-git", "source-control", "Tasks", self.mode == Mode::Git).on_click(cx.listener(go(Mode::Git))))
-            .child(room("r-web", "globe", "Preview", self.mode == Mode::Web).on_click(cx.listener(go(Mode::Web))))
-            .child(room("r-files", "files", "Files", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
-            .child(div().w(px(60.)).h(px(1.)).my(px(10.)).bg(rgb(LINE)))
-            .child(room("r-client", "send", "Requests", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
-            .child(room("r-procs", "activity", "Processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
-            .child(room("r-units", "server-cog", "Services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
-            .child(room("r-spaces", "folder-open", "Projects", self.side_w() > 0.0 || self.drawer_open).on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_spaces();
+            .child(room("r-web", "Artifacts", self.mode == Mode::Web).children((self.web.fresh > 0).then(|| div().absolute().top(px(13.)).right(px(12.)).size(px(8.)).rounded_full().bg(rgb(ACCENT)))).on_click(cx.listener(go(Mode::Web))))
+            .child(room("r-files", "Files", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
+            .child(room("r-more", if more { "Less" } else { "More" }, false).mt(px(10.)).on_click(cx.listener(|this, _, _, cx| {
+                this.pj.more = !this.pj.more;
                 cx.notify();
-            })))
-            .child(room("r-vault", "key", "Vault", self.vault.open).on_click(cx.listener(|this, _, _, cx| {
-                this.open_vault();
-                cx.notify();
-            })))
-            .child(div().flex_1())
-            .child(kbd)
+            })));
+        if more {
+            rail = rail
+                .child(room("r-git", "Tasks", self.mode == Mode::Git).on_click(cx.listener(go(Mode::Git))))
+                .child(room("r-client", "Requests", self.mode == Mode::Client).on_click(cx.listener(go(Mode::Client))))
+                .child(room("r-procs", "Processes", self.mode == Mode::Procs).on_click(cx.listener(go(Mode::Procs))))
+                .child(room("r-units", "Services", self.mode == Mode::Units).on_click(cx.listener(go(Mode::Units))))
+                .child(room("r-vault", "Vault", self.vault.open).on_click(cx.listener(|this, _, _, cx| {
+                    this.open_vault();
+                    cx.notify();
+                })));
+        }
+        rail.child(div().flex_1()).child(kbd)
     }
 }
 

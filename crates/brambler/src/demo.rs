@@ -65,6 +65,25 @@ pub fn fill(s: &mut Brambler) {
         Port { port: 8443, local_only: false, pid: Some(977), process: "caddy".into(), cwd: "/etc/caddy".into() },
     ];
     s.repos.push(Repo { path: "/home/herd/work/herd-vm".into(), name: "herd-vm".into(), branch: "main".into(), dirty: 3, ahead: 1, behind: 0, last_commit: "patch cockpit scan timeout".into(), last_commit_at: 0 });
+    let now = crate::activity::now_s();
+    let art = |rel: &str, kind: &str, project: &str, ago: i64| bramble_proto::Artifact { rel: rel.into(), kind: kind.into(), project: project.into(), size: 1000, mtime: now - ago };
+    s.web.files = Some(("http://127.0.0.1:8421/tok/".into(), vec![art("bramble/out/rail-v3.html", "html", "bramble", 240), art("bramble/out/home.png", "image", "bramble", 900), art("herd-vm/out/team-v2/wide.png", "image", "herd-vm", 7200), art("swan/out/resume.md", "markdown", "swan", 90000)]));
+    s.web.seen = now - 3600;
+    s.web.fresh = 2;
+    s.repos[0].last_commit_at = now - 3600;
+    s.repos[0].dirty = 2;
+    s.repos.last_mut().unwrap().last_commit_at = now - 86400 * 2;
+    for n in ["swan", "blackswan-brownie", "deck"] {
+        s.repos.push(Repo { path: format!("/home/herd/work/{n}"), name: n.into(), branch: "main".into(), dirty: 0, ahead: 0, behind: 0, last_commit: "demo".into(), last_commit_at: now - 86400 * 5 });
+    }
+    s.spaces.trees.insert("/home/herd/work/bramble".into(), vec![("/home/herd/work/.wt/bramble/rail".into(), "bramble/rail".into())]);
+    let t = |name: &str, cwd: &str, command: &str, agent: Option<AgentKind>, status: AgentStatus, attached: u16| TmuxSession { name: name.into(), windows: 1, attached, created: now - 7200, cwd: cwd.into(), command: command.into(), agent, status };
+    s.tmux = vec![
+        t("bramble-claude", "/home/herd/work/bramble", "claude", Some(AgentKind::Claude), AgentStatus::Working, 1),
+        t("rail-claude", "/home/herd/work/.wt/bramble/rail", "claude", Some(AgentKind::Claude), AgentStatus::NeedsYou, 0),
+        t("herd-vm-sh", "/home/herd/work/herd-vm", "bash", None, AgentStatus::Idle, 0),
+        t("home2", "/home/herd", "bash", None, AgentStatus::Idle, 0),
+    ];
     s.runs = vec![
         run(1, Some(1), Role::Lead, "Make scrollback anchor while output streams", AgentStatus::NeedsYou, "Waiting for permission", 0.31, 9),
         run(2, Some(2), Role::Lead, "Port the phone client to protocol v4", AgentStatus::Working, "Edit crates/phone/src/main.rs", 0.12, 4),

@@ -30,6 +30,11 @@ client (Mac, phone, CLI)  --one connection, same wire protocol-->  gateway
    flipping the gateway route back to the in-process crate.
 3. **Delete the in-process copies** once a service has run a week.
 
+## Drive (new)
+
+`services/drive` is an MCP server so the Claude app, Duet or Claude Code can create projects, start sessions and worktrees,
+send prompts and read screens. See `docs/DRIVE.md`. It needs no gateway change: it speaks the normal protocol.
+
 ## Client side (`brambler`)
 
 Same split in a different shape: pure logic with no UI (intent grammar, extension manifests, chat transcript parser, path

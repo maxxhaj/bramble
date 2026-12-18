@@ -1,19 +1,8 @@
-//! Wolf icons and artwork, embedded; everything else comes from the bundled
-//! icon set. See assets/brand/ATTRIBUTION.md.
+//! Bundled icon set and the Codicons. No logos or artwork. See assets/brand/ATTRIBUTION.md.
 
 use gpui_kit::{AssetSource, SharedString};
 
-const ART: &[(&str, &[u8])] = &[
-    ("brand/art-boot.svg", include_bytes!("../assets/brand/art-boot.svg")),
-    ("brand/art-files.svg", include_bytes!("../assets/brand/art-files.svg")),
-    ("brand/art-git.svg", include_bytes!("../assets/brand/art-git.svg")),
-    ("brand/art-home.svg", include_bytes!("../assets/brand/art-home.svg")),
-    ("brand/art-live.svg", include_bytes!("../assets/brand/art-live.svg")),
-    ("brand/art-procs.svg", include_bytes!("../assets/brand/art-procs.svg")),
-    ("brand/art-units.svg", include_bytes!("../assets/brand/art-units.svg")),
-    ("brand/art-web.svg", include_bytes!("../assets/brand/art-web.svg")),
-    ("brand/ico/wolf-howl.svg", include_bytes!("../assets/brand/ico/wolf-howl.svg")),
-];
+const ART: &[(&str, &[u8])] = &[];
 
 pub struct Assets;
 

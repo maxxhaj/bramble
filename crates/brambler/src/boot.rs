@@ -125,7 +125,6 @@ impl Brambler {
             .flex()
             .items_center()
             .justify_center()
-            .child(img("brand/art-boot.svg").absolute().right(px(48.)).top(px(48.)).size(px(300.)))
             .child(
                 div()
                     .w(px(620.))
@@ -138,8 +137,6 @@ impl Brambler {
                             .flex_col()
                             .items_center()
                             .gap(px(10.))
-                            // the moon wolf rises as the machine answers
-                            .child(svg().path("brand/ico/wolf-howl.svg").size(px(150.)).text_color(alpha(FG, 0.35 + 0.65 * frac.max((t / 1.2).min(1.0) * 0.6))))
                             .child(div().text_size(px(34.)).font_weight(FontWeight::LIGHT).text_color(rgb(FG)).child("bramble"))
                             .child(crate::view::label(&format!("waking {host}"), FAINT)),
                     )

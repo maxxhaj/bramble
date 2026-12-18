@@ -151,6 +151,7 @@ impl Brambler {
         }
         if m == Mode::Web {
             self.list_artifacts();
+            self.web.fresh = 0;
         }
         if m == Mode::Files && self.sys.root.is_none() {
             let last = self.recent.iter().find(|(k, _)| *k == 'w').map(|(_, n)| n.clone());

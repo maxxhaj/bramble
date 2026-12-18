@@ -16,6 +16,7 @@ mod moment;
 mod mesh;
 mod vault;
 mod race;
+mod projects;
 mod recent;
 mod control;
 mod client;
@@ -24,7 +25,6 @@ mod den;
 mod home;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
-mod logo;
 mod lsp;
 mod pair;
 mod palette;
@@ -48,7 +48,6 @@ mod tools;
 mod transport;
 mod view;
 mod web;
-mod welcome;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -193,6 +192,7 @@ struct Brambler {
     ptasks: Vec<bramble_proto::ProjectTask>,
     launch: launch::Launch,
     spaces: spaces::Spaces,
+    pj: projects::Pj,
     /// New panes go after this one (how many more to place there).
     split_after: Option<(SessionId, u8)>,
     /// First messages waiting for their agent to start: (session, text).
@@ -231,8 +231,6 @@ struct Brambler {
     /// VM port -> (local forwarder process, local port).
     tunnels: HashMap<u16, (transport::Forward, u16)>,
     art_next: Option<std::time::Instant>,
-    welcome: Option<welcome::Welcome>,
-    welcome_due: bool,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -408,6 +406,25 @@ impl Brambler {
             cx.notify();
         })
         .detach();
+        let pj = projects::Pj::new(window, cx);
+        cx.subscribe_in(&pj.new, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                let v = st.read(cx).value().to_string();
+                this.create_project(&v);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe_in(&pj.wt, window, |this: &mut Self, st, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                if let Some(repo) = this.pj.wt_for.clone() {
+                    let v = st.read(cx).value().to_string();
+                    this.create_worktree(repo, &v);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
         let client = client::Client::new(window, cx);
         cx.subscribe_in(&client.url, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
             if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
@@ -523,6 +540,7 @@ impl Brambler {
             ptasks: Vec::new(),
             launch,
             spaces,
+            pj,
             split_after: None,
             pending_prompts: Vec::new(),
             team_msgs: HashMap::new(),
@@ -553,8 +571,6 @@ impl Brambler {
             run_title: String::new(),
             tunnels: HashMap::new(),
             art_next: None,
-            welcome: None,
-            welcome_due: !demo && (welcome::first_run() || std::env::args().any(|a| a == "--welcome")),
             notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,
@@ -956,6 +972,12 @@ impl Brambler {
                     self.race_settle();
                 }
                 ServerMsg::Mesh(v) => self.mesh = v,
+                ServerMsg::ProjectDone { path } => self.on_project_done(path),
+                ServerMsg::ArtifactNew { .. } => self.list_artifacts(),
+                ServerMsg::MeshCode { code } => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code));
+                    self.say(false, "Your code is copied. Send it to your friend; they press Join.".into());
+                }
                 m @ (ServerMsg::Vault(_) | ServerMsg::VaultValue { .. }) => self.on_vault(m, cx),
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
@@ -1023,6 +1045,7 @@ impl Brambler {
                 ServerMsg::Artifacts { base, items } => {
                     self.web.files = Some((base, items));
                     self.web_autoreload(cx);
+                    self.web_news();
                 }
                 ServerMsg::GitDiff { path, staged, diff, .. } => {
                     if self.git.file.as_ref().map_or(false, |f| f.0 == path && f.1 == staged) {
@@ -1389,14 +1412,6 @@ impl Brambler {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
-        if self.welcome.is_some() {
-            if matches!(k.key.as_str(), "escape" | "enter") {
-                self.close_welcome();
-                cx.stop_propagation();
-                cx.notify();
-            }
-            return;
-        }
         if self.radial.is_some() {
             self.radial_key(&k.key, window, cx);
             cx.stop_propagation();
@@ -1530,7 +1545,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
+        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename, &self.pj.new, &self.pj.wt].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {

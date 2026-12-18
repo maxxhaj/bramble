@@ -33,12 +33,16 @@ pub struct Web {
     pub shown_mtime: Option<i64>,
     /// Recent viewable files on the VM, and the URL they are served under.
     pub files: Option<(String, Vec<Artifact>)>,
+    /// Newest artifact time already seen, the newest announced, and how many are unseen.
+    pub seen: i64,
+    announced: i64,
+    pub fresh: usize,
     building: bool,
 }
 
 impl Web {
     pub fn new(address: Entity<InputState>) -> Self {
-        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), jump: None, title: String::new(), show_address: None, zoom: 1.0, shown_mtime: None, files: None, building: false }
+        Self { view: None, address, url: String::new(), waiting: None, path: String::new(), jump: None, title: String::new(), show_address: None, zoom: 1.0, shown_mtime: None, files: None, seen: 0, announced: 0, fresh: 0, building: false }
     }
 }
 
@@ -75,7 +79,7 @@ pub fn artifact_target(base: &str, rel: &str) -> Option<(u16, String)> {
 impl Brambler {
     /// While the preview is open, ask for the file list every couple of seconds: it is how a changed page is noticed.
     pub(crate) fn web_poll(&mut self) {
-        if self.mode == Mode::Web && self.conn == crate::Conn::Online && !self.web.url.is_empty() {
+        if self.conn == crate::Conn::Online {
             self.list_artifacts();
         }
     }
@@ -90,6 +94,26 @@ impl Brambler {
             }
         }
         self.web.shown_mtime = now;
+    }
+
+    /// A file landed on the VM while you were elsewhere: say so once, and mark Artifacts in the left bar.
+    pub(crate) fn web_news(&mut self) {
+        let Some((_, items)) = &self.web.files else { return };
+        let newest = items.iter().map(|a| a.mtime).max().unwrap_or(0);
+        if self.mode == Mode::Web || self.web.seen == 0 {
+            self.web.seen = newest;
+            self.web.announced = newest;
+            self.web.fresh = 0;
+            return;
+        }
+        self.web.fresh = items.iter().filter(|a| a.mtime > self.web.seen).count();
+        if newest > self.web.announced {
+            self.web.announced = newest;
+            if let Some(a) = items.iter().find(|a| a.mtime == newest) {
+                let msg = format!("New {} in {}: {}", a.kind, a.project, a.rel.rsplit('/').next().unwrap_or(&a.rel));
+                self.say(false, msg);
+            }
+        }
     }
 
     pub(crate) fn web_zoom(&mut self, by: f32, cx: &mut Context<Self>) {
@@ -284,6 +308,56 @@ impl Brambler {
             .child(list)
     }
 
+
+    /// What Artifacts shows before a page is open: everything new on the VM, grouped by project, newest first.
+    fn artifact_gallery(&self, cx: &mut Context<Self>) -> Div {
+        let now = crate::activity::now_s();
+        let mut col = div().flex().flex_col().gap(px(4.)).max_w(px(900.));
+        match &self.web.files {
+            None => col = col.child(div().py(px(20.)).text_size(px(15.)).text_color(rgb(MUTED)).child("Looking...")),
+            Some((_, items)) if items.is_empty() => {
+                col = col.child(div().py(px(20.)).text_size(px(15.)).text_color(rgb(MUTED)).child("Nothing new in the last 14 days. Pages, images, PDFs and notebooks your agents write to an out or artifacts folder show up here by themselves."))
+            }
+            Some((_, items)) => {
+                let mut projects: Vec<&str> = Vec::new();
+                for a in items {
+                    if !projects.contains(&a.project.as_str()) {
+                        projects.push(a.project.as_str());
+                    }
+                }
+                for (pi, p) in projects.iter().enumerate() {
+                    col = col.child(div().mt(px(if pi == 0 { 0. } else { 14. })).mb(px(4.)).text_size(px(13.)).text_color(rgb(FAINT)).child(p.to_string()));
+                    for (i, a) in items.iter().filter(|a| a.project == *p).take(8).enumerate() {
+                        let rel = a.rel.clone();
+                        let name = a.rel.rsplit('/').next().unwrap_or(&a.rel).to_string();
+                        let new = a.mtime > self.web.seen.saturating_sub(1) && self.web.fresh > 0;
+                        col = col.child(
+                            div()
+                                .id(ElementId::Name(format!("ag-{pi}-{i}").into()))
+                                .h(px(40.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .rounded(px(8.))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(rgb(PANEL)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_artifact(&rel, cx);
+                                    cx.notify();
+                                }))
+                                .child(div().w(px(8.)).flex_none().child(div().size(px(6.)).rounded_full().bg(if new { rgb(ACCENT) } else { alpha(BG, 0.0).into() })))
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).text_color(rgb(FG)).child(name))
+                                .child(div().flex_none().font_family(crate::view::MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(a.kind.clone()))
+                                .child(div().flex_none().w(px(70.)).font_family(crate::view::MONO).text_size(px(12.)).text_color(rgb(FAINT)).child(crate::activity::age(a.mtime, now))),
+                        );
+                    }
+                }
+            }
+        }
+        div().flex_1().min_h_0().flex().flex_col().child(div().id("w-gallery").flex_1().min_h_0().overflow_y_scroll().px(px(24.)).py(px(18.)).child(col))
+    }
+
     pub(crate) fn web_view(&self, cx: &mut Context<Self>) -> Div {
         let button = |id: &'static str, name: &'static str| {
             div()
@@ -321,6 +395,10 @@ impl Brambler {
             .bg(alpha(PANEL, 0.9))
             .border_b_1()
             .border_color(rgb(LINE))
+            .children((!self.web.url.is_empty()).then(|| keycap("w-all", "All".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                this.web.url.clear();
+                cx.notify();
+            }))))
             .child(button("w-back", "arrow-left").on_click(cx.listener(|this, _, _, cx| this.preview_script("history.back()", cx))))
             .child(button("w-forward", "arrow-right").on_click(cx.listener(|this, _, _, cx| this.preview_script("history.forward()", cx))))
             .child(button("w-reload", "rotate-cw").on_click(cx.listener(|this, _, _, cx| this.preview_script("location.reload()", cx))))
@@ -367,22 +445,14 @@ impl Brambler {
             );
         }
 
+        let gallery = self.artifact_gallery(cx);
         let page = match &self.web.view {
             Some(v) if !self.web.url.is_empty() => div().flex_1().min_h_0().child(v.clone()),
-            _ => {
-                let hint = if self.web.waiting.is_some() {
-                    "opening the port..."
-                } else if open.is_empty() {
-                    "nothing is listening on the VM. start a dev server and it shows up here."
-                } else {
-                    "pick a port above, or type a port or address"
-                };
-                div().flex_1().flex().items_center().justify_center().text_size(px(11.5)).text_color(rgb(FAINT)).child(hint)
-            }
+            _ => gallery,
         };
         // the native view cannot be drawn over, so it ends above the dock
         let main = div().flex_1().min_w_0().h_full().flex().flex_col().child(ports).child(page);
-        let side = (self.win_w >= 900.0).then(|| self.artifact_list(cx));
+        let side = (self.win_w >= 900.0 && !self.web.url.is_empty()).then(|| self.artifact_list(cx));
         div()
             .size_full()
             .flex()
