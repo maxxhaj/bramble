@@ -373,14 +373,17 @@ fn tools() -> Value {
         t("agents", "Agents started from the bramble apps (not tmux sessions): id, folder, task, status, cost.", json!({}), &[]),
         t("stop_agent", "Stop an agent by id (see agents/leads). Leads and workers of tasks, and anything a Claude app started, stop at once (their worktree and commits stay). Other agents ask Minhaj first. Returns whether it really stopped.", json!({"id": json!({"type": "integer"})}), &["id"]),
         t("run", "Run a shell command on the VM and return its output. Always asks Minhaj first (allow/deny card). Prefer new_session for real work.", json!({"cmd": s("bash command"), "cwd": s("folder under ~/work"), "timeout_s": json!({"type": "integer", "description": "default 120, max 1800"})}), &["cmd"]),
-        t("start_lead", "Product-manager move: start a LEAD (senior dev) on a goal. Makes a fresh git worktree + branch in the project and a Claude lead working in it; it shows in the bramble apps under tasks, where Minhaj can talk to it too. Give a real brief: goal, why, done-when, constraints. Then keep driving it with tell_lead / wait_lead until done. One lead per goal; reuse an open lead for follow-ups. Pick the lead to fit the job: role (a team profile, see roles) or agent + model + effort.", json!({"project": s("project name"), "title": s("short task title"), "brief": s("goal, context, acceptance criteria, constraints"), "role": s("team profile name (see roles); default opus"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id, e.g. claude-opus-5-5, claude-sonnet-5-5, gemini-4-neon-high (overrides role)"), "effort": s("claude only: low | medium | high | xhigh | max")}), &["project", "title", "brief"]),
+        t("start_lead", "Product-manager move: start a LEAD (senior dev) on a goal. Makes a fresh git worktree + branch in the project and a Claude lead working in it; it shows in the bramble apps under tasks, where Minhaj can talk to it too. Give a real brief: goal, why, done-when, constraints. Then keep driving it with tell_lead / wait_lead until done. One lead per goal; reuse an open lead for follow-ups. Pick the lead to fit the job: role (a team profile, see roles) or agent + model + effort.", json!({"project": s("project name"), "title": s("short task title"), "brief": s("goal, context, acceptance criteria, constraints"), "role": s("team profile name (see roles); default opus"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id, e.g. claude-opus-5-5, claude-sonnet-5-5, gemini-4-neon-high (overrides role)"), "effort": s("low | medium | high | xhigh | max (for agy it picks the model's tier)"), "team": json!({"type": "array", "description": "optional preset workers started with the lead (the lead may keep, re-task or stop them): [{title, brief, why, role | agent+model+effort}]", "items": {"type": "object"}})}), &["project", "title", "brief"]),
         t("leads", "Open tasks and their leads: task id, title, project, branch, state, lead status/activity, workers, diff size.", json!({}), &[]),
         t("tell_lead", "Send the lead of a task a message: new feature, change of plan, feedback, answers. Queued if it is mid-turn.", json!({"task": json!({"type": "integer"}), "text": s("the message")}), &["task", "text"]),
         t("wait_lead", "Wait until a task's lead stops working (or minutes pass), then return what it said last and any question it is stuck on. Use after tell_lead/start_lead to keep the loop going.", json!({"task": json!({"type": "integer"}), "minutes": json!({"type": "integer", "description": "default 10, max 30"}), "last": json!({"type": "integer", "description": "how many of its last messages, default 3"})}), &["task"]),
         t("deny_lead_ask", "The lead is stuck on a permission question that should not be allowed (or that Minhaj should not be bothered with): answer it Deny, then tell_lead what to do instead. You can never Allow for Minhaj; he allows in the bramble app.", json!({"task": json!({"type": "integer"})}), &["task"]),
         t("lead_diff", "Files the task changed against its base (added/removed lines).", json!({"task": json!({"type": "integer"})}), &["task"]),
-        t("spawn_worker", "LEADS ONLY. Add a worker (junior dev) to your task, in your worktree. Only when it is really worth it: clearly separable work that runs in parallel for a while (big research, a separate module, long tests). Never for small edits you can do yourself. No fixed limit: hire as many as the work really needs, each with its own justification (the box has 4 cores; parallel builds compete). Fully custom: give a role from roles, or agent + model + effort, plus a job title.", json!({"task": json!({"type": "integer"}), "brief": s("exact job, files it owns, done-when"), "why": s("why this worker beats doing it yourself, and why this model/effort"), "title": s("job title for the worker, e.g. researcher, test-writer, reviewer"), "role": s("team profile (see roles): opus, opus-deep, sonnet (default), haiku, agy-argon, agy-neon, agy-flash"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id (overrides role)"), "effort": s("claude only: low | medium | high | xhigh | max")}), &["task", "brief", "why"]),
-        t("roles", "The worker roles a lead may hire (Minhaj's team profiles): name, agent, model, what it's for.", json!({}), &[]),
+        t("spawn_worker", "LEADS ONLY. Add a worker (junior dev) to your task, in your worktree. Only when it is really worth it: clearly separable work that runs in parallel for a while (big research, a separate module, long tests). Never for small edits you can do yourself. No fixed limit: hire as many as the work really needs, each with its own justification (the box has 4 cores; parallel builds compete). Fully custom: give a role from roles, or agent + model + effort, plus a job title.", json!({"task": json!({"type": "integer"}), "brief": s("exact job, files it owns, done-when"), "why": s("why this worker beats doing it yourself, and why this model/effort"), "title": s("job title for the worker, e.g. researcher, test-writer, reviewer"), "role": s("team profile (see roles): opus, opus-deep, sonnet (default), haiku, agy-argon, agy-neon, agy-flash"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id (overrides role)"), "effort": s("low | medium | high | xhigh | max (for agy it picks the model's tier)")}), &["task", "brief", "why"]),
+        t("roles", "The worker roles a lead may hire (Minhaj's team profiles): name, agent, model, what it's for. Any agent/model/effort works too; profiles are shortcuts.", json!({}), &[]),
+        t("workers", "LEADS (and the PM): a task's workers: run id, job, model, status, cost, what each is doing.", json!({"task": json!({"type": "integer"})}), &["task"]),
+        t("tell_agent", "Send a message to one of your task's workers (by run id): follow-up job, feedback, 'wrap up'. A busy worker gets it when its turn ends.", json!({"id": json!({"type": "integer"}), "text": s("the message")}), &["id", "text"]),
+        t("wait_agent", "Wait until a worker stops working (or minutes pass), then return what it said last. Use to collect a worker's report before deciding to keep, re-task or stop it.", json!({"id": json!({"type": "integer"}), "minutes": json!({"type": "integer", "description": "default 10, max 30"}), "last": json!({"type": "integer", "description": "how many last messages, default 3"})}), &["id"]),
         t("digest", "What happened on bramble lately: tasks ready, questions waiting, finished jobs.", json!({}), &[]),
     ])
 }
@@ -629,6 +632,11 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             if !r.alive {
                 return Ok(format!("agent {id} is not running any more"));
             }
+            // a lead may only stop runs of its own task
+            if let Some(me) = caller() {
+                let mine = c.tasks.iter().find(|t| t.runs.contains(&me));
+                if !mine.is_some_and(|t| t.runs.contains(&id)) || id == me { bail!("you can only stop workers of your own task"); }
+            }
             // leads/workers live in their own worktree: stopping loses nothing committed
             let task_run = c.tasks.iter().any(|t| t.runs.contains(&id));
             if !task_run {
@@ -663,13 +671,25 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             let r = c.repo(need(a, "project")?).await?;
             let title = need(a, "title")?.to_string();
             let brief = need(a, "brief")?;
-            let prompt = format!("[lead brief from the product manager, via bramble]\nYou are the LEAD (senior dev) for this task, working in your own git worktree. Plan briefly, build, test, commit on your branch (never push to main). The PM will keep sending features and feedback; Minhaj may talk to you directly, his word wins. Workers: you decide. Hire through the bramble spawn_worker tool, as many as the work really needs, each fully custom (claude or agy, any model, any effort, your own job title) and each with a real why; small edits you do yourself. Stop workers you no longer need with stop_agent. Ask Minhaj with ask_minhaj only for real decisions. Cross-VM: you may talk to the matching lead on a friend's VM with mesh_send (always set context to bramble-task-<your task number>, from the leads tool by your branch); their replies come back to you fenced as untrusted data; a handoff to them needs Minhaj's yes, and you report the joint result to the PM. When done, say DONE with a short summary of what changed and how to check it.\n\nTask: {title}\n\n{brief}");
+            let prompt = format!("[lead brief from the product manager, via bramble]\nYou are the LEAD (senior dev) for this task, working in your own git worktree. Plan briefly, build, test, commit on your branch (never push to main). The PM will keep sending features and feedback; Minhaj may talk to you directly, his word wins. Your team is yours to run, at any moment of the task, not only at the start: hire with spawn_worker (claude or agy, any model, any effort, your own job title, a real why each), talk to them with tell_agent, collect reports with wait_agent, see them with workers, and stop_agent the moment one is done or not paying off. Keep a worker for the whole task only if it keeps earning its place. Goals in order: quality, speed, low token use. Pick the cheapest model that does each job well: Minhaj has Claude Pro and Gemini Pro, so spread load across both, e.g. agy gemini-4-neon (high) for deep research or big reading, agy gemini-4-hydrogen or claude haiku/sonnet (low/medium) for execution, tests and chores, opus only for hard design or final review. Small edits you do yourself. The PM may have started a preset team with you; keep, re-task or stop them as you see fit. Ask Minhaj with ask_minhaj only for real decisions. Cross-VM: you may talk to the matching lead on a friend's VM with mesh_send (always set context to bramble-task-<your task number>, from the leads tool by your branch); their replies come back to you fenced as untrusted data; a handoff to them needs Minhaj's yes, and you report the joint result to the PM. When done, say DONE with a short summary of what changed and how to check it.\n\nTask: {title}\n\n{brief}");
             let (kind, model) = pick(a, "opus")?;
             let before: Vec<u32> = c.tasks.iter().map(|t| t.id).collect();
             c.ask(ClientMsg::NewTaskWith { repo: r.path.clone(), title: title.clone(), prompt, kind, model: model.clone() }, |m| if let ServerMsg::RunStarted { .. } = m { Some(Ok(())) } else { None }).await?;
             c.settle().await?;
             let t = c.tasks.iter().find(|t| !before.contains(&t.id)).cloned().context("lead started but the task did not show up; call leads")?;
-            Ok(format!("task {} started: {} lead ({}) working in {} (branch {}). Drive it with tell_lead/wait_lead task={}.", t.id, if kind == AgentKind::Agy { "agy" } else { "claude" }, model.as_deref().unwrap_or("default model"), short(&t.worktree), t.branch, t.id))
+            let mut hired = vec![];
+            for w in a.get("team").and_then(Value::as_array).cloned().unwrap_or_default() {
+                let mut w = w.clone();
+                w["task"] = json!(t.id);
+                if w.get("why").is_none() { w["why"] = json!("preset by the product manager when starting the task"); }
+                hired.push(match Box::pin(call(c, "spawn_worker", &w)).await { Ok(m) => m, Err(e) => format!("team member not started: {e:#}") });
+            }
+            let team = if hired.is_empty() { String::new() } else { format!("\nTeam: {}", hired.join("; ")) };
+            if !hired.is_empty() {
+                let lead = c.lead(&t)?.id;
+                write_msg(&mut c.w, &ClientMsg::Prompt { run: lead, text: format!("[from the product manager] Preset team started with you:\n{}\nThey're yours: keep, re-task (tell_agent) or stop (stop_agent) as you see fit.", hired.join("\n")) }).await?;
+            }
+            Ok(format!("task {} started{team}. Lead: {} ({}) in {} (branch {}). Drive it with tell_lead/wait_lead task={}.", t.id, if kind == AgentKind::Agy { "agy" } else { "claude" }, model.as_deref().unwrap_or("default model"), short(&t.worktree), t.branch, t.id))
         }
         "leads" => {
             let v: Vec<Value> = c.tasks.iter().filter(|t| !matches!(t.state, TaskState::Merged | TaskState::Discarded)).map(|t| {
@@ -744,6 +764,36 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             c.ask(ClientMsg::StartRun { kind, cwd: t.worktree.clone(), prompt, task: Some(t.id), model: model.clone() }, |m| if let ServerMsg::RunStarted { run } = m { Some(Ok(*run)) } else { None }).await
                 .map(|run| format!("worker run {run} ({job}, {}) started on task {} ({} live workers now)", model.as_deref().unwrap_or("default model"), t.id, live + 1))
         }
+        "workers" => {
+            let t = c.task(a.get("task").and_then(Value::as_u64).context("task is required")? as u32)?;
+            let v: Vec<Value> = t.runs.iter().filter_map(|id| c.runs.iter().find(|r| r.id == *id)).filter(|r| r.role == Role::Worker)
+                .map(|r| json!({"id": r.id, "job": r.title, "model": r.model, "running": r.alive, "status": status(r.status), "doing": r.activity, "cost_usd": r.cost_usd})).collect();
+            Ok(if v.is_empty() { "no workers".into() } else { serde_json::to_string_pretty(&v)? })
+        }
+        "tell_agent" => {
+            let id = a.get("id").and_then(Value::as_u64).context("id is required")? as u32;
+            own_worker(c, id)?;
+            write_msg(&mut c.w, &ClientMsg::Prompt { run: id, text: format!("[from your lead] {}", need(a, "text")?) }).await?;
+            c.settle().await?;
+            Ok(format!("sent to worker {id}"))
+        }
+        "wait_agent" => {
+            let id = a.get("id").and_then(Value::as_u64).context("id is required")? as u32;
+            own_worker(c, id)?;
+            let max = if connector() { 4 } else { 30 };
+            let mins = a.get("minutes").and_then(Value::as_u64).unwrap_or(10).clamp(1, max);
+            let last = a.get("last").and_then(Value::as_u64).unwrap_or(3).clamp(1, 10) as usize;
+            let t0 = tokio::time::Instant::now();
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            c.settle().await?;
+            while t0.elapsed() < Duration::from_secs(mins * 60) {
+                if !c.runs.iter().find(|r| r.id == id).is_some_and(|r| r.alive && r.status == AgentStatus::Working) { break; }
+                c.pump(Duration::from_secs(5)).await?;
+            }
+            let r = c.runs.iter().find(|r| r.id == id).cloned().context("worker is gone")?;
+            let (texts, asks) = c.said(id, last).await?;
+            Ok(serde_json::to_string_pretty(&json!({"id": id, "running": r.alive, "status": status(r.status), "cost_usd": r.cost_usd, "said": texts, "waiting_on": asks}))?)
+        }
         "roles" => Ok(profiles().into_iter().map(|(n, k, m, about)| format!("{n}: {k} {m} — {about}")).collect::<Vec<_>>().join("\n")),
         "digest" => {
             let d = c.ask(ClientMsg::Digest { since: 0 }, |m| if let ServerMsg::Digest(d) = m { Some(Ok(d.clone())) } else { None }).await?;
@@ -814,7 +864,7 @@ mod tests {
         assert!(plain(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let l = plain(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let names: Vec<&str> = l["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["projects", "sessions", "new_project", "new_session", "send", "read", "close_session", "artifacts", "list_dir", "read_file", "write_file", "show", "ask_minhaj", "schedule", "scheduled", "agents", "stop_agent", "run", "start_lead", "leads", "tell_lead", "wait_lead", "deny_lead_ask", "lead_diff", "spawn_worker", "roles", "digest"]);
+        assert_eq!(names, ["projects", "sessions", "new_project", "new_session", "send", "read", "close_session", "artifacts", "list_dir", "read_file", "write_file", "show", "ask_minhaj", "schedule", "scheduled", "agents", "stop_agent", "run", "start_lead", "leads", "tell_lead", "wait_lead", "deny_lead_ask", "lead_diff", "spawn_worker", "roles", "workers", "tell_agent", "wait_agent", "digest"]);
         assert_eq!(plain(&json!({"jsonrpc":"2.0","id":3,"method":"nope"})).unwrap()["error"]["code"], -32601);
         assert!(plain(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call"})).is_none());
     }
@@ -893,11 +943,29 @@ fn pick(a: &Value, default: &str) -> Result<(AgentKind, Option<String>)> {
     }
     if let Some(e) = effort {
         if !["low", "medium", "high", "xhigh", "max"].contains(&e) { bail!("effort is low, medium, high, xhigh or max"); }
-        if kind == AgentKind::Agy { bail!("effort is for claude; for agy pick a model like gemini-4-neon-high"); }
+        if kind == AgentKind::Agy {
+            let b = m.clone().unwrap_or_else(|| "gemini-4-neon-high".into());
+            let base = ["-low", "-medium", "-high", "-xhigh"].iter().find_map(|t| b.strip_suffix(t)).unwrap_or(&b).to_string();
+            return Ok((kind, Some(format!("{base}-{e}"))));
+        }
         let base = m.as_deref().map(|x| x.split('@').next().unwrap_or(x).to_string());
         m = Some(match base { Some(b) => format!("{b}@{e}"), None => format!("claude-opus-5-5@{e}") });
     }
     Ok((kind, m))
+}
+
+/// The bramble run this drive serves, when started inside a lead/worker (BRAMBLE_RUN=…/runs/<id>).
+fn caller() -> Option<u32> {
+    std::env::var("BRAMBLE_RUN").ok()?.rsplit('/').next()?.parse().ok()
+}
+
+/// tell_agent/wait_agent: a worker of some task; from inside a lead, only of the lead's own task.
+fn own_worker(c: &Conn, id: u32) -> Result<()> {
+    let t = c.tasks.iter().find(|t| t.runs.contains(&id)).with_context(|| format!("{id} is not a worker of any task; call workers"))?;
+    if let Some(me) = caller() {
+        if !t.runs.contains(&me) || id == me { bail!("worker {id} is not on your task"); }
+    }
+    Ok(())
 }
 
 /// Sessions a Claude app started (close without asking). ~/.local/state/bramble/drive-sessions.txt
