@@ -394,8 +394,19 @@ impl Runs {
                     "--verbose",
                 ]);
                 c.args(["--permission-prompt-tool", "stdio"]);
+                // Leads/workers: a fixed allow/deny policy (~/.config/bramble/agent-settings.json)
+                // so ordinary edits, builds and commits in the worktree don't stall on asks.
+                let pol = crate::sys::home().join(".config/bramble/agent-settings.json");
+                if pol.exists() {
+                    c.arg("--settings").arg(&pol);
+                }
                 if let Some(m) = &model {
+                    // "model" or "model@effort" (team profiles)
+                    let (m, e) = m.split_once('@').unwrap_or((m.as_str(), ""));
                     c.args(["--model", m]);
+                    if !e.is_empty() {
+                        c.args(["--effort", e]);
+                    }
                 }
                 if let Some(r) = &resume {
                     c.args(["--resume", &r.session]);
@@ -412,6 +423,9 @@ impl Runs {
             AgentKind::Agy => {
                 let mut c = Command::new("agy");
                 c.arg("acp");
+                if let Some(m) = &model {
+                    c.args(["--model", m]);
+                }
                 c
             }
         };
