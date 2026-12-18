@@ -231,6 +231,7 @@ impl Brambler {
                     }))
                     .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(c)))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(rgb(FG)).child(t.title.clone()))
+                    .child(div().flex_none().text_size(px(10.)).text_color(rgb(FAINT)).child(self.crew_label(t)))
                     .child(div().flex_none().text_size(px(10.)).text_color(rgb(c)).child(st))
                     .child(div().flex_none().text_size(px(10.)).text_color(rgb(FAINT)).child(format!("+{} -{}", t.added, t.removed))),
             );
@@ -277,7 +278,7 @@ impl Brambler {
                     cx.notify();
                 })));
             }
-            right = right.child(bar).children(self.review_bar(cx));
+            right = right.child(bar).children(self.mail_view(id)).children(self.review_bar(cx));
             if diffs.is_empty() {
                 right = right.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("loading the diff, or there is nothing to show"));
             }

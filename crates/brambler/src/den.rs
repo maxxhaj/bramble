@@ -110,7 +110,7 @@ impl Brambler {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(div().flex().flex_col().gap(px(20.)).w_full().pb(px(12.)).child(self.projects_head(cx)).children(self.new_project_row(cx)).children(ask).children(console).child(self.projects_view(cx)).children(self.mesh_view(cx)));
+            .child(div().flex().flex_col().gap(px(20.)).w_full().pb(px(12.)).child(self.projects_head(cx)).children(self.new_project_row(cx)).children(ask).children(self.company_view(cx)).children(console).child(self.projects_view(cx)).children(self.mesh_view(cx)));
         div().size_full().flex().flex_col().gap(px(14.)).px(px(pad)).pt(px(16.)).pb(px(crate::home::DOCK_ROOM + 6.)).font_family(UI).child(scroll).child(bar)
     }
 }

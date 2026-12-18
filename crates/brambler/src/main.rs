@@ -16,6 +16,7 @@ mod moment;
 mod mesh;
 mod vault;
 mod race;
+mod company;
 mod files_ops;
 mod projects;
 mod tunnel;
@@ -774,6 +775,7 @@ impl Brambler {
         if std::env::args().any(|a| a == "--cards") {
             let now = activity::now_s() as u64;
             s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 1, from: "herd-vm".into(), title: "ship?".into(), at: now - 300, body: bramble_proto::CardBody::Question { text: "The migration drops a column. Run it on the live database now?".into(), options: vec!["Run it".into(), "Wait for me".into()], free: false } }));
+            s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 3, from: "Claude app (drive)".into(), title: "allow: run a command?".into(), at: now - 20, body: bramble_proto::CardBody::Question { text: "allow: run `cargo test` in bramble?".into(), options: vec!["allow".into(), "deny".into()], free: false } }));
             s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 2, from: "refactor".into(), title: "plan".into(), at: now - 60, body: bramble_proto::CardBody::Plan { text: "My plan for the auth cleanup. Strike what you do not want.".into(), items: ["Split auth.rs in three modules", "Move the token tests next to the code", "Delete the old session cache", "Update the docs"].iter().map(|t| bramble_proto::PlanItem { text: t.to_string(), state: "pending".into() }).collect() } }));
             s.on_knife(ServerMsg::Schedules(vec![bramble_proto::Scheduled { id: 9, at: now + 6 * 3600, job: bramble_proto::Job::Task { repo: "/work/herd-vm".into(), title: "update all the dependencies".into(), prompt: String::new(), kind: AgentKind::Claude }, by: "mac".into() }]));
         }

@@ -203,10 +203,10 @@ impl Brambler {
             .p(px(16.))
             .rounded(px(8.))
             .border_1()
-            .border_color(rgb(AMBER))
+            .border_color(rgb(0xd29922))
             .bg(rgb(PANEL))
             .font_family(UI)
-            .child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(AMBER)).child(format!("{} · needs your ok", c.from)).child(div().text_color(rgb(FAINT)).child(ago(c.at))))
+            .child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0xd29922)).child(format!("{} · needs your ok", c.from)).child(div().text_color(rgb(FAINT)).child(ago(c.at))))
             .child(div().text_size(px(15.)).line_height(px(21.)).text_color(rgb(FG)).child(text))
             .child(row)
     }
@@ -224,7 +224,7 @@ impl Brambler {
         }
         for c in rest.into_iter().take(4) {
             let id = c.id;
-            let mut card = div().flex().flex_col().gap(px(12.)).p(px(20.)).rounded(px(8.)).bg(rgb(PAPER)).text_color(rgb(INK)).font_family(UI);
+            let mut card = div().flex().flex_col().gap(px(10.)).p(px(14.)).rounded(px(8.)).bg(rgb(PAPER)).text_color(rgb(INK)).font_family(UI);
             card = card.child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0x8b949e)).child(format!("{} ASKS", c.from.to_uppercase())).child(ago(c.at)));
             let mut row = div().flex().flex_wrap().gap(px(8.));
             let dismiss = Self::paper_btn(format!("kc-x{id}"), "dismiss".into(), false).on_click(cx.listener(move |this, _, _, cx| {
@@ -234,7 +234,7 @@ impl Brambler {
             }));
             match &c.body {
                 CardBody::Question { text, options, free } => {
-                    card = card.child(div().text_size(px(20.)).line_height(px(27.)).child(text.clone()));
+                    card = card.child(div().text_size(px(15.)).line_height(px(21.)).child(text.clone()));
                     for (k, o) in options.iter().enumerate() {
                         let o = o.clone();
                         row = row.child(Self::paper_btn(format!("kc-{id}-{k}"), o.clone(), k == 0).on_click(cx.listener(move |this, _, _, cx| {
@@ -257,7 +257,7 @@ impl Brambler {
                     }
                 }
                 CardBody::Diff { note, files, options, .. } => {
-                    card = card.child(div().text_size(px(20.)).line_height(px(27.)).child(if note.is_empty() { format!("{} file{} changed", files.len(), if files.len() == 1 { "" } else { "s" }) } else { note.clone() }));
+                    card = card.child(div().text_size(px(15.)).line_height(px(21.)).child(if note.is_empty() { format!("{} file{} changed", files.len(), if files.len() == 1 { "" } else { "s" }) } else { note.clone() }));
                     let mut list = div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(10.)).bg(rgb(0x0d1117)).font_family(crate::view::MONO).text_size(px(12.5));
                     for f in files.iter().take(8) {
                         list = list.child(div().flex().justify_between().child(div().truncate().child(f.path.clone())).child(div().flex_none().child(format!("+{} -{}", f.added, f.removed))));
@@ -273,7 +273,7 @@ impl Brambler {
                     }
                 }
                 CardBody::Plan { text, .. } => {
-                    card = card.child(div().text_size(px(20.)).line_height(px(27.)).child(text.clone()));
+                    card = card.child(div().text_size(px(15.)).line_height(px(21.)).child(text.clone()));
                     let items = self.kn.plans.get(&id).cloned().unwrap_or_default();
                     let n = items.len();
                     let mut list = div().flex().flex_col().gap(px(6.));
