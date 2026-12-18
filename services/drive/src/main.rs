@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use bramble_proto::{read_msg, write_msg, AgentStatus, ClientMsg, DeviceKind, Repo, RepoTrees, ServerMsg, TmuxSession, VERSION};
+use bramble_proto::{read_msg, write_msg, AgentKind, AgentStatus, AskCard, CardBody, ClientMsg, DeviceKind, Job, Repo, RepoTrees, RunInfo, ServerMsg, TmuxSession, VERSION};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
@@ -20,6 +20,74 @@ type Rd = Box<dyn AsyncRead + Unpin + Send>;
 type Wr = Box<dyn AsyncWrite + Unpin + Send>;
 
 const WAIT: Duration = Duration::from_secs(25);
+/// How long a risky step waits for Minhaj's allow/deny card.
+const APPROVAL_WAIT: Duration = Duration::from_secs(600);
+/// Who cards from this server say they are from.
+const FROM: &str = "Claude app (drive)";
+
+/// A path the apps may touch: inside ~/work, no dot folders (except the task worktrees in ~/work/.wt), no secret files.
+/// Takes `project/rel`, `~/work/...` or an absolute path with `/work/` in it. Returns `~/work/...`.
+fn work_path(p: &str) -> Result<String> {
+    let p = p.trim();
+    let rel = if let Some(r) = p.strip_prefix("~/work") {
+        r
+    } else if let Some(i) = p.find("/work/") {
+        &p[i + 5..]
+    } else if p.starts_with('/') || p.starts_with('~') {
+        bail!("only files under ~/work")
+    } else {
+        p
+    };
+    let parts: Vec<&str> = rel.split('/').filter(|x| !x.is_empty() && *x != ".").collect();
+    for (i, x) in parts.iter().enumerate() {
+        if *x == ".." || (x.starts_with('.') && !(i == 0 && *x == ".wt")) {
+            bail!("no dot folders or files ({x})");
+        }
+        if secret_name(x) {
+            bail!("{x} looks like a secret; ask Minhaj to use herd-secret instead");
+        }
+    }
+    Ok(if parts.is_empty() { "~/work".into() } else { format!("~/work/{}", parts.join("/")) })
+}
+
+fn secret_name(x: &str) -> bool {
+    let l = x.to_ascii_lowercase();
+    l == "secrets" || l.contains(".enc.") || l.ends_with(".pem") || l.ends_with(".key") || l.starts_with("id_rsa") || l.starts_with("id_ed25519") || l == "credentials.json"
+}
+
+/// Files written to out/ or artifacts/ are things to look at, so they may be replaced freely.
+fn scratch(p: &str) -> bool {
+    p.split('/').any(|x| x == "out" || x == "artifacts")
+}
+
+/// "15" or "15m" = in 15 minutes, "2h", "HH:MM" = next time the VM's clock shows it, or unix seconds.
+fn when(s: &str, now: u64, local_offset: i64) -> Result<u64> {
+    let s = s.trim();
+    if let Some((h, m)) = s.split_once(':') {
+        let (h, m): (u64, u64) = (h.parse()?, m.parse()?);
+        if h > 23 || m > 59 {
+            bail!("HH:MM, 24-hour");
+        }
+        let local = now as i64 + local_offset;
+        let day = local - local.rem_euclid(86400);
+        let mut at = day + (h * 3600 + m * 60) as i64;
+        if at <= local {
+            at += 86400;
+        }
+        return Ok((at - local_offset) as u64);
+    }
+    let (n, unit) = match s.char_indices().find(|(_, c)| !c.is_ascii_digit()) {
+        Some((i, _)) => (&s[..i], &s[i..]),
+        None => (s, ""),
+    };
+    let n: u64 = n.parse().context("when: 15, 15m, 2h, HH:MM or unix seconds")?;
+    Ok(match unit.trim() {
+        "" if n > 1_000_000_000 => n,
+        "" | "m" | "min" => now + n * 60,
+        "h" => now + n * 3600,
+        o => bail!("unknown unit {o:?}"),
+    })
+}
 
 /// One connection to brambled and the lists it pushes.
 struct Conn {
@@ -28,6 +96,7 @@ struct Conn {
     repos: Vec<Repo>,
     tmux: Vec<TmuxSession>,
     trees: Vec<RepoTrees>,
+    runs: Vec<RunInfo>,
     next_id: u32,
     _child: Option<tokio::process::Child>,
 }
@@ -51,7 +120,7 @@ impl Conn {
                 (Box::new(r), Box::new(w), None)
             }
         };
-        let mut c = Conn { r, w, repos: vec![], tmux: vec![], trees: vec![], next_id: 100, _child: child };
+        let mut c = Conn { r, w, repos: vec![], tmux: vec![], trees: vec![], runs: vec![], next_id: 100, _child: child };
         write_msg(&mut c.w, &ClientMsg::Hello { version: VERSION, device: "drive".into(), kind: DeviceKind::Cli }).await?;
         write_msg(&mut c.w, &ClientMsg::Worktrees { repo: String::new() }).await?;
         // the first Repos and Tmux arrive by themselves after Hello
@@ -69,6 +138,11 @@ impl Conn {
             ServerMsg::Repos(v) => self.repos = v.clone(),
             ServerMsg::Tmux(v) => self.tmux = v.clone(),
             ServerMsg::Worktrees { all: true, repos } => self.trees = repos.clone(),
+            ServerMsg::Runs(v) => self.runs = v.clone(),
+            ServerMsg::RunInfo(r) => {
+                self.runs.retain(|x| x.id != r.id);
+                self.runs.push(r.clone());
+            }
             ServerMsg::Worktrees { all: false, repos } => {
                 for r in repos {
                     self.trees.retain(|x| x.root != r.root);
@@ -149,6 +223,49 @@ impl Conn {
         bail!("no project called {k:?}; call projects to see them, or new_project")
     }
 
+    /// Put a card up on Minhaj's phone and Mac and wait for the answer (empty = dismissed).
+    async fn card(&mut self, title: String, body: CardBody, wait: Duration) -> Result<String> {
+        let from = FROM.to_string();
+        let t2 = title.clone();
+        let id = self
+            .ask(ClientMsg::PostCard(AskCard { id: 0, from: from.clone(), title, body, at: 0 }), |m| match m {
+                ServerMsg::Card(c) if c.from == from && c.title == t2 => Some(Ok(c.id)),
+                _ => None,
+            })
+            .await?;
+        let t = tokio::time::Instant::now();
+        loop {
+            let Some(left) = wait.checked_sub(t.elapsed()) else {
+                bail!("no answer yet (card {id} stays open on the phone and Mac; nothing was done)");
+            };
+            if let Some(ServerMsg::CardAnswered { id: i, answer, .. }) = self.pump(left).await? {
+                if i == id {
+                    return Ok(answer);
+                }
+            }
+        }
+    }
+
+    /// Ask Minhaj before a risky step. Ok only on "allow".
+    async fn approve(&mut self, what: &str, detail: &str) -> Result<()> {
+        let body = CardBody::Question { text: detail.to_string(), options: vec!["allow".into(), "deny".into()], free: false };
+        let a = self.card(format!("allow: {what}?"), body, APPROVAL_WAIT).await?;
+        match a.as_str() {
+            "allow" => Ok(()),
+            "" => bail!("Minhaj dismissed it; not done"),
+            other => bail!("Minhaj said {other:?}; not done"),
+        }
+    }
+
+    async fn read_file(&mut self, path: &str, max: u32) -> Result<(Vec<u8>, u64, i64, bool)> {
+        let p = path.to_string();
+        self.ask(ClientMsg::ReadFile { path: p, max }, |m| match m {
+            ServerMsg::File { data, size, mtime, truncated, .. } => Some(Ok((data.clone(), *size, *mtime, *truncated))),
+            _ => None,
+        })
+        .await
+    }
+
     fn free_name(&self, want: &str) -> String {
         (1..).map(|i| if i == 1 { want.to_string() } else { format!("{want}{i}") }).find(|n| !self.tmux.iter().any(|t| &t.name == n)).unwrap()
     }
@@ -156,6 +273,12 @@ impl Conn {
     fn session(&self, name: &str) -> Result<&TmuxSession> {
         self.tmux.iter().find(|t| t.name == name).with_context(|| format!("no session called {name:?}; call sessions"))
     }
+}
+
+/// Last two folders and the name, for card titles.
+fn short(p: &str) -> String {
+    let v: Vec<&str> = p.rsplit('/').take(3).collect();
+    v.into_iter().rev().collect::<Vec<_>>().join("/")
 }
 
 fn quote(s: &str) -> String {
@@ -199,8 +322,19 @@ fn tools() -> Value {
         ),
         t("send", "Type a prompt into a session as if the user had (a busy agent gets it when it goes idle). Never use it to approve things on the user's behalf.", json!({"session": s("session name"), "text": s("the prompt")}), &["session", "text"]),
         t("read", "Read a session's screen and recent scrollback as text.", json!({"session": s("session name"), "lines": json!({"type": "integer", "description": "lines of scrollback, default 60"})}), &["session"]),
-        t("close_session", "Close (kill) a session.", json!({"session": s("session name")}), &["session"]),
+        t("close_session", "Close (kill) a session. Asks Minhaj first.", json!({"session": s("session name")}), &["session"]),
         t("artifacts", "Recent files agents produced (pages, images, PDFs, notebooks, markdown) under ~/work, newest first.", json!({"days": json!({"type": "integer"})}), &[]),
+        t("list_dir", "List a folder under ~/work (path like project/src or ~/work/project).", json!({"path": s("folder; default ~/work")}), &[]),
+        t("read_file", "Read a text file under ~/work.", json!({"path": s("project/rel/path"), "max_kb": json!({"type": "integer", "description": "default 200"})}), &["path"]),
+        t("write_file", "Write a whole text file under ~/work. New files and anything in out/ or artifacts/ are written at once; replacing any other existing file asks Minhaj first (allow/deny card on his phone and Mac). Secret files and dot folders are refused.", json!({"path": s("project/rel/path"), "text": s("full file contents")}), &["path", "text"]),
+        t("show", "Open a file under ~/work (html, md, image, pdf, notebook) on Minhaj's phone and Mac screens. Use for anything he should look at; put it in the project's out/ first.", json!({"path": s("project/out/page.html")}), &["path"]),
+        t("ask_minhaj", "Put a question card on Minhaj's phone and Mac and wait for his answer. Use for choices only he can make. Returns his answer (empty = dismissed).", json!({"title": s("short headline"), "text": s("the question with the context he needs"), "options": json!({"type": "array", "items": {"type": "string"}, "description": "buttons"}), "free": json!({"type": "boolean", "description": "allow a typed answer"}), "wait_s": json!({"type": "integer", "description": "seconds to wait, default 300, max 1800"})}), &["title", "text"]),
+        t("schedule", "Do something later, even with no app open. Give one of: session+text (type into a session), project+prompt (start a Claude task), cmd (shell command, needs Minhaj's allow). when: 15m, 2h, HH:MM (VM clock), or unix seconds.", json!({"when": s("15m | 2h | 09:30"), "session": s("session to tell"), "text": s("what to type"), "project": s("project for a new task"), "prompt": s("task prompt"), "cmd": s("shell command (asks Minhaj)"), "cwd": s("folder for cmd, default the project or ~/work")}), &["when"]),
+        t("scheduled", "Pending scheduled jobs and the latest finished ones.", json!({}), &[]),
+        t("agents", "Agents started from the bramble apps (not tmux sessions): id, folder, task, status, cost.", json!({}), &[]),
+        t("stop_agent", "Stop an app-started agent by id. Asks Minhaj first.", json!({"id": json!({"type": "integer"})}), &["id"]),
+        t("run", "Run a shell command on the VM and return its output. Always asks Minhaj first (allow/deny card). Prefer new_session for real work.", json!({"cmd": s("bash command"), "cwd": s("folder under ~/work"), "timeout_s": json!({"type": "integer", "description": "default 120, max 1800"})}), &["cmd"]),
+        t("digest", "What happened on bramble lately: tasks ready, questions waiting, finished jobs.", json!({}), &[]),
     ])
 }
 
@@ -213,7 +347,7 @@ fn plain(req: &Value) -> Option<Value> {
             "protocolVersion": req.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "bramble-drive", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Drive the user's bramble VM: plan here, start and steer sessions there. Call projects and sessions first. Prefer new_session with a clear prompt, then read to check on it. Never approve or bypass anything the agent asks the user."
+            "instructions": "Drive Minhaj's bramble VM: plan here, start and steer sessions there. Call projects and sessions first. Prefer new_session with a clear prompt, then read to check on it. Put things to look at in a project's out/ and call show. Risky steps (closing sessions, stopping agents, shell commands, replacing files) put an allow/deny card on his phone and Mac and wait; tell him that is happening. Never approve or bypass anything an agent asks him."
         })),
         "ping" => ok(json!({})),
         "tools/list" => ok(json!({"tools": tools()})),
@@ -323,7 +457,8 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
         }
         "close_session" => {
             let n = need(a, "session")?.to_string();
-            c.session(&n)?;
+            let folder = c.session(&n)?.cwd.clone();
+            c.approve(&format!("close session {n}"), &format!("{FROM} wants to close the session {n} (in {folder}). Anything running in it stops.")).await?;
             c.ask(ClientMsg::KillTmux { name: n.clone() }, |m| match m {
                 ServerMsg::TmuxDone { name, ok, msg } if *name == n => Some(if *ok { Ok(format!("closed {n}")) } else { Err(anyhow::anyhow!("{msg}")) }),
                 _ => None,
@@ -335,6 +470,117 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             let items = c.ask(ClientMsg::Artifacts { days, max: 40 }, |m| if let ServerMsg::Artifacts { items, .. } = m { Some(Ok(items.clone())) } else { None }).await?;
             let v: Vec<Value> = items.iter().map(|i| json!({"path": format!("~/work/{}", i.rel), "kind": i.kind, "project": i.project, "modified": i.mtime})).collect();
             Ok(serde_json::to_string_pretty(&v)?)
+        }
+        "list_dir" => {
+            let p = work_path(arg(a, "path").unwrap_or("~/work"))?;
+            let v = c.ask(ClientMsg::ListDir { path: p.clone() }, |m| if let ServerMsg::Dir { entries, .. } = m { Some(Ok(entries.clone())) } else { None }).await?;
+            let names: Vec<String> = v.iter().filter(|e| !e.name.starts_with('.')).map(|e| if e.kind == bramble_proto::EntryKind::Dir { format!("{}/", e.name) } else { e.name.clone() }).collect();
+            Ok(format!("{p}\n{}", names.join("\n")))
+        }
+        "read_file" => {
+            let p = work_path(need(a, "path")?)?;
+            let kb = a.get("max_kb").and_then(Value::as_u64).unwrap_or(200).clamp(1, 4096) as u32;
+            let (data, size, _, cut) = c.read_file(&p, kb * 1024).await?;
+            if data.iter().take(8000).any(|b| *b == 0) {
+                bail!("{p} is binary ({size} bytes); use show to put it on Minhaj's screen");
+            }
+            let mut t = String::from_utf8_lossy(&data).into_owned();
+            if cut {
+                t.push_str(&format!("\n… cut at {kb} KB of {size} bytes; pass max_kb for more"));
+            }
+            Ok(t)
+        }
+        "write_file" => {
+            let p = work_path(need(a, "path")?)?;
+            let text = a.get("text").and_then(Value::as_str).context("text is required")?.to_string();
+            let old = c.read_file(&p, 0).await.ok();
+            if let (Some((_, size, _, _)), false) = (&old, scratch(&p)) {
+                c.approve(&format!("replace {}", short(&p)), &format!("{FROM} wants to overwrite {p} ({size} bytes now, {} after).", text.len())).await?;
+            }
+            let expect = old.map(|o| o.2);
+            let path = p.clone();
+            c.ask(ClientMsg::WriteFile { path, data: text.into_bytes(), expect_mtime: expect }, |m| if let ServerMsg::Wrote { .. } = m { Some(Ok(())) } else { None }).await?;
+            Ok(format!("wrote {p}"))
+        }
+        "show" => {
+            let p = work_path(need(a, "path")?)?;
+            c.ask(ClientMsg::Show { path: p.clone() }, |m| match m {
+                ServerMsg::Show { url, .. } => Some(Ok(url.clone())),
+                ServerMsg::Jupyter { .. } => Some(Ok(String::new())),
+                _ => None,
+            })
+            .await?;
+            Ok(format!("{p} is up on Minhaj's screens"))
+        }
+        "ask_minhaj" => {
+            let options: Vec<String> = a.get("options").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let free = a.get("free").and_then(Value::as_bool).unwrap_or(options.is_empty());
+            let wait = a.get("wait_s").and_then(Value::as_u64).unwrap_or(300).clamp(10, 1800);
+            let body = CardBody::Question { text: need(a, "text")?.into(), options, free };
+            let ans = c.card(need(a, "title")?.into(), body, Duration::from_secs(wait)).await?;
+            Ok(if ans.is_empty() { "Minhaj dismissed it".into() } else { format!("Minhaj answered: {ans}") })
+        }
+        "schedule" => {
+            let (_, out) = c.exec("date +%s%z".into(), 10).await?;
+            let o = out.trim();
+            let (now, tz) = o.split_at(o.len().saturating_sub(5));
+            let off = tz.get(1..3).and_then(|h| h.parse::<i64>().ok()).unwrap_or(0) * 3600 + tz.get(3..5).and_then(|m| m.parse::<i64>().ok()).unwrap_or(0) * 60;
+            let off = if tz.starts_with('-') { -off } else { off };
+            let at = when(need(a, "when")?, now.parse().context("vm clock")?, off)?;
+            let job = if let (Some(se), Some(tx)) = (arg(a, "session"), arg(a, "text")) {
+                c.session(se)?;
+                Job::Tell { tmux: se.into(), text: tx.into() }
+            } else if let (Some(pr), Some(pm)) = (arg(a, "project"), arg(a, "prompt")) {
+                let r = c.repo(pr).await?;
+                Job::Task { repo: r.path, title: pm.chars().take(60).collect(), prompt: pm.into(), kind: AgentKind::Claude }
+            } else if let Some(cmd) = arg(a, "cmd") {
+                let cwd = match arg(a, "cwd").or(arg(a, "project")) {
+                    Some(d) if !d.contains('/') => c.repo(d).await?.path,
+                    Some(d) => work_path(d)?,
+                    None => "~/work".into(),
+                };
+                c.approve("schedule a command", &format!("{FROM} wants to run, at unix {at}, in {cwd}:\n\n{cmd}")).await?;
+                Job::Run { cwd, cmd: cmd.into() }
+            } else {
+                bail!("give session+text, project+prompt, or cmd");
+            };
+            c.ask(ClientMsg::Schedule { at, job }, |m| if let ServerMsg::Schedules(_) = m { Some(Ok(())) } else { None }).await?;
+            Ok(format!("scheduled for unix {at} ({} min from now)", (at.saturating_sub(now.parse().unwrap_or(at))) / 60))
+        }
+        "scheduled" => {
+            let p = c.ask(ClientMsg::ListSchedules, |m| if let ServerMsg::Schedules(v) = m { Some(Ok(v.clone())) } else { None }).await?;
+            let d = c.ask(ClientMsg::ListDone, |m| if let ServerMsg::JobsDone(v) = m { Some(Ok(v.clone())) } else { None }).await?;
+            Ok(serde_json::to_string_pretty(&json!({"pending": p, "finished": d.iter().take(10).collect::<Vec<_>>()}))?)
+        }
+        "agents" => {
+            let v: Vec<Value> = c.runs.iter().map(|r| json!({"id": r.id, "folder": r.cwd, "title": r.title, "status": status(r.status), "doing": r.activity, "cost_usd": r.cost_usd, "started_at": r.started_at})).collect();
+            Ok(serde_json::to_string_pretty(&v)?)
+        }
+        "stop_agent" => {
+            let id = a.get("id").and_then(Value::as_u64).context("id is required")? as u32;
+            let r = c.runs.iter().find(|r| r.id == id).cloned().with_context(|| format!("no agent {id}; call agents"))?;
+            c.approve(&format!("stop agent {id}"), &format!("{FROM} wants to stop agent {id} \"{}\" in {}.", r.title, r.cwd)).await?;
+            write_msg(&mut c.w, &ClientMsg::StopRun { run: id }).await?;
+            c.settle().await?;
+            Ok(format!("stopped agent {id}"))
+        }
+        "run" => {
+            let cmd = need(a, "cmd")?.to_string();
+            let cwd = match arg(a, "cwd") {
+                Some(d) if !d.contains('/') => c.repo(d).await?.path,
+                Some(d) => work_path(d)?,
+                None => "~/work".into(),
+            };
+            let secs = a.get("timeout_s").and_then(Value::as_u64).unwrap_or(120).clamp(5, 1800) as u32;
+            c.approve("run a command", &format!("{FROM} wants to run in {cwd}:\n\n{cmd}")).await?;
+            let full = format!("cd {} && {}", if cwd.starts_with('~') { cwd.replacen('~', "\"$HOME\"", 1) } else { quote(&cwd) }, cmd);
+            let (code, out) = c.exec(full, secs).await?;
+            let tail: String = out.chars().rev().take(20000).collect::<Vec<_>>().into_iter().rev().collect();
+            Ok(format!("exit {}\n{tail}", code.map_or("?".into(), |c| c.to_string())))
+        }
+        "digest" => {
+            let d = c.ask(ClientMsg::Digest { since: 0 }, |m| if let ServerMsg::Digest(d) = m { Some(Ok(d.clone())) } else { None }).await?;
+            Ok(serde_json::to_string_pretty(&d)?)
         }
         other => bail!("unknown tool {other:?}"),
     }
@@ -396,7 +642,7 @@ mod tests {
         assert!(plain(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let l = plain(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let names: Vec<&str> = l["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["projects", "sessions", "new_project", "new_session", "send", "read", "close_session", "artifacts"]);
+        assert_eq!(names, ["projects", "sessions", "new_project", "new_session", "send", "read", "close_session", "artifacts", "list_dir", "read_file", "write_file", "show", "ask_minhaj", "schedule", "scheduled", "agents", "stop_agent", "run", "digest"]);
         assert_eq!(plain(&json!({"jsonrpc":"2.0","id":3,"method":"nope"})).unwrap()["error"]["code"], -32601);
         assert!(plain(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call"})).is_none());
     }
@@ -406,5 +652,27 @@ mod tests {
         assert!(valid_name("my-app_2"));
         assert!(!valid_name("../x") && !valid_name("") && !valid_name("a b"));
         assert_eq!(quote("it's"), "'it'\\''s'");
+    }
+
+    #[test]
+    fn paths() {
+        assert_eq!(work_path("dash/src/a.rs").unwrap(), "~/work/dash/src/a.rs");
+        assert_eq!(work_path("~/work/dash/out/").unwrap(), "~/work/dash/out");
+        assert_eq!(work_path("/home/herd/work/x/y").unwrap(), "~/work/x/y");
+        assert_eq!(work_path(".wt/bramble-x/f").unwrap(), "~/work/.wt/bramble-x/f");
+        for bad in ["~/.ssh/id_ed25519", "/etc/passwd", "x/../../y", "x/.env", "herd-vm/secrets/a", "p/prod.enc.env", "a/.git/config", "a/.wt/b"] {
+            assert!(work_path(bad).is_err(), "{bad}");
+        }
+        assert!(scratch("~/work/a/out/x.html") && !scratch("~/work/a/src/x.rs"));
+    }
+
+    #[test]
+    fn times() {
+        let now = 86400 * 20_000; // a midnight UTC
+        assert_eq!(when("15", now, 0).unwrap(), now + 900);
+        assert_eq!(when("2h", now, 0).unwrap(), now + 7200);
+        assert_eq!(when("09:30", now, 0).unwrap(), now + 9 * 3600 + 1800);
+        assert_eq!(when("09:30", now, 19800).unwrap(), now + 4 * 3600); // IST: 09:30 local = 04:00 UTC
+        assert!(when("25:00", now, 0).is_err());
     }
 }
