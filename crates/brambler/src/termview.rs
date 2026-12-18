@@ -56,6 +56,8 @@ pub enum Ask {
     DropDir,
     /// The plain text of an agent's pane, for the chat view.
     Chat(String),
+    /// Making a new project folder (name), then a session in it.
+    NewProject(String),
 }
 
 /// Tile n panes into (x, y, w, h): 1 full, 2 side by side, 3 lead left + 2
@@ -237,7 +239,7 @@ impl Brambler {
                 }
                 self.run_out = termrender::parse_ansi(&String::from_utf8_lossy(buf));
             }
-            Some((Ask::Launch | Ask::Acted(_), buf)) => buf.extend(data),
+            Some((Ask::Launch | Ask::Acted(_) | Ask::NewProject(_), buf)) => buf.extend(data),
             Some((_, buf)) if !stderr => buf.extend(data),
             _ => {}
         }
@@ -336,6 +338,7 @@ impl Brambler {
             Ask::Launch => self.on_prepared(&text),
             Ask::Worktrees(repo) => self.on_worktrees(repo, &text),
             Ask::Acted(what) => self.on_acted(what, &text),
+            Ask::NewProject(name) => self.on_project_made(name, &text),
             Ask::PasteDir => self.finish_paste(id, body.unwrap_or("").trim()),
             Ask::DropDir => self.finish_drop(id, body.unwrap_or("").trim()),
             Ask::Chat(name) => {

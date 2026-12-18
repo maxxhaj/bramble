@@ -105,18 +105,6 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
     d.child(label)
 }
 
-/// A small, faint wolf mark in the top right; each screen has its own colour of it.
-pub(crate) fn wallpaper(screen: &'static str, w: f32, _h: f32) -> Div {
-    let side = (w * 0.2).clamp(160., 300.);
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .overflow_hidden()
-        .child(img(SharedString::from(format!("brand/art-{screen}.svg"))).absolute().right(px(24.)).top(px(20.)).size(px(side)))
-}
-
 pub(crate) fn human_bytes(b: u64) -> String {
     format!("{:.1}G", b as f64 / 1e9)
 }
@@ -190,22 +178,6 @@ impl Brambler {
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
                     .overflow_hidden()
-                    .child(wallpaper(
-                        match self.mode {
-                            Mode::Work if self.view == View::Board => "home",
-                            Mode::Work => "live",
-                            Mode::Git => "git",
-                            Mode::Web => "web",
-                            Mode::Logs => "units",
-                            Mode::Client => "web",
-                            Mode::Prs => "git",
-                            Mode::Procs => "procs",
-                            Mode::Units => "units",
-                            Mode::Files => "files",
-                        },
-                        self.win_w,
-                        self.win_h,
-                    ))
                     .child(div().absolute().top_0().left_0().size_full().child(body))
                     // a new screen rises into place
                     .with_animation(crate::fx::id("screen", self.screen_gen), crate::fx::ms(340, crate::fx::out_quint), |el, e| el.opacity(0.25 + 0.75 * e).top(px(TOPBAR + (1.0 - e) * 18.0))),
@@ -333,7 +305,7 @@ impl Brambler {
             (Mode::Work, View::Board) => "home",
             (Mode::Work, _) => "agents",
             (Mode::Git, _) => "tasks",
-            (Mode::Web, _) => "preview",
+            (Mode::Web, _) => "artifacts",
             (Mode::Logs, _) => "logs",
             (Mode::Client, _) => "client",
             (Mode::Prs, _) => "pull requests",
@@ -400,16 +372,17 @@ impl Brambler {
                             .text_size(px(11.5))
                             .text_color(rgb(FG))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.new_menu {
-                                    this.new_menu = false;
-                                } else {
-                                    this.open_launcher(crate::launch::Who::Solo(Some(AgentKind::Claude)), None);
-                                }
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.set_mode(Mode::Work);
+                                this.view = View::Board;
+                                this.pj.adding = true;
+                                this.pj.new.update(cx, |s, cx| {
+                                    s.set_value("", window, cx);
+                                    s.focus(window, cx);
+                                });
                                 cx.notify();
                             }))
-                            .child(icon("plus", 12., STEEL))
-                            .child("New"),
+                            .child("New project"),
                     ),
             )
     }

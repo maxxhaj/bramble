@@ -70,7 +70,7 @@ impl Brambler {
     }
 
     pub(crate) fn side_w(&self) -> f32 {
-        if self.spaces.pinned && self.win_w > 900.0 {
+        if self.spaces.pinned && self.win_w > 900.0 && self.mode == crate::sys::Mode::Work && self.view != View::Board {
             SIDE
         } else {
             0.0
@@ -124,7 +124,7 @@ impl Brambler {
         Some((repo, wt))
     }
 
-    fn sessions_in(&self, wt: &str) -> Vec<&TmuxSession> {
+    pub(crate) fn sessions_in(&self, wt: &str) -> Vec<&TmuxSession> {
         self.tmux.iter().filter(|t| self.place_of(t).map_or(false, |(_, w)| w == wt)).collect()
     }
 
@@ -161,7 +161,7 @@ impl Brambler {
         self.drawer_open = self.spaces.pinned && self.drawer_open;
     }
 
-    fn kill_session(&mut self, name: &str) {
+    pub(crate) fn kill_session(&mut self, name: &str) {
         if let Some(id) = self.tmux_att.get(name).copied() {
             if self.panes.contains(&id) {
                 self.close_pane(id);
@@ -181,7 +181,7 @@ impl Brambler {
         self.send(ClientMsg::RenameTmux { name: old, to: new });
     }
 
-    fn remove_worktree(&mut self, repo: String, wt: String) {
+    pub(crate) fn remove_worktree(&mut self, repo: String, wt: String) {
         // the server closes its sessions first; drop their panes here
         let names: Vec<String> = self.sessions_in(&wt).iter().map(|t| t.name.clone()).collect();
         for n in &names {
@@ -195,7 +195,7 @@ impl Brambler {
         self.send(ClientMsg::WorktreeRemove { repo, path: wt, force: false });
     }
 
-    fn trash_project(&mut self, path: String, name: String) {
+    pub(crate) fn trash_project(&mut self, path: String, name: String) {
         let cmd = format!("mkdir -p \"$HOME\"/work/.trash && mv {} \"$HOME\"/work/.trash/{}-$(date +%Y%m%d-%H%M%S) && echo {OK}", quote(&path), quote(&name));
         self.act(Ask::Acted(format!("moved {name} to ~/work/.trash")), cmd);
     }

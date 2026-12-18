@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/brambler","crates/bramble-proto", "crates/brambled", "crates/bramble-cli", "crates/bramble-core", "crates/bramble-logic", "services/scheduler", "services/beam", "services/mesh"]
+    "crates/brambler","crates/bramble-proto", "crates/brambled", "crates/bramble-cli", "crates/bramble-core", "crates/bramble-logic", "services/scheduler", "services/beam", "services/mesh", "services/drive"]
 
 [workspace.package]
 edition = "2021"

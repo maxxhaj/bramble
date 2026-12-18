@@ -1003,6 +1003,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bramble-drive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bramble-proto",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "bramble-logic"
 version = "0.1.0"
 dependencies = [
