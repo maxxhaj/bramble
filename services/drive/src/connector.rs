@@ -27,6 +27,17 @@ const ACCESS_TTL: u64 = 24 * 3600;
 const REFRESH_TTL: u64 = 60 * 24 * 3600;
 /// Where claude.ai / Claude apps send the browser back after sign-in.
 const REDIRECTS: [&str; 2] = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
+/// Gemini custom MCP callback: production host only, `/r/` or `/a/` + `user_bound_custom-mcp-<hex>`, nothing else.
+const GEMINI: &str = "https://oauth-redirect.googleusercontent.com/";
+
+fn redirect_ok(u: &str) -> bool {
+    if REDIRECTS.contains(&u) {
+        return true;
+    }
+    let Some(rest) = u.strip_prefix(GEMINI) else { return false };
+    let Some(id) = rest.strip_prefix("r/user_bound_custom-mcp-").or_else(|| rest.strip_prefix("a/user_bound_custom-mcp-")) else { return false };
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
 /// Most open connections at once (Funnel is the public internet).
 const MAX_CONNS: usize = 64;
 
@@ -247,8 +258,10 @@ async fn route(st: Shared, r: Request<Incoming>) -> Resp {
             };
             let redirects: Vec<String> = v["redirect_uris"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
             eprintln!("register: name={:?} redirects={redirects:?}", v["client_name"]);
-            if redirects.is_empty() || !redirects.iter().all(|u| REDIRECTS.contains(&u.as_str())) {
-                return oauth_err("invalid_redirect_uri", "only Claude apps (claude.ai / claude.com) may connect");
+            // keep only callbacks we trust; Google's DCR also lists sandbox/test hosts, which we drop
+            let redirects: Vec<String> = redirects.into_iter().filter(|u| redirect_ok(u)).collect();
+            if redirects.is_empty() {
+                return oauth_err("invalid_redirect_uri", "only Claude (claude.ai / claude.com) and Gemini may connect");
             }
             let name: String = v["client_name"].as_str().unwrap_or("Claude").chars().take(60).collect();
             let id = random();
@@ -357,12 +370,12 @@ async fn authorize(st: Shared, q: HashMap<String, String>) -> Resp {
     let r2 = rid.clone();
     tokio::spawn(async move {
         let text = format!(
-            "A Claude chat app (\"{}\") wants to drive bramble: projects, sessions, leads, files under ~/work, cards. No shell commands; risky steps still ask you.\n\nTo allow, type the code shown in YOUR browser. If you didn't just press Connect, tap deny.",
+            "A chat app (\"{}\") wants to drive bramble: projects, sessions, leads, files under ~/work, cards. No shell commands; risky steps still ask you.\n\nTo allow, type the code shown in YOUR browser. If you didn't just press Connect, tap deny.",
             c.name
         );
         let ans = async {
             let mut conn = super::Conn::open(None).await?;
-            conn.card("allow: connect a Claude chat to bramble?".into(), CardBody::Question { text, options: vec!["deny".into()], free: true }, Duration::from_secs(600))
+            conn.card("allow: connect a chat app to bramble?".into(), CardBody::Question { text, options: vec!["deny".into()], free: true }, Duration::from_secs(600))
                 .await
         }
         .await;
@@ -458,6 +471,17 @@ async fn mcp(b: &str) -> Resp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn redirects() {
+        assert!(redirect_ok("https://claude.ai/api/mcp/auth_callback"));
+        assert!(redirect_ok("https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-598f5613e459d379d2874f43"));
+        assert!(redirect_ok("https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-598f5613e459d379d2874f43"));
+        assert!(!redirect_ok("https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-598f"));
+        assert!(!redirect_ok("https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-x/../evil"));
+        assert!(!redirect_ok("https://oauth-redirect.googleusercontent.com.evil.com/r/user_bound_custom-mcp-ab"));
+        assert!(!redirect_ok("https://evil.com/api/mcp/auth_callback"));
+    }
+
     #[test]
     fn pkce_and_forms() {
         // RFC 7636 appendix B
