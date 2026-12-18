@@ -750,6 +750,21 @@ impl Brambler {
                     .child(icon(ic, 12., if focused { MUTED } else { FAINT }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             };
+            let word = |key: String, text: &'static str| {
+                div()
+                    .id(ElementId::Name(key.into()))
+                    .h(px(20.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .hover(|d| d.bg(rgb(LINE)).text_color(rgb(FG)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(text)
+            };
             let header = div()
                 .id(ElementId::Name(format!("head{id}").into()))
                 .flex_none()
@@ -823,6 +838,23 @@ impl Brambler {
                             this.team_hidden = false;
                             cx.notify();
                         }))))
+                        .children((agent && focused && w > 620.0 && !session_page).then(|| {
+                            word(format!("stop{id}"), "Stop").on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.send(ClientMsg::Input { session: id, data: vec![0x1b] });
+                                cx.notify();
+                            }))
+                        }))
+                        .children((focused && w > 620.0 && !session_page).then(|| {
+                            let cwd = self.tmux_name(id).and_then(|n| self.tmux.iter().find(|t| t.name == n).map(|t| t.cwd.clone()));
+                            word(format!("files{id}"), "Files").on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(c) = &cwd {
+                                    this.open_workspace(c.clone(), true);
+                                }
+                                cx.notify();
+                            }))
+                        }))
                         .child(button("split", "plus").on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_launcher(crate::launch::Who::Solo(Some(bramble_proto::AgentKind::Claude)), Some(id));

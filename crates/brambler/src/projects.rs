@@ -93,6 +93,12 @@ impl Brambler {
             self.quick_start(Some(AgentKind::Claude), p, name.to_string());
             return;
         }
+        self.pj.adding = false;
+        if self.server_ver >= 37 {
+            self.send(ClientMsg::ProjectNew { name: name.to_string(), git: true });
+            self.say(false, format!("making {name}..."));
+            return;
+        }
         let d = format!("\"$HOME\"/work/{}", quote(name));
         let cmd = format!("d={d}; if [ -e \"$d\" ]; then echo exists; else mkdir -p \"$d\" && git -C \"$d\" init -q && git -C \"$d\" -c user.name=bramble -c user.email=bramble@localhost commit -q --allow-empty -m start && echo {OK}\"$d\"; fi");
         self.pj.adding = false;
@@ -101,6 +107,13 @@ impl Brambler {
         self.execs.insert(id, (Ask::NewProject(name.to_string()), Vec::new()));
         self.send(ClientMsg::Exec { id, cwd: "~".into(), cmd, timeout_s: 30 });
         self.say(false, format!("making {name}..."));
+    }
+
+    /// The server made the project (v37); work starts in it at once.
+    pub(crate) fn on_project_done(&mut self, path: String) {
+        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("work").to_string();
+        self.scan_spaces();
+        self.quick_start(Some(AgentKind::Claude), path, name);
     }
 
     pub(crate) fn on_project_made(&mut self, name: String, out: &str) {

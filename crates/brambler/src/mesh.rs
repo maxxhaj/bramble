@@ -25,13 +25,34 @@ impl Brambler {
 
     pub(crate) fn mesh_view(&self, cx: &mut Context<Self>) -> Option<Div> {
         let m = &self.mesh;
-        if !m.up {
+        if !m.up && self.server_ver < 37 {
             return None;
         }
         let pick = self.mesh_peer.min(m.peers.len().saturating_sub(1));
-        let mut col = div().flex().flex_col().gap(px(10.)).child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("MESH"));
+        let actions = (self.server_ver >= 37).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(keycap("ms-invite", "Invite a friend".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                    this.send(ClientMsg::MeshInvite);
+                    cx.notify();
+                })))
+                .child(keycap("ms-join", "Join with a code".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                    // the code a friend sent is on the clipboard: one press
+                    match cx.read_from_clipboard().and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| t.len() >= 16 && !t.contains(char::is_whitespace)) {
+                        Some(code) => {
+                            this.send(ClientMsg::MeshJoin { code });
+                            this.say(false, "Joining...".into());
+                        }
+                        None => this.say(true, "Copy the code your friend sent you, then press Join again.".into()),
+                    }
+                    cx.notify();
+                })))
+        });
+        let mut col = div().flex().flex_col().gap(px(10.)).child(div().flex().items_center().gap(px(14.)).child(div().text_size(px(15.)).text_color(rgb(MUTED)).child("Friends")).children(actions));
         if m.peers.is_empty() {
-            return Some(col.child(div().text_size(px(15.)).text_color(rgb(MUTED)).child("No friends connected yet.")));
+            return Some(col.child(div().text_size(px(14.)).text_color(rgb(FAINT)).child(if self.server_ver >= 37 { "Nobody yet. Invite copies a code for them; Join uses one they sent." } else { "No friends connected yet." })));
         }
         let mut peers = div().flex().flex_wrap().gap(px(8.));
         for (i, p) in m.peers.iter().enumerate() {

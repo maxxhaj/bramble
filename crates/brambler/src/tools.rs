@@ -1,7 +1,7 @@
 //! Home's working tools: run a command on the VM, forward a VM port to this
 //! Mac and open it, and quick actions on a project.
 
-use bramble_proto::{ClientMsg, GitOp};
+use bramble_proto::ClientMsg;
 use gpui_kit::*;
 
 use crate::termview::Ask;
@@ -24,14 +24,6 @@ impl Brambler {
     pub(crate) fn stop_command(&mut self) {
         if let Some(id) = self.running.take() {
             self.send(ClientMsg::ExecKill { id });
-        }
-    }
-
-    pub(crate) fn git_pull(&mut self, repo: usize) {
-        if let Some(r) = self.repos.get(repo) {
-            let (path, name) = (r.path.clone(), r.name.clone());
-            self.send(ClientMsg::GitAct { repo: path, op: GitOp::Pull });
-            self.say(false, format!("pulling {name} (fast-forward only)..."));
         }
     }
 

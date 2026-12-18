@@ -21,7 +21,6 @@ pub(crate) const ACCENT: u32 = 0xf2c14e; // saffron: focus, selection, primary a
 pub(crate) const GREEN: u32 = 0x6fd3a0; // idle / live (jade)
 pub(crate) const AMBER: u32 = 0x8cb4ff; // working (periwinkle)
 pub(crate) const RED: u32 = 0xff6a55; // needs you, errors (vermilion)
-pub(crate) const SLATE: u32 = 0xc4a8ff; // memory (lilac)
 /// Calm ivory-grey for things that are not focused: saffron is for focus only.
 pub(crate) const STEEL: u32 = 0xc6c8dc;
 #[allow(dead_code)]
@@ -107,10 +106,6 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
 
 pub(crate) fn human_bytes(b: u64) -> String {
     format!("{:.1}G", b as f64 / 1e9)
-}
-
-pub(crate) fn uptime(s: u64) -> String {
-    if s >= 86400 { format!("{}d{}h", s / 86400, s % 86400 / 3600) } else { format!("{}h{}m", s / 3600, s % 3600 / 60) }
 }
 
 pub(crate) fn th(w: Option<f32>, text: &str) -> Div {
@@ -292,14 +287,11 @@ impl Brambler {
         if self.boot.is_some() {
             root = root.child(self.boot_view());
         }
-        if let Some(w) = self.welcome_view(cx) {
-            root = root.child(w);
-        }
         root.into_any_element()
     }
 
     /// A slim title bar: the wolf, where you are, the link, two vitals, New.
-    fn topbar(&self, cx: &mut Context<Self>) -> Div {
+    fn topbar(&self, _cx: &mut Context<Self>) -> Div {
         let (dot, line) = self.conn_line();
         let place = match (self.mode, self.view) {
             (Mode::Work, View::Board) => "home",
@@ -356,34 +348,6 @@ impl Brambler {
                     .min_w_0()
                     .children(vit.map(|v| div().text_size(px(10.5)).text_color(rgb(FAINT)).child(v)))
                     .child(div().flex().items_center().gap(px(6.)).min_w_0().child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot))).children((self.win_w > 720.0).then(|| div().max_w(px(220.)).truncate().text_size(px(10.5)).text_color(rgb(MUTED)).child(link))))
-                    .child(
-                        div()
-                            .id("t-new")
-                            .h(px(26.))
-                            .px(px(10.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(5.))
-                            .rounded(px(6.))
-                            .bg(alpha(ACCENT, 0.16))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(alpha(ACCENT, 0.28)))
-                            .text_size(px(11.5))
-                            .text_color(rgb(FG))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.set_mode(Mode::Work);
-                                this.view = View::Board;
-                                this.pj.adding = true;
-                                this.pj.new.update(cx, |s, cx| {
-                                    s.set_value("", window, cx);
-                                    s.focus(window, cx);
-                                });
-                                cx.notify();
-                            }))
-                            .child("New project"),
-                    ),
             )
     }
 

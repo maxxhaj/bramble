@@ -1,9 +1,7 @@
 //! What you opened lately (agents and files), newest first, kept in `~/.config/bramble/recent.txt`
 //! so Home can offer it again after a restart.
 
-use gpui_kit::*;
 
-use crate::view::{icon, ACCENT, FAINT, FG, MUTED, PANEL};
 use crate::Brambler;
 
 const MAX: usize = 8;
@@ -36,43 +34,6 @@ impl Brambler {
         let _ = std::fs::write(file(), self.recent.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect::<String>());
     }
 
-    /// The Home list: click one to open it again.
-    pub(crate) fn recent_view(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let rows: Vec<&(char, String)> = self.recent.iter().filter(|(k, n)| *k != 'a' || self.tmux.iter().any(|t| &t.name == n)).collect();
-        if rows.is_empty() {
-            return None;
-        }
-        let mut col = div().flex().flex_col().gap(px(2.)).child(div().mb(px(8.)).text_size(px(11.)).text_color(rgb(FAINT)).child("RECENT"));
-        for (i, (kind, name)) in rows.into_iter().enumerate() {
-            let (kind, name) = (*kind, name.clone());
-            let label = if kind == 'a' { crate::side::pretty_name(&name) } else { crate::tools::short_path(&name) };
-            let go = name.clone();
-            col = col.child(
-                div()
-                    .id(ElementId::Name(format!("rc{i}").into()))
-                    .h(px(40.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(10.))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(PANEL)))
-                    .child(icon(match kind { 'f' => "file", 'w' => "folder-open", _ => "bot" }, 16., MUTED))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).text_color(rgb(FG)).child(label))
-                    .child(div().flex_none().text_size(px(12.)).text_color(rgb(ACCENT)).child(if kind == 'a' { "go" } else { "open" }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match kind {
-                            'f' => this.show_file(go.clone()),
-                            'w' => this.open_workspace(go.clone(), true),
-                            _ => this.open_tmux(&go),
-                        }
-                        cx.notify();
-                    })),
-            );
-        }
-        Some(col)
-    }
 }
 
 #[cfg(test)]

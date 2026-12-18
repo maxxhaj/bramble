@@ -25,7 +25,6 @@ mod den;
 mod home;
 mod launch;
 #[allow(dead_code)] // wired to the editor next
-mod logo;
 mod lsp;
 mod pair;
 mod palette;
@@ -49,7 +48,6 @@ mod tools;
 mod transport;
 mod view;
 mod web;
-mod welcome;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -233,8 +231,6 @@ struct Brambler {
     /// VM port -> (local forwarder process, local port).
     tunnels: HashMap<u16, (transport::Forward, u16)>,
     art_next: Option<std::time::Instant>,
-    welcome: Option<welcome::Welcome>,
-    welcome_due: bool,
     notice_at: std::time::Instant,
     /// pane receiving mouse reports while the button is held
     mouse_down_in: Option<SessionId>,
@@ -575,8 +571,6 @@ impl Brambler {
             run_title: String::new(),
             tunnels: HashMap::new(),
             art_next: None,
-            welcome: None,
-            welcome_due: !demo && (welcome::first_run() || std::env::args().any(|a| a == "--welcome")),
             notice_at: std::time::Instant::now(),
             mouse_down_in: None,
             last_motion: None,
@@ -978,6 +972,12 @@ impl Brambler {
                     self.race_settle();
                 }
                 ServerMsg::Mesh(v) => self.mesh = v,
+                ServerMsg::ProjectDone { path } => self.on_project_done(path),
+                ServerMsg::ArtifactNew { .. } => self.list_artifacts(),
+                ServerMsg::MeshCode { code } => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code));
+                    self.say(false, "Your code is copied. Send it to your friend; they press Join.".into());
+                }
                 m @ (ServerMsg::Vault(_) | ServerMsg::VaultValue { .. }) => self.on_vault(m, cx),
                 ServerMsg::Repos(r) => {
                     self.set_repos(r);
@@ -1412,14 +1412,6 @@ impl Brambler {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
-        if self.welcome.is_some() {
-            if matches!(k.key.as_str(), "escape" | "enter") {
-                self.close_welcome();
-                cx.stop_propagation();
-                cx.notify();
-            }
-            return;
-        }
         if self.radial.is_some() {
             self.radial_key(&k.key, window, cx);
             cx.stop_propagation();

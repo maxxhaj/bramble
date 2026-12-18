@@ -57,10 +57,6 @@ impl Brambler {
         }
     }
 
-    pub(crate) fn open_races(&self) -> usize {
-        groups(&self.tasks).len()
-    }
-
     pub(crate) fn race_view(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if !self.race_open {
             return None;
