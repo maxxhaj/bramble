@@ -737,6 +737,39 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "reap" => {
+            // bramble reap          what the reaper would kill now (dry run)
+            // bramble reap --now    kill it
+            let now = args.get(1).map(|s| s == "--now").unwrap_or(false);
+            write_msg(&mut w, &ClientMsg::Reap { dry_run: !now }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Reaped(v)) => {
+                        if v.is_empty() { println!("nothing to clean"); }
+                        for i in v { println!("{}{:<28} {:<10} idle {} min", if now { "killed " } else { "" }, i.name, i.why, i.idle_mins); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
+        "project" => {
+            // bramble project new NAME [--no-git]
+            let name = args.get(2).cloned().unwrap_or_default();
+            if args.get(1).map(|s| s.as_str()) != Some("new") || name.is_empty() { bail!("usage: bramble project new NAME [--no-git]"); }
+            let git = !args.iter().any(|a| a == "--no-git");
+            write_msg(&mut w, &ClientMsg::ProjectNew { name, git }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::ProjectDone { path }) => { println!("{path}"); return Ok(()); }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "push" => {
             let m = match args.get(1).map(|s| s.as_str()) {
                 None => ClientMsg::GetPush,

@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 36;
+pub const VERSION: u16 = 37;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -664,6 +664,18 @@ pub enum ClientMsg {
     VaultSet { module: String, key: String, value: String },
     /// v36: remove a key; answers Vault.
     VaultDelete { module: String, key: String },
+    /// v37 reaper: idle plain-shell and dead tmux sessions. dry_run lists, else kills; answers Reaped.
+    Reap { dry_run: bool },
+    /// v37: mkdir ~/work/<name> (+ git init and an empty first commit); answers ProjectDone.
+    ProjectNew { name: String, git: bool },
+    /// v37 mesh: get this machine's join code; answers MeshCode.
+    MeshInvite,
+    /// v37 mesh: add the peer in a friend's code (WireGuard peer + peers.json + hello); answers Mesh.
+    MeshJoin { code: String },
+    /// v37 mesh: remove a peer by name; answers Mesh.
+    MeshLeave { peer: String },
+    /// v37 viewer: PNG of a page, `target` is a URL or a local port number; answers SnapPng.
+    Snap { target: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1107,6 +1119,16 @@ pub enum ServerMsg {
     Vault(Vec<VaultModule>),
     /// v36: a revealed value, only ever sent to the client that asked.
     VaultValue { module: String, key: String, value: String },
+    /// v37 reaper result: what was (or, on dry_run, would be) killed.
+    Reaped(Vec<ReapItem>),
+    /// v37: project made; `path` like "~/work/name".
+    ProjectDone { path: String },
+    /// v37 mesh join code for this machine.
+    MeshCode { code: String },
+    /// v37 viewer: a file just landed in a project's out/, artifacts/, dist/, build/, public/ or target/doc.
+    ArtifactNew { project: String, rel: String, kind: String, mtime: i64 },
+    /// v37 viewer: screenshot for Snap.
+    SnapPng { target: String, png: Vec<u8> },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2218,4 +2240,13 @@ pub struct VaultModule {
     pub name: String,
     pub group: String,
     pub keys: Vec<String>,
+}
+
+/// v37: one tmux session the reaper kills (or would).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReapItem {
+    pub name: String,
+    /// "idle shell" | "dead pane"
+    pub why: String,
+    pub idle_mins: u32,
 }

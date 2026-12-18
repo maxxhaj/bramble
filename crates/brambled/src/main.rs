@@ -31,6 +31,8 @@ mod push;
 mod knife;
 mod mesh;
 mod vault;
+mod reap;
+mod project;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -434,6 +436,8 @@ async fn serve() -> Result<()> {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(mesh::watch(hub, events));
     }
+    // v37 reaper: idle plain shells and dead panes, every 10 min
+    tokio::spawn(reap::every());
     if std::env::var_os("BRAMBLE_NO_QUIC").is_none() {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
@@ -1575,6 +1579,17 @@ where
                     Err(e) => tx.send(ServerMsg::Error(format!("mesh: {e:#}"))).await?,
                 },
                 // v36 vault: answered only to this client, never broadcast or logged.
+                ClientMsg::Reap { dry_run } => {
+                    let v = tokio::task::spawn_blocking(move || reap::run(dry_run)).await.unwrap_or_default();
+                    tx.send(ServerMsg::Reaped(v)).await?;
+                }
+                ClientMsg::ProjectNew { name, git } => match tokio::task::spawn_blocking(move || project::new(&name, git)).await? {
+                    Ok(path) => tx.send(ServerMsg::ProjectDone { path }).await?,
+                    Err(e) => tx.send(ServerMsg::Error(format!("project: {e:#}"))).await?,
+                },
+                ClientMsg::MeshInvite | ClientMsg::MeshJoin { .. } | ClientMsg::MeshLeave { .. } | ClientMsg::Snap { .. } => {
+                    tx.send(ServerMsg::Error("not on this server yet (v37 in progress)".into())).await?;
+                }
                 ClientMsg::VaultList => {
                     let v = tokio::task::spawn_blocking(vault::list).await.unwrap_or_default();
                     tx.send(ServerMsg::Vault(v)).await?;
