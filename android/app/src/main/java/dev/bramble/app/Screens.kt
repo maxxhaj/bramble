@@ -31,7 +31,7 @@ fun LiveScreen() {
     var name by remember { mutableStateOf("") }
     var cmd by remember { mutableStateOf("shell") }
     Column(Modifier.fillMaxSize()) {
-        Head("live", "${Link.tmux.size} sessions · ${Link.runs.count { it.optBoolean("alive") }} runs")
+        Head("Agents", "${Link.tmux.size} sessions · ${Link.runs.count { it.optBoolean("alive") }} runs")
         LazyColumn(Modifier.weight(1f)) {
             item {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

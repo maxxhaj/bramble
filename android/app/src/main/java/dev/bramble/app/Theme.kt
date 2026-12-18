@@ -36,25 +36,28 @@ import androidx.compose.ui.unit.sp
  * near-black panels, bone text, crimson only on focus / selection / primary.
  */
 object H {
-    val BG = Color(0xFF070707)
-    val FG = Color(0xFFE6E1DC)
-    val PANEL = Color(0xFF0E0E0E)
-    val PANEL_HI = Color(0xFF181818)
-    val LINE = Color(0xFF262626)
-    val MUTED = Color(0xFF9A938E)
-    val FAINT = Color(0xFF5E5955)
-    val ACCENT = Color(0xFFC8443D)
-    val GREEN = Color(0xFF8FB67A)
-    val AMBER = Color(0xFFD9A441)
-    val RED = Color(0xFFFF6B3D)
+    val BG = Color(0xFF0B0D1A)
+    val FG = Color(0xFFF1EBDD)
+    val PANEL = Color(0xFF11142A)
+    val PANEL_HI = Color(0xFF1B1F3D)
+    val LINE = Color(0xFF262B4D)
+    val MUTED = Color(0xFF9FA2BF)
+    val FAINT = Color(0xFF5F6486)
+    val ACCENT = Color(0xFFF2C14E)
+    val GREEN = Color(0xFF6FD3A0)
+    val AMBER = Color(0xFF8CB4FF)
+    val RED = Color(0xFFFF6A55)
     val COPPER = Color(0xFFC98F5F)
-    val STEEL = Color(0xFFB9B2AC)
+    val STEEL = Color(0xFFC6C8DC)
     /** the wolf dial's disk on Home */
     val MOON = Color(0xFFA8A39D)
-    val GOLD = Color(0xFFC9A15B)
-    val BRONZE = Color(0xFF3D3834)
+    val GOLD = Color(0xFFF2C14E)
+    val BRONZE = Color(0xFF3B4170)
     val CLAUDE = Color(0xFFD97757)
     val AGY = Color(0xFFF0D9A0)
+
+    /** The Mac's voice for chrome; code, paths and numbers stay in Krypton (Marcellus's zero looks like an O). */
+    val Ui = FontFamily(Font(R.font.marcellus_regular, FontWeight.Normal))
 
     val Mono = FontFamily(
         Font(R.font.krypton_light, FontWeight.Light),
@@ -87,9 +90,12 @@ fun T(
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
 ) = Text(
-    text, color = color, fontSize = size, fontWeight = weight, fontFamily = H.Mono,
+    text, color = color, fontSize = size, fontWeight = weight, fontFamily = if (codeLike(text)) H.Mono else H.Ui,
     maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = modifier,
 )
+
+// ponytail: one heuristic instead of a font argument at every call site; paths, ids and mostly-numeric text read as code
+internal fun codeLike(t: String) = t.any { it == '/' || it == '_' || it == '~' || it == '$' } || (t.isNotEmpty() && t.count { it.isDigit() } * 2 >= t.length)
 
 /** 10px uppercase section label (view.rs `label`). */
 @Composable

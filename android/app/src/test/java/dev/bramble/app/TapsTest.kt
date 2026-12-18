@@ -143,7 +143,7 @@ class TapsTest {
     }
 
     /** bottom-bar items: covered by an open sheet, a real finger lands on the sheet instead */
-    private val UNDER = Tab.entries.map { it.label }.toSet() + "more"
+    private val UNDER = Tab.entries.map { it.label }.toSet() + "More"
 
     @Test fun everyButtonDoesSomething() {
         val dead = mutableListOf<String>()

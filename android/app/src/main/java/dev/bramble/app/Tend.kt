@@ -67,7 +67,7 @@ fun TendScreen() {
     }
     Page {
         val waiting = Link.cards.size + Link.inbox.size
-        Head("needs you", when {
+        Head("Needs you", when {
             Link.serverVersion in 1..32 -> "needs server v33+"
             waiting == 0 -> "nothing needs you"
             else -> "$waiting waiting on you"

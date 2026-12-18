@@ -159,7 +159,7 @@ private fun Stats() {
         val cols = if (maxWidth >= 560.dp) 5 else 3
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (row in items.chunked(cols)) Row(Modifier.fillMaxWidth()) {
-                for ((l, v, s) in row) Column(Modifier.weight(1f)) {
+                for ((l, v, s) in row) Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Label(l); T(v, H.FG, 15.sp); T(s, H.FAINT, 10.sp)
                 }
                 repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
