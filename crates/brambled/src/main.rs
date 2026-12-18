@@ -33,6 +33,7 @@ mod mesh;
 mod vault;
 mod reap;
 mod project;
+mod origin;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -573,6 +574,9 @@ where
             if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
                 continue;
             }
+            if matches!(m, ServerMsg::TaskOrigins(_)) && ver_fwd.load(Ordering::Relaxed) < 38 {
+                continue;
+            }
             if matches!(m, ServerMsg::ArtifactNew { .. }) && ver_fwd.load(Ordering::Relaxed) < 37 {
                 continue;
             }
@@ -665,6 +669,9 @@ where
                     }
                     tx.send(ServerMsg::Runs(hub.runs.list())).await?;
                     tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
+                    if version >= 38 {
+                        tx.send(ServerMsg::TaskOrigins(origin::all())).await?;
+                    }
                     if version >= 33 {
                         tx.send(ServerMsg::TaskExtras(hub.prompts.extras(&hub.tasks.snapshot(), &hub.runs.list()))).await?;
                         for c in hub.cards.open() {
@@ -856,7 +863,7 @@ where
                     title,
                     prompt,
                     kind,
-                } => match new_task(&hub, &events, repo, title, prompt, kind).await {
+                } => match new_task(&hub, &events, repo, title, prompt, kind, origin::label(&device)).await {
                     Ok(run) => {
                         let id = run.id();
                         open.lock().insert(id);
@@ -2243,11 +2250,14 @@ async fn new_task(
     title: String,
     prompt: String,
     kind: AgentKind,
+    by: &str,
 ) -> Result<Arc<agents::Run>> {
     let h = hub.clone();
     let t = tokio::task::spawn_blocking(move || h.tasks.create(&repo, &title))
         .await?
         .context("new task")?;
+    origin::set(t.id, by);
+    let _ = events.send(ServerMsg::TaskOrigins(origin::all()));
     hub.prompts.set(t.id, &prompt);
     let run = hub
         .runs
@@ -2264,7 +2274,7 @@ async fn fire(hub: &Arc<Hub>, events: &broadcast::Sender<ServerMsg>, s: bramble_
     let what = match s.job {
         Job::Task { repo, title, prompt, kind } => {
             let label = format!("task \"{title}\"");
-            match new_task(hub, events, repo, title, prompt, kind).await {
+            match new_task(hub, events, repo, title, prompt, kind, "schedule").await {
                 Ok(run) => Ok(format!("{label} started (run {})", run.id())),
                 Err(e) => Err(format!("{label}: {e:#}")),
             }
