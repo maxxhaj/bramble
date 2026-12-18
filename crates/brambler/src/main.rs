@@ -1586,7 +1586,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename, &self.pj.new, &self.pj.wt, &self.fs.name, &self.fs.q].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
+        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename, &self.pj.new, &self.pj.wt, &self.fs.name, &self.fs.q, &self.act.reply].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -1788,6 +1788,21 @@ impl Render for Brambler {
         if ph != self.placeholder {
             self.placeholder = ph.clone();
             self.composer.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
+        }
+        // a pinned "allow:" card that wants typed text (the connector sign-in code): put the cursor in it
+        let code_card = self.kn.cards.iter().find(|c| knife::is_allow(c) && matches!(c.body, bramble_proto::CardBody::Question { free: true, .. })).map(|c| c.id);
+        if code_card != self.kn.code_focus {
+            self.kn.code_focus = code_card;
+            let ph = if code_card.is_some() { "type the code, enter sends" } else { "reply to the agent, enter sends" };
+            self.act.reply.update(cx, |s, cx| {
+                s.set_placeholder(ph, window, cx);
+                if code_card.is_some() {
+                    s.focus(window, cx);
+                }
+            });
+            if code_card.is_some() {
+                self.want_focus = None;
+            }
         }
         if let Some(c) = self.want_focus.take() {
             if c && self.mode == sys::Mode::Work && !matches!(self.view, View::Term(_)) {

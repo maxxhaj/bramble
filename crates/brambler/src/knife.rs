@@ -16,6 +16,8 @@ const PAPER: u32 = 0x161b22;
 pub struct Knife {
     /// The one ask opened to read in full; the others are a single line.
     pub open_card: Option<u64>,
+    /// The typed-code card whose field was last given the cursor.
+    pub code_focus: Option<u64>,
     pub cards: Vec<AskCard>,
     /// Plan cards being edited: id -> (mark, text); mark is ' ' to do, 'x' done, '-' struck.
     pub plans: HashMap<u64, Vec<(char, String)>>,
