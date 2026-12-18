@@ -1,0 +1,28 @@
+# view: the viewer service (screenshots, new-artifact feed) (docs/SERVICES.md stage 1).
+# Linux runner on purpose (private repo: Linux minutes are 1x, macOS 10x).
+name: view
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "services/view/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+  push:
+    branches: [master]
+    paths:
+      - "services/view/**"
+      - "crates/bramble-proto/**"
+      - "Cargo.lock"
+concurrency:
+  group: view-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: view }
+      - run: cargo test -p bramble-view

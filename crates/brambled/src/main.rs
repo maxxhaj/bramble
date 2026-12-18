@@ -438,6 +438,20 @@ async fn serve() -> Result<()> {
     }
     // v37 reaper: idle plain shells and dead panes, every 10 min
     tokio::spawn(reap::every());
+    {
+        // v37 viewer: announce new artifacts (out/, artifacts/ pages, images, PDFs...) once a minute
+        let events = events.clone();
+        tokio::spawn(async move {
+            let mut seen = bramble_view::Seen::open(&bramble_scheduler::state("artifacts-seen.txt"));
+            loop {
+                let items = tokio::task::spawn_blocking(|| artifacts::list(1, 300)).await.unwrap_or_default();
+                for a in seen.fresh(&items, |a| format!("{}@{}", a.rel, a.mtime)).into_iter().take(5) {
+                    let _ = events.send(ServerMsg::ArtifactNew { project: a.project.clone(), rel: a.rel.clone(), kind: a.kind.clone(), mtime: a.mtime });
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+    }
     if std::env::var_os("BRAMBLE_NO_QUIC").is_none() {
         let (hub, events) = (hub.clone(), events.clone());
         tokio::spawn(async move {
@@ -557,6 +571,9 @@ where
                 continue;
             }
             if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
+                continue;
+            }
+            if matches!(m, ServerMsg::ArtifactNew { .. }) && ver_fwd.load(Ordering::Relaxed) < 37 {
                 continue;
             }
             // v32 Show: older clients that know Jupyter (v15+) open the same page through it.
@@ -1587,8 +1604,30 @@ where
                     Ok(path) => tx.send(ServerMsg::ProjectDone { path }).await?,
                     Err(e) => tx.send(ServerMsg::Error(format!("project: {e:#}"))).await?,
                 },
-                ClientMsg::MeshInvite | ClientMsg::MeshJoin { .. } | ClientMsg::MeshLeave { .. } | ClientMsg::Snap { .. } => {
-                    tx.send(ServerMsg::Error("not on this server yet (v37 in progress)".into())).await?;
+                ClientMsg::MeshInvite => match tokio::task::spawn_blocking(mesh::invite).await? {
+                    Ok(code) => tx.send(ServerMsg::MeshCode { code }).await?,
+                    Err(e) => tx.send(ServerMsg::Error(format!("mesh: {e:#}"))).await?,
+                },
+                ClientMsg::MeshJoin { code } => {
+                    match tokio::task::spawn_blocking(move || mesh::join(&code)).await? {
+                        Ok(note) => tx.send(ServerMsg::Notify { title: "mesh".into(), body: note, tmux: None }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("mesh join: {e:#}"))).await?,
+                    }
+                    tx.send(ServerMsg::Mesh(mesh::view())).await?;
+                }
+                ClientMsg::MeshLeave { peer } => {
+                    match tokio::task::spawn_blocking(move || mesh::leave(&peer)).await? {
+                        Ok(note) => tx.send(ServerMsg::Notify { title: "mesh".into(), body: note, tmux: None }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("mesh leave: {e:#}"))).await?,
+                    }
+                    tx.send(ServerMsg::Mesh(mesh::view())).await?;
+                }
+                ClientMsg::Snap { target } => {
+                    let t = target.clone();
+                    match tokio::task::spawn_blocking(move || bramble_view::snap(&t, 1280, 800)).await? {
+                        Ok(png) => tx.send(ServerMsg::SnapPng { target, png }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("snap: {e:#}"))).await?,
+                    }
                 }
                 ClientMsg::VaultList => {
                     let v = tokio::task::spawn_blocking(vault::list).await.unwrap_or_default();
