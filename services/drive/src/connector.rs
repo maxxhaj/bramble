@@ -174,7 +174,7 @@ fn page_code(title: &str, text: &str, refresh: Option<&str>, code: &str) -> Resp
         StatusCode::OK,
         "text/html; charset=utf-8",
         format!(
-            r#"<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">{meta}<title>bramble</title>
+            r#"<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href=/icon.png>{meta}<title>bramble</title>
 <body style="font:17px/1.5 system-ui;max-width:30em;margin:18vh auto;padding:0 1.2em;background:#f6f3ec;color:#1f2420">
 <h2 style="font-weight:600">{}</h2>{big}<p>{}</p></body>"#,
             esc(title),
@@ -292,6 +292,12 @@ async fn route(st: Shared, r: Request<Incoming>) -> Resp {
         (Method::POST, "/token") => {
             let Some(b) = body(r, 16 << 10).await else { return oauth_err("invalid_request", "body") };
             token(st, form(&b)).await
+        }
+        // the connector's face: claude.ai and browsers fetch these without signing in
+        (Method::GET, "/icon.png") | (Method::GET, "/favicon.ico") | (Method::GET, "/apple-touch-icon.png") => {
+            let mut r = resp(StatusCode::OK, "image/png", crate::ICON_512);
+            r.headers_mut().insert("cache-control", "public, max-age=86400".parse().unwrap());
+            r
         }
         (_, "/mcp") | (_, "/") => {
             let ok = match r.headers().get("authorization").and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("Bearer ")) {
