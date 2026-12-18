@@ -1587,7 +1587,25 @@ where
                     Ok(path) => tx.send(ServerMsg::ProjectDone { path }).await?,
                     Err(e) => tx.send(ServerMsg::Error(format!("project: {e:#}"))).await?,
                 },
-                ClientMsg::MeshInvite | ClientMsg::MeshJoin { .. } | ClientMsg::MeshLeave { .. } | ClientMsg::Snap { .. } => {
+                ClientMsg::MeshInvite => match tokio::task::spawn_blocking(mesh::invite).await? {
+                    Ok(code) => tx.send(ServerMsg::MeshCode { code }).await?,
+                    Err(e) => tx.send(ServerMsg::Error(format!("mesh: {e:#}"))).await?,
+                },
+                ClientMsg::MeshJoin { code } => {
+                    match tokio::task::spawn_blocking(move || mesh::join(&code)).await? {
+                        Ok(note) => tx.send(ServerMsg::Notify { title: "mesh".into(), body: note, tmux: None }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("mesh join: {e:#}"))).await?,
+                    }
+                    tx.send(ServerMsg::Mesh(mesh::view())).await?;
+                }
+                ClientMsg::MeshLeave { peer } => {
+                    match tokio::task::spawn_blocking(move || mesh::leave(&peer)).await? {
+                        Ok(note) => tx.send(ServerMsg::Notify { title: "mesh".into(), body: note, tmux: None }).await?,
+                        Err(e) => tx.send(ServerMsg::Error(format!("mesh leave: {e:#}"))).await?,
+                    }
+                    tx.send(ServerMsg::Mesh(mesh::view())).await?;
+                }
+                ClientMsg::Snap { .. } => {
                     tx.send(ServerMsg::Error("not on this server yet (v37 in progress)".into())).await?;
                 }
                 ClientMsg::VaultList => {

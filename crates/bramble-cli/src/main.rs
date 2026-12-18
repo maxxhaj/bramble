@@ -684,7 +684,15 @@ async fn main() -> Result<()> {
             // bramble mesh                       peers + recent mail
             // bramble mesh send PEER TEXT [--kind K] [--context C] [--task T]
             let flag = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
-            if args.get(1).map(|s| s.as_str()) == Some("send") {
+            // bramble mesh invite | join CODE | leave PEER
+            match args.get(1).map(|s| s.as_str()) {
+                Some("invite") => write_msg(&mut w, &ClientMsg::MeshInvite).await?,
+                Some("join") => write_msg(&mut w, &ClientMsg::MeshJoin { code: args.get(2).cloned().unwrap_or_default() }).await?,
+                Some("leave") => write_msg(&mut w, &ClientMsg::MeshLeave { peer: args.get(2).cloned().unwrap_or_default() }).await?,
+                _ => {}
+            }
+            if matches!(args.get(1).map(|s| s.as_str()), Some("invite" | "join" | "leave")) {
+            } else if args.get(1).map(|s| s.as_str()) == Some("send") {
                 let (Some(peer), Some(text)) = (args.get(2), args.get(3)) else { bail!("bramble mesh send PEER TEXT [--kind chat|handoff|status|result] [--context C] [--task T]") };
                 write_msg(&mut w, &ClientMsg::MeshSend { peer: peer.clone(), text: text.clone(), kind: flag("--kind"), context: flag("--context"), task: flag("--task") }).await?;
             } else {
@@ -692,6 +700,8 @@ async fn main() -> Result<()> {
             }
             loop {
                 match read_msg(&mut r).await? {
+                    Some(ServerMsg::MeshCode { code }) => { println!("{code}"); return Ok(()); }
+                    Some(ServerMsg::Notify { title, body, .. }) if title == "mesh" => println!("{body}"),
                     Some(ServerMsg::Mesh(v)) => {
                         if !v.up { println!("mesh not set up here (no peers.json)"); return Ok(()); }
                         let peers: Vec<String> = v.peers.iter().map(|p| format!("{} ({})", p.name, p.ip)).collect();

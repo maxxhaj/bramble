@@ -171,3 +171,87 @@ pub async fn answered(id: u64, answer: &str) -> Option<String> {
         Err(e) => format!("mesh: couldn't tell {}: {e:#}", p.peer),
     })
 }
+
+// ---- v37 invite / join / leave -------------------------------------------
+// A join code is "pip1." + base64url(JSON {name, ip, pub, endpoint}). It carries only
+// public things (WireGuard PUBLIC key, mesh address, public IP), so it is fine to paste
+// in a chat. Root work goes through the fixed, root-owned /usr/local/sbin/bramble-mesh-setup.
+
+use base64::Engine as _;
+
+const SETUP: &str = "/usr/local/sbin/bramble-mesh-setup";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Code {
+    name: String,
+    ip: String,
+    #[serde(rename = "pub")]
+    key: String,
+    endpoint: String,
+}
+
+fn sh(cmd: &str, args: &[&str]) -> anyhow::Result<String> {
+    let o = std::process::Command::new(cmd).args(args).output()?;
+    let out = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    anyhow::ensure!(o.status.success(), "{}", {
+        let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+        if e.is_empty() { out.clone() } else { e }
+    });
+    Ok(out)
+}
+
+pub fn invite() -> anyhow::Result<String> {
+    let home = std::env::var("MESH_HOME").unwrap_or_else(|_| "/srv/mesh".into());
+    let me: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{home}/self.json"))?)
+        .map_err(|_| anyhow::anyhow!("{home}/self.json missing: run setup.sh keys"))?;
+    let ip = std::fs::read_to_string(format!("{home}/mesh.env"))?
+        .lines().find_map(|l| l.strip_prefix("MESH_IP=").map(str::to_string)).unwrap_or_else(|| "10.77.0.1".into());
+    let key = sh("sudo", &["-n", "wg", "show", "wg0", "public-key"]).map_err(|_| anyhow::anyhow!("mesh is off (wg0 down)"))?;
+    let c = Code {
+        name: me["name"].as_str().unwrap_or("bramble").into(),
+        ip,
+        key,
+        endpoint: me["endpoint"].as_str().unwrap_or_default().into(),
+    };
+    Ok(encode(&c))
+}
+
+fn encode(c: &Code) -> String {
+    format!("pip1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(c).unwrap_or_default()))
+}
+
+fn decode(code: &str) -> anyhow::Result<Code> {
+    let b = code.trim().strip_prefix("pip1.").ok_or_else(|| anyhow::anyhow!("not a mesh code (starts with pip1.)"))?;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('='))?;
+    Ok(serde_json::from_slice(&raw)?)
+}
+
+/// Add the peer in `code`. Returns a note for the human (the Oracle rule is console-only).
+pub fn join(code: &str) -> anyhow::Result<String> {
+    let c = decode(code)?;
+    // setup.sh validates every field again; this is just a friendlier early error
+    anyhow::ensure!(c.ip.starts_with("10.77.0.") && c.ip != "10.77.0.1", "mesh address must be 10.77.0.2..254");
+    anyhow::ensure!(c.endpoint.split('.').count() == 4 && c.endpoint.split('.').all(|p| p.parse::<u8>().is_ok()), "bad public IP in code");
+    let out = sh("sudo", &["-n", SETUP, "peer", &c.name, &c.ip, &c.key, &c.endpoint])?;
+    crate::audit::log("mesh", &format!("join {} {} {}", c.name, c.ip, c.endpoint));
+    let _ = out;
+    Ok(format!("{} added. Last step in the Oracle console: ingress UDP 51820 from {}/32.", c.name, c.endpoint))
+}
+
+pub fn leave(peer: &str) -> anyhow::Result<String> {
+    let out = sh("sudo", &["-n", SETUP, "leave", peer])?;
+    crate::audit::log("mesh", &format!("leave {peer}"));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod code_tests {
+    #[test]
+    fn roundtrip() {
+        let c = super::Code { name: "friend-a".into(), ip: "10.77.0.2".into(), key: "k=".into(), endpoint: "1.2.3.4".into() };
+        let s = super::encode(&c);
+        let d = super::decode(&s).unwrap();
+        assert_eq!((d.name, d.ip, d.key, d.endpoint), (c.name, c.ip, c.key, c.endpoint));
+        assert!(super::decode("hello").is_err());
+    }
+}
