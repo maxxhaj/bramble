@@ -170,14 +170,15 @@ impl Brambler {
     /// An approval from a Claude app: what it wants to do, then allow / deny as two big buttons.
     fn allow_card(&self, c: &AskCard, cx: &mut Context<Self>) -> Div {
         let id = c.id;
-        let (text, options) = match &c.body {
-            CardBody::Question { text, options, .. } => (text.clone(), options.clone()),
-            _ => (c.title.clone(), vec![]),
+        let (text, options, free) = match &c.body {
+            CardBody::Question { text, options, free } => (text.clone(), options.clone(), *free),
+            _ => (c.title.clone(), vec![], false),
         };
-        let opts = if options.is_empty() { vec!["allow".to_string(), "deny".to_string()] } else { options };
+        // a card with a text field and only "deny" (the connector sign-in) is approved by typing the code
+        let opts = if options.is_empty() && !free { vec!["allow".to_string(), "deny".to_string()] } else { options };
         let mut row = div().flex().gap(px(10.));
         for (k, o) in opts.into_iter().enumerate() {
-            let yes = k == 0;
+            let yes = k == 0 && !o.eq_ignore_ascii_case("deny");
             let o2 = o.clone();
             row = row.child(
                 div()
@@ -214,7 +215,38 @@ impl Brambler {
             .bg(rgb(PANEL))
             .font_family(UI)
             .child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0xd29922)).child(format!("{} · needs your ok", c.from)).child(div().text_color(rgb(FAINT)).child(ago(c.at))))
-            .child(div().text_size(px(13.)).line_height(px(21.)).text_color(rgb(FG)).child(text))
+            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(rgb(FG)).child(text))
+            .children(free.then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().h(px(36.)).px(px(10.)).flex().items_center().rounded(px(6.)).bg(rgb(BG)).border_1().border_color(rgb(GREEN)).text_size(px(13.)).child(gpui_kit::component::input::Input::new(&self.act.reply).appearance(false)))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("ka-s{id}").into()))
+                            .h(px(36.))
+                            .px(px(18.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .bg(rgb(GREEN))
+                            .text_size(px(13.))
+                            .text_color(rgb(BG))
+                            .cursor_pointer()
+                            .hover(|d| d.opacity(0.85))
+                            .child("send")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let answer = this.act.reply.read(cx).value().trim().to_string();
+                                if !answer.is_empty() {
+                                    this.send(ClientMsg::CardAnswer { id, answer });
+                                    this.act.reply.update(cx, |s, cx| s.set_value("", window, cx));
+                                    this.kn.cards.retain(|c| c.id != id);
+                                }
+                                cx.notify();
+                            })),
+                    )
+            }))
             .child(row)
     }
 

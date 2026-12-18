@@ -86,6 +86,8 @@ struct Brambler {
     demo: bool,
     runs: Vec<RunInfo>,
     tasks: Vec<TaskInfo>,
+    /// Who started each task: Minhaj, Claude app, Claude chat, schedule (server v38).
+    task_by: std::collections::HashMap<u32, String>,
     repos: Vec<Repo>,
     ports: Vec<Port>,
     machine: Option<Machine>,
@@ -481,6 +483,7 @@ impl Brambler {
             demo,
             runs: Vec::new(),
             tasks: Vec::new(),
+            task_by: Default::default(),
             repos: Vec::new(),
             ports: Vec::new(),
             machine: None,
@@ -775,6 +778,9 @@ impl Brambler {
         if std::env::args().any(|a| a == "--cards") {
             let now = activity::now_s() as u64;
             s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 1, from: "herd-vm".into(), title: "ship?".into(), at: now - 300, body: bramble_proto::CardBody::Question { text: "The migration drops a column. Run it on the live database now?".into(), options: vec!["Run it".into(), "Wait for me".into()], free: false } }));
+            s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 4, from: "Claude chat (connector)".into(), title: "allow: connect a Claude chat to bramble?".into(), at: now - 5, body: bramble_proto::CardBody::Question { text: "allow: connect a Claude chat to bramble? Type the 6-character code the sign-in page shows.".into(), options: vec!["deny".into()], free: true } }));
+            s.task_by.insert(1, "Claude chat".into());
+            s.task_by.insert(2, "Minhaj".into());
             s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 3, from: "Claude app (drive)".into(), title: "allow: run a command?".into(), at: now - 20, body: bramble_proto::CardBody::Question { text: "allow: run `cargo test` in bramble?".into(), options: vec!["allow".into(), "deny".into()], free: false } }));
             s.on_knife(ServerMsg::Card(bramble_proto::AskCard { id: 2, from: "refactor".into(), title: "plan".into(), at: now - 60, body: bramble_proto::CardBody::Plan { text: "My plan for the auth cleanup. Strike what you do not want.".into(), items: ["Split auth.rs in three modules", "Move the token tests next to the code", "Delete the old session cache", "Update the docs"].iter().map(|t| bramble_proto::PlanItem { text: t.to_string(), state: "pending".into() }).collect() } }));
             s.on_knife(ServerMsg::Schedules(vec![bramble_proto::Scheduled { id: 9, at: now + 6 * 3600, job: bramble_proto::Job::Task { repo: "/work/herd-vm".into(), title: "update all the dependencies".into(), prompt: String::new(), kind: AgentKind::Claude }, by: "mac".into() }]));
@@ -997,6 +1003,7 @@ impl Brambler {
                     self.race_settle();
                 }
                 ServerMsg::Mesh(v) => self.mesh = v,
+                ServerMsg::TaskOrigins(v) => self.task_by.extend(v.into_iter().map(|o| (o.task, o.by))),
                 ServerMsg::ProjectDone { path } => self.on_project_done(path),
                 ServerMsg::ArtifactNew { .. } => self.list_artifacts(),
                 ServerMsg::MeshCode { code } => {

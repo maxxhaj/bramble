@@ -190,6 +190,14 @@ impl Brambler {
                     this.act.reply_to = None;
                     st.update(cx, |s, cx| s.set_value("", window, cx));
                     cx.notify();
+                } else if this.act.reply_to.is_none() && !text.trim().is_empty() {
+                    // Enter in a pinned "allow:" card that takes typed text (the connector sign-in code)
+                    if let Some(id) = this.kn.cards.iter().find(|c| crate::knife::is_allow(c) && matches!(c.body, bramble_proto::CardBody::Question { free: true, .. })).map(|c| c.id) {
+                        this.send(ClientMsg::CardAnswer { id, answer: text.trim().to_string() });
+                        this.kn.cards.retain(|c| c.id != id);
+                        st.update(cx, |s, cx| s.set_value("", window, cx));
+                        cx.notify();
+                    }
                 }
             }
         })

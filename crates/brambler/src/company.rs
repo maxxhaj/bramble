@@ -26,10 +26,16 @@ impl Brambler {
 
     /// "lead" or "lead + 2 workers", for the task rows.
     pub(crate) fn crew_label(&self, t: &TaskInfo) -> String {
-        match self.crew(t) {
-            (Some(_), 0) => "lead".into(),
+        let crew = match self.crew(t) {
+            (Some(_), 0) => "lead".to_string(),
             (Some(_), n) => format!("lead + {n} worker{}", if n == 1 { "" } else { "s" }),
             (None, _) => String::new(),
+        };
+        // who started it (server 38+); tasks from before that show nothing
+        match self.task_by.get(&t.id) {
+            Some(by) if crew.is_empty() => format!("by {by}"),
+            Some(by) => format!("{crew} · by {by}"),
+            None => crew,
         }
     }
 
