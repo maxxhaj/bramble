@@ -747,6 +747,24 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "snap" => {
+            // bramble snap PORT|URL [-o FILE.png]   screenshot through the server's headless Chromium
+            let Some(target) = args.get(1).cloned() else { bail!("bramble snap PORT|URL [-o FILE.png]") };
+            let out = args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "snap.png".into());
+            write_msg(&mut w, &ClientMsg::Snap { target }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::SnapPng { png, .. }) => {
+                        std::fs::write(&out, &png)?;
+                        println!("{out} ({} KB)", png.len() / 1024);
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!("{e}"),
+                    None => bail!("disconnected"),
+                    _ => {}
+                }
+            }
+        }
         "reap" => {
             // bramble reap          what the reaper would kill now (dry run)
             // bramble reap --now    kill it

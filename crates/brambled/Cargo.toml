@@ -8,6 +8,7 @@ license.workspace = true
 bramble-proto.workspace = true
 bramble-scheduler.workspace = true
 bramble-beam.workspace = true
+bramble-view.workspace = true
 bramble-mesh.workspace = true
 anyhow.workspace = true
 iroh.workspace = true
