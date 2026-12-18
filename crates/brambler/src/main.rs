@@ -16,6 +16,7 @@ mod moment;
 mod mesh;
 mod vault;
 mod race;
+mod files_ops;
 mod projects;
 mod recent;
 mod control;
@@ -193,6 +194,7 @@ struct Brambler {
     launch: launch::Launch,
     spaces: spaces::Spaces,
     pj: projects::Pj,
+    fs: files_ops::Fs,
     /// New panes go after this one (how many more to place there).
     split_after: Option<(SessionId, u8)>,
     /// First messages waiting for their agent to start: (session, text).
@@ -425,6 +427,19 @@ impl Brambler {
             cx.notify();
         })
         .detach();
+        let fs = files_ops::Fs::new(window, cx);
+        cx.subscribe_in(&fs.name, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
+            if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
+                this.fs_commit(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe_in(&fs.q, window, |this: &mut Self, _, _: &gpui_kit::component::input::InputEvent, _, cx| {
+            this.fs_search(cx);
+            cx.notify();
+        })
+        .detach();
         let client = client::Client::new(window, cx);
         cx.subscribe_in(&client.url, window, |this: &mut Self, _, ev: &gpui_kit::component::input::InputEvent, _, cx| {
             if let gpui_kit::component::input::InputEvent::PressEnter { .. } = ev {
@@ -541,6 +556,7 @@ impl Brambler {
             launch,
             spaces,
             pj,
+            fs,
             split_after: None,
             pending_prompts: Vec::new(),
             team_msgs: HashMap::new(),
@@ -1057,7 +1073,11 @@ impl Brambler {
                         self.git.task = Some((task, files));
                     }
                 }
-                ServerMsg::SearchResults { query, hits, .. } => self.palette_results(query, hits),
+                ServerMsg::SearchResults { query, hits, .. } => {
+                    if !self.fs_hits(&query, &hits) {
+                        self.palette_results(query, hits)
+                    }
+                }
                 ServerMsg::TeamMsg(m) => {
                     if m.from != "you" && !m.delivered {
                         self.event(view::AMBER, format!("{} queued a message for {}", m.from, m.to));
@@ -1545,7 +1565,7 @@ impl Brambler {
             }
             // ⌘T, ⌘N, ⌘1–9 … still work from any tab; they lead back to work
         }
-        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename, &self.pj.new, &self.pj.wt].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
+        let typing = [&self.runner, &self.steer, &self.team_input, &self.commit_input, &self.web.address, &self.logs.input, &self.logs.filter, &self.client.url, &self.client.db, &self.spaces.filter, &self.spaces.rename, &self.pj.new, &self.pj.wt, &self.fs.name, &self.fs.q].iter().any(|i| i.focus_handle(cx).is_focused(window)) || [&self.composer, &self.client.headers, &self.client.body, &self.client.sql, &self.prs.body].iter().any(|i| i.focus_handle(cx).is_focused(window));
         if typing {
             // the composer edits text itself; we only take a few keys
             match (k.key.as_str(), m.platform) {
@@ -1735,7 +1755,7 @@ impl Brambler {
 
 impl Render for Brambler {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.win_w = f32::from(window.viewport_size().width) - radial::RAIL;
+        self.win_w = f32::from(window.viewport_size().width) - self.rail_w();
         self.win_h = f32::from(window.viewport_size().height);
         self.vault_fill(window, cx);
         let ph = match self.view {
@@ -1827,18 +1847,18 @@ fn dark_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     let t = Theme::global_mut(cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
-    let mut sel: Hsla = rgb(0xe6e1dc).into();
+    let mut sel: Hsla = rgb(0xc9d1d9).into();
     sel.a = 0.28;
-    t.colors.background = c(0x0e0e0e);
-    t.colors.foreground = c(0xe6e1dc);
-    t.colors.caret = c(0xe6e1dc);
+    t.colors.background = c(0x0d1117);
+    t.colors.foreground = c(0xc9d1d9);
+    t.colors.caret = c(0xc9d1d9);
     t.colors.selection = sel;
-    t.colors.muted_foreground = c(0x5e5955);
-    t.colors.input = c(0x262626);
-    t.colors.border = c(0x262626);
-    t.colors.ring = c(0xe6e1dc);
-    t.colors.primary = c(0xe6e1dc);
-    t.colors.accent = c(0x181818);
+    t.colors.muted_foreground = c(0x8b949e);
+    t.colors.input = c(0x2d333b);
+    t.colors.border = c(0x2d333b);
+    t.colors.ring = c(0xc9d1d9);
+    t.colors.primary = c(0xc9d1d9);
+    t.colors.accent = c(0x1f2630);
 }
 
 fn main() {
@@ -1858,7 +1878,6 @@ fn main() {
         gpui_kit::init(cx);
         // one font for everything ships inside the app (Monaspace Krypton NF, OFL, see assets/fonts)
         let _ = cx.text_system().add_fonts(vec![
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Marcellus-Regular.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Light.otf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-Regular.otf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/MonaspaceKryptonNF-SemiBold.otf").as_slice()),

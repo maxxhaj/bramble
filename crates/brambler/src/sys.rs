@@ -122,11 +122,11 @@ fn scope_of(sys: bool) -> UnitScope {
     if sys { UnitScope::System } else { UnitScope::User }
 }
 
-fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') { format!("{dir}{name}") } else { format!("{dir}/{name}") }
 }
 
-fn parent(dir: &str) -> String {
+pub(crate) fn parent(dir: &str) -> String {
     match dir.trim_end_matches('/').rsplit_once('/') {
         Some(("", _)) | None => "/".into(),
         Some((p, _)) => p.into(),
@@ -904,7 +904,14 @@ impl Brambler {
             list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("listing ~ ..."));
         }
         let in_tree = self.sys.root.is_some();
-        if let Some(root) = self.sys.root.clone() {
+        let searching = in_tree && self.fs.q.read(cx).value().trim().len() >= 2;
+        if in_tree {
+            list = list.child(self.fs_bar(cx));
+        }
+        if searching {
+            list = list.child(self.fs_results(cx));
+        }
+        if let Some(root) = self.sys.root.clone().filter(|_| !searching) {
             let names: Vec<String> = self.sys.tree.get(&root).map(|v| v.iter().map(|e| e.name.clone()).collect()).unwrap_or_default();
             let mut env = div().flex().flex_col().gap(px(6.)).px(px(12.)).pt(px(10.)).pb(px(8.)).border_b_1().border_color(rgb(LINE));
             let r0 = root.clone();
@@ -932,7 +939,7 @@ impl Brambler {
             }
             list = list.child(env);
         }
-        if in_tree {
+        if in_tree && !searching {
             let rows = self.tree_rows();
             if rows.is_empty() {
                 list = list.child(div().px(px(16.)).py(px(10.)).text_color(rgb(FAINT)).child("opening..."));
@@ -997,7 +1004,7 @@ impl Brambler {
                     .child(div().flex_1().truncate().text_color(rgb(if is_dir { STEEL } else { FG })).child(name.clone()))
                     .child(div().w(px(56.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if is_dir || i == 0 { String::new() } else { size(*sz) }))
                     .child(div().w(px(36.)).flex_none().flex().justify_end().text_color(rgb(FAINT)).child(if i == 0 { String::new() } else { age(*mt) }))
-                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x5e5955)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
+                    .child(div().w(px(36.)).flex_none().text_color(rgb(0x6e7681)).child(if i == 0 { String::new() } else { format!("{:o}", mode & 0o777) })),
             );
         }
 
@@ -1075,8 +1082,8 @@ impl Brambler {
                                 .flex_none()
                                 .whitespace_nowrap()
                                 .bg(if mark == Some(n + 1) { alpha(ACCENT, 0.22) } else { alpha(BG, 0.0) })
-                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(if mark == Some(n + 1) { ACCENT } else { 0x3a3633 })).child(format!("{}", n + 1)))
-                                .child(div().text_color(rgb(0xcdbfb3)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
+                                .child(div().w(px(52.)).flex_none().pr(px(12.)).flex().justify_end().text_color(rgb(if mark == Some(n + 1) { ACCENT } else { 0x3d444d })).child(format!("{}", n + 1)))
+                                .child(div().text_color(rgb(0xc9d1d9)).child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") })),
                         );
                     }
                     if f.truncated {
@@ -1102,13 +1109,13 @@ impl Brambler {
             .flex_col()
             .font_family(UI)
             .text_size(px(14.))
-            .child(self.toolbar(div().flex().items_center().gap(px(14.)).child(small_caps("Files", MUTED)).child(div().text_color(rgb(FG)).child(crumbs)), if self.sys.root.is_some() { "enter open or fold   e edit   ~ whole home   drop a file to upload" } else { "enter open   bksp up   e edit   drop a file to upload" }))
+            .child(self.toolbar(div().flex().items_center().gap(px(18.)).child(self.files_tabs(cx)).child(div().text_color(rgb(FAINT)).child(crumbs)), ""))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(div().id("dir").w(px(460.)).flex_none().h_full().overflow_y_scroll().track_scroll(&self.sys.list_scroll).border_r_1().border_color(rgb(LINE)).pb(px(16.)).child(list))
+                    .child(div().id("dir").w(px((self.win_w * 0.34).clamp(240., 440.))).flex_none().h_full().overflow_y_scroll().track_scroll(&self.sys.list_scroll).border_r_1().border_color(rgb(LINE)).pb(px(16.)).child(list))
                     .child(right),
             )
     }

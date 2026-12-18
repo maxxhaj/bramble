@@ -90,7 +90,7 @@ impl Brambler {
 
     /// Pane rectangles in window coordinates, in pane order (zoom shows one).
     pub(crate) fn pane_rects(&self) -> Vec<(SessionId, f32, f32, f32, f32)> {
-        let (x, y, w, h) = (crate::radial::RAIL + self.side_w(), TOPBAR, self.win_w - self.side_w() - self.team_w(), self.win_h - TOPBAR);
+        let (x, y, w, h) = (self.rail_w() + self.side_w(), TOPBAR, self.win_w - self.side_w() - self.team_w(), self.win_h - TOPBAR);
         // an agent on its own gets the session page: room for a title, the moment card and the scrubber
         if self.session_page().is_some() && self.chat_mode {
             return vec![];
@@ -889,7 +889,7 @@ impl Brambler {
             root = root.child(
                 div()
                     .absolute()
-                    .left(px(x - crate::radial::RAIL - self.side_w()))
+                    .left(px(x - self.rail_w() - self.side_w()))
                     .top(px(y - oy))
                     // files dragged from Finder onto a pane are sent to the VM and attached
                     .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(alpha(ACCENT, 0.10)))
@@ -913,7 +913,7 @@ impl Brambler {
                     div()
                         .id(ElementId::Name(format!("live{id}").into()))
                         .absolute()
-                        .left(px(x - crate::radial::RAIL - self.side_w() + w - 128.))
+                        .left(px(x - self.rail_w() - self.side_w() + w - 128.))
                         .top(px(y - oy + h - 36.))
                         .h(px(24.))
                         .px(px(10.))

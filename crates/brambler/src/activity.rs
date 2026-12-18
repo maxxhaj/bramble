@@ -213,8 +213,8 @@ impl Brambler {
         let it = self.act.inbox.iter().find(|i| i.kind == InboxKind::NeedsYou && !self.act.hidden.contains(&i.id))?;
         let id = it.id;
         // a paper card: ivory with ink text, so the one thing that needs you cannot be missed
-        const INK: u32 = 0x12142a;
-        const PAPER: u32 = 0xf1ebdd;
+        const INK: u32 = 0xc9d1d9;
+        const PAPER: u32 = 0x161b22;
         let btn = |key: String, text: String, hot: bool| {
             div()
                 .id(ElementId::Name(key.into()))
@@ -224,7 +224,7 @@ impl Brambler {
                 .items_center()
                 .rounded(px(10.))
                 .border_1()
-                .border_color(rgb(INK))
+                .border_color(rgb(if hot { INK } else { 0x2d333b }))
                 .bg(if hot { alpha(INK, 1.0) } else { alpha(PAPER, 0.0) })
                 .text_size(px(13.))
                 .text_color(rgb(if hot { PAPER } else { INK }))
@@ -265,13 +265,13 @@ impl Brambler {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .rounded(px(14.))
+                .rounded(px(8.))
                 .bg(rgb(PAPER))
                 .shadow(vec![BoxShadow { color: alpha(0x000000, 0.55), offset: point(px(0.), px(22.)), blur_radius: px(50.), spread_radius: px(0.), inset: false }])
                 .font_family(UI)
-                .child(div().flex().items_center().gap(px(8.)).text_size(px(11.)).text_color(rgb(0x5b5e7a)).child(div().size(px(8.)).rounded_full().bg(rgb(RED))).child("waiting on you"))
+                .child(div().flex().items_center().gap(px(8.)).text_size(px(11.)).text_color(rgb(0x8b949e)).child(div().size(px(8.)).rounded_full().bg(rgb(RED))).child("waiting on you"))
                 .child(div().max_h(px(88.)).overflow_hidden().text_size(px(16.)).line_height(px(22.)).text_color(rgb(INK)).child(crate::tools::tidy(&it.title)))
-                .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0xe0d9c7)).text_color(rgb(0x3a3d5c)).child(crate::tools::tidy(&it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"))))
+                .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0x0d1117)).text_color(rgb(0x8b949e)).child(crate::tools::tidy(&it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"))))
                 .child(row)
                 .with_animation(crate::fx::id("ask", id as u32), crate::fx::ms(420, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * -24.0)))
                 .into_any_element(),

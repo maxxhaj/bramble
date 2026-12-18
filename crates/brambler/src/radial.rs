@@ -14,6 +14,13 @@ use crate::{Brambler, View};
 
 /// The rooms bar on the left (Den, Pack, Hunts, Land, Beam).
 pub const RAIL: f32 = 132.0;
+
+impl Brambler {
+    /// Width of the left bar right now (it can be folded away).
+    pub(crate) fn rail_w(&self) -> f32 {
+        if self.pj.rail_hidden { 0.0 } else { RAIL }
+    }
+}
 const ASH: u32 = 0x0b0b0b;
 const RING: f32 = 104.0;
 const SLOT: f32 = 58.0;
@@ -283,7 +290,8 @@ impl Brambler {
             .top(px(TOPBAR))
             .bottom_0()
             .left_0()
-            .w(px(RAIL))
+            .w(px(self.rail_w()))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .items_center()
@@ -309,9 +317,8 @@ impl Brambler {
                         cx.notify();
                     })),
             )
-            .child(room("r-web", "Artifacts", self.mode == Mode::Web).children((self.web.fresh > 0).then(|| div().absolute().top(px(13.)).right(px(12.)).size(px(8.)).rounded_full().bg(rgb(ACCENT)))).on_click(cx.listener(go(Mode::Web))))
-            .child(room("r-files", "Files", self.mode == Mode::Files).on_click(cx.listener(go(Mode::Files))))
-            .child(room("r-more", if more { "Less" } else { "More" }, false).mt(px(10.)).on_click(cx.listener(|this, _, _, cx| {
+            .child(room("r-files", "Files", matches!(self.mode, Mode::Files | Mode::Web)).children((self.web.fresh > 0).then(|| div().absolute().top(px(13.)).right(px(12.)).size(px(8.)).rounded_full().bg(rgb(ACCENT)))).on_click(cx.listener(go(Mode::Files))))
+            .child(room("r-more", if more { "Less" } else { "More" }, false).on_click(cx.listener(|this, _, _, cx| {
                 this.pj.more = !this.pj.more;
                 cx.notify();
             })));

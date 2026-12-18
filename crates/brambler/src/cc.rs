@@ -177,7 +177,7 @@ impl Brambler {
                 .flex()
                 .px(px(6.))
                 .py(px(2.))
-                .bg(rgb(0x121212))
+                .bg(rgb(0x161b22))
                 .text_color(rgb(MUTED))
                 .child(div().w(px(16.)).flex_none().child(">"))
                 .child(div().flex_1().min_w_0().text_color(rgb(FG)).child(text.clone()))

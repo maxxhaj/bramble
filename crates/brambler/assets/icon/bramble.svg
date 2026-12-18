@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0d1117"/>
+  <rect x="112" y="112" width="800" height="800" rx="173" fill="none" stroke="#2d333b" stroke-width="6"/>
+  <!-- prompt -->
+  <path d="M270 400 L420 540 L270 680" fill="none" stroke="#7ee787" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="480" y="664" width="240" height="64" rx="14" fill="#7ee787"/>
+  <!-- bramble sprig: thorny cane arching over the cursor, a cluster of berries -->
+  <path d="M470 330 C 540 250 680 240 760 330" fill="none" stroke="#3fb950" stroke-width="26" stroke-linecap="round"/>
+  <g fill="#3fb950">
+    <path d="M520 285 L498 238 L552 268 Z"/>
+    <path d="M600 262 L592 210 L640 250 Z"/>
+    <path d="M684 272 L700 222 L728 276 Z"/>
+    <path d="M440 372 L396 350 L452 330 Z"/>
+  </g>
+  <g fill="#bc8cff">
+    <circle cx="742" cy="392" r="46"/>
+    <circle cx="676" cy="438" r="40"/>
+    <circle cx="800" cy="452" r="40"/>
+    <circle cx="738" cy="490" r="36"/>
+  </g>
+  <g fill="#e6d9ff" opacity="0.55">
+    <circle cx="728" cy="378" r="10"/><circle cx="665" cy="426" r="9"/><circle cx="789" cy="440" r="9"/><circle cx="728" cy="478" r="8"/>
+  </g>
+</svg>

@@ -8,28 +8,26 @@ use gpui_kit::*;
 use crate::sys::Mode;
 use crate::{Brambler, Conn, View};
 
-// Indigo night: ink-blue black, ivory text, saffron as the one accent (focus, selection, primary),
-// jade for "fine", periwinkle for "working", vermilion for "needs you". Geometric wolf, Marcellus voice.
-pub const BG: u32 = 0x0b0d1a;
-pub const FG: u32 = 0xf1ebdd;
-pub(crate) const PANEL: u32 = 0x11142a;
-pub(crate) const PANEL_HI: u32 = 0x1b1f3d;
-pub(crate) const LINE: u32 = 0x262b4d;
-pub(crate) const MUTED: u32 = 0x9fa2bf;
-pub(crate) const FAINT: u32 = 0x5f6486;
-pub(crate) const ACCENT: u32 = 0xf2c14e; // saffron: focus, selection, primary action
-pub(crate) const GREEN: u32 = 0x6fd3a0; // idle / live (jade)
-pub(crate) const AMBER: u32 = 0x8cb4ff; // working (periwinkle)
-pub(crate) const RED: u32 = 0xff6a55; // needs you, errors (vermilion)
-/// Calm ivory-grey for things that are not focused: saffron is for focus only.
-pub(crate) const STEEL: u32 = 0xc6c8dc;
+// One calm dark palette, like a terminal: green is the one accent (focus, primary action, idle),
+// blue is "working", red is "needs you". One monospace font everywhere.
+pub const BG: u32 = 0x0d1117;
+pub const FG: u32 = 0xc9d1d9;
+pub(crate) const PANEL: u32 = 0x161b22;
+pub(crate) const PANEL_HI: u32 = 0x1f2630;
+pub(crate) const LINE: u32 = 0x2d333b;
+pub(crate) const MUTED: u32 = 0x8b949e;
+pub(crate) const FAINT: u32 = 0x6e7681;
+pub(crate) const ACCENT: u32 = 0x7ee787;
+pub(crate) const GREEN: u32 = 0x7ee787; // idle
+pub(crate) const AMBER: u32 = 0x79c0ff; // working
+pub(crate) const RED: u32 = 0xff7b72; // needs you, errors
+pub(crate) const STEEL: u32 = 0xb1bac4;
 #[allow(dead_code)]
-pub(crate) const GOLD: u32 = 0xf2c14e;
-pub(crate) const BRONZE: u32 = 0x3b4170;
-/// Marcellus (bundled, OFL) is the voice of the chrome; code and terminals stay in Monaspace Krypton.
+pub(crate) const GOLD: u32 = 0xe3b341;
+pub(crate) const BRONZE: u32 = 0x21262d;
 pub(crate) const MONO: &str = "Monaspace Krypton NF";
-pub(crate) const UI: &str = "Marcellus";
-pub(crate) const DISPLAY: &str = "Marcellus";
+pub(crate) const UI: &str = MONO;
+pub(crate) const DISPLAY: &str = MONO;
 pub const TOPBAR: f32 = 40.0; // the one bar: window buttons, surfaces, new, vitals
 pub const STATUS: f32 = 0.0; // nothing is reserved at the bottom
 
@@ -89,12 +87,12 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
         .gap(px(8.))
         .h(px(30.))
         .px(px(14.))
-        .rounded_full()
+        .rounded(px(6.))
         .border_1()
         .border_color(alpha(edge, if primary || danger { 0.9 } else { 1.0 }))
         .bg(alpha(if danger { RED } else { ACCENT }, if primary || danger { 0.14 } else { 0.0 }))
         .font_family(UI)
-        .text_size(px(13.))
+        .text_size(px(12.))
         .text_color(rgb(FG))
         .cursor_pointer()
         .hover(move |d| d.bg(alpha(if danger { RED } else { ACCENT }, 0.24)).border_color(rgb(if danger { RED } else { ACCENT })));
@@ -168,7 +166,7 @@ impl Brambler {
                     })
                     .absolute()
                     .top(px(TOPBAR))
-                    .left(px(crate::radial::RAIL + self.side_w()))
+                    .left(px(self.rail_w() + self.side_w()))
                     .right_0()
                     .bottom(px(STATUS))
                     .bg(rgb(BG))
@@ -179,7 +177,7 @@ impl Brambler {
             )
             .child(self.topbar(cx));
         if self.side_w() > 0.0 {
-            root = root.child(div().absolute().top(px(TOPBAR)).bottom(px(STATUS)).left(px(crate::radial::RAIL)).child(self.sidebar(cx)));
+            root = root.child(div().absolute().top(px(TOPBAR)).bottom(px(STATUS)).left(px(self.rail_w())).child(self.sidebar(cx)));
         } else if self.drawer_open {
             root = root
                 .child(
@@ -188,7 +186,7 @@ impl Brambler {
                         .absolute()
                         .top(px(TOPBAR))
                         .bottom(px(STATUS))
-                        .left(px(crate::radial::RAIL + crate::spaces::SIDE))
+                        .left(px(self.rail_w() + crate::spaces::SIDE))
                         .right_0()
                         .bg(alpha(BG, 0.35))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -202,7 +200,7 @@ impl Brambler {
                         .absolute()
                         .top(px(TOPBAR))
                         .bottom(px(STATUS))
-                        .left(px(crate::radial::RAIL))
+                        .left(px(self.rail_w()))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(self.sidebar(cx)),
                 );
@@ -297,7 +295,7 @@ impl Brambler {
             (Mode::Work, View::Board) => "home",
             (Mode::Work, _) => "agents",
             (Mode::Git, _) => "tasks",
-            (Mode::Web, _) => "artifacts",
+            (Mode::Web, _) => "files / recent",
             (Mode::Logs, _) => "logs",
             (Mode::Client, _) => "client",
             (Mode::Prs, _) => "pull requests",
@@ -337,6 +335,25 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .child(
+                        div()
+                            .id("t-rail")
+                            .h(px(22.))
+                            .px(px(7.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .hover(|d| d.bg(rgb(PANEL_HI)).text_color(rgb(FG)))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(_cx.listener(|this, _, _, cx| {
+                                this.pj.rail_hidden = !this.pj.rail_hidden;
+                                cx.notify();
+                            }))
+                            .child(if self.pj.rail_hidden { "▸" } else { "◂" }),
+                    )
                     .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FG)).child("bramble"))
                     .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("/ {place}"))),
             )

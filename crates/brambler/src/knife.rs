@@ -9,8 +9,8 @@ use gpui_kit::*;
 use crate::view::{alpha, icon, ACCENT, BG, FAINT, FG, LINE, MUTED, PANEL, UI};
 use crate::Brambler;
 
-const INK: u32 = 0x12142a;
-const PAPER: u32 = 0xf1ebdd;
+const INK: u32 = 0xc9d1d9;
+const PAPER: u32 = 0x161b22;
 
 #[derive(Default)]
 pub struct Knife {
@@ -146,7 +146,7 @@ impl Brambler {
             .items_center()
             .rounded(px(10.))
             .border_1()
-            .border_color(rgb(INK))
+            .border_color(rgb(if hot { INK } else { 0x2d333b }))
             .bg(alpha(INK, if hot { 1.0 } else { 0.0 }))
             .text_size(px(13.))
             .text_color(rgb(if hot { PAPER } else { INK }))
@@ -163,8 +163,8 @@ impl Brambler {
         let mut col = div().flex().flex_col().gap(px(12.));
         for c in self.kn.cards.iter().take(4) {
             let id = c.id;
-            let mut card = div().flex().flex_col().gap(px(12.)).p(px(20.)).rounded(px(18.)).bg(rgb(PAPER)).text_color(rgb(INK)).font_family(UI);
-            card = card.child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0x5b5448)).child(format!("{} ASKS", c.from.to_uppercase())).child(ago(c.at)));
+            let mut card = div().flex().flex_col().gap(px(12.)).p(px(20.)).rounded(px(8.)).bg(rgb(PAPER)).text_color(rgb(INK)).font_family(UI);
+            card = card.child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0x8b949e)).child(format!("{} ASKS", c.from.to_uppercase())).child(ago(c.at)));
             let mut row = div().flex().flex_wrap().gap(px(8.));
             let dismiss = Self::paper_btn(format!("kc-x{id}"), "dismiss".into(), false).on_click(cx.listener(move |this, _, _, cx| {
                 this.send(ClientMsg::CardAnswer { id, answer: String::new() });
@@ -183,7 +183,7 @@ impl Brambler {
                         })));
                     }
                     if *free {
-                        card = card.child(div().h(px(38.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(rgb(0xddd4c4)).text_size(px(14.)).child(gpui_kit::component::input::Input::new(&self.act.reply).appearance(false)));
+                        card = card.child(div().h(px(38.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(rgb(0x0d1117)).text_size(px(14.)).child(gpui_kit::component::input::Input::new(&self.act.reply).appearance(false)));
                         row = row.child(Self::paper_btn(format!("kc-s{id}"), "send".into(), true).on_click(cx.listener(move |this, _, window, cx| {
                             let answer = this.act.reply.read(cx).value().trim().to_string();
                             if !answer.is_empty() {
@@ -197,7 +197,7 @@ impl Brambler {
                 }
                 CardBody::Diff { note, files, options, .. } => {
                     card = card.child(div().text_size(px(20.)).line_height(px(27.)).child(if note.is_empty() { format!("{} file{} changed", files.len(), if files.len() == 1 { "" } else { "s" }) } else { note.clone() }));
-                    let mut list = div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(10.)).bg(rgb(0xddd4c4)).font_family(crate::view::MONO).text_size(px(12.5));
+                    let mut list = div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(10.)).bg(rgb(0x0d1117)).font_family(crate::view::MONO).text_size(px(12.5));
                     for f in files.iter().take(8) {
                         list = list.child(div().flex().justify_between().child(div().truncate().child(f.path.clone())).child(div().flex_none().child(format!("+{} -{}", f.added, f.removed))));
                     }
@@ -232,7 +232,7 @@ impl Brambler {
                                         .justify_center()
                                         .rounded(px(6.))
                                         .border_1()
-                                        .border_color(rgb(INK))
+                                        .border_color(rgb(if *mark == 'x' { INK } else { 0x2d333b }))
                                         .bg(alpha(INK, if *mark == 'x' { 1.0 } else { 0.0 }))
                                         .text_color(rgb(PAPER))
                                         .text_size(px(13.))
@@ -272,7 +272,7 @@ impl Brambler {
                                 })),
                         );
                     }
-                    card = card.child(list).child(div().text_size(px(12.)).text_color(rgb(0x5b5448)).child("tap a box: done, struck, to do. Arrows reorder. The agent gets your version."));
+                    card = card.child(list).child(div().text_size(px(12.)).text_color(rgb(0x8b949e)).child("tap a box: done, struck, to do. Arrows reorder. The agent gets your version."));
                     row = row.child(Self::paper_btn(format!("kc-s{id}"), "send my version".into(), true).on_click(cx.listener(move |this, _, _, cx| {
                         let answer = plan_answer(&this.kn.plans.get(&id).cloned().unwrap_or_default());
                         this.send(ClientMsg::CardAnswer { id, answer });

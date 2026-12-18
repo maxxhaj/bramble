@@ -395,6 +395,7 @@ impl Brambler {
             .bg(alpha(PANEL, 0.9))
             .border_b_1()
             .border_color(rgb(LINE))
+            .child(self.files_tabs(cx))
             .children((!self.web.url.is_empty()).then(|| keycap("w-all", "All".into(), None, false, false).on_click(cx.listener(|this, _, _, cx| {
                 this.web.url.clear();
                 cx.notify();
@@ -417,6 +418,7 @@ impl Brambler {
                 }
             })));
 
+        let bar = if self.web.url.is_empty() { div().flex_none().flex().items_center().px(px(14.)).py(px(8.)).border_b_1().border_color(rgb(LINE)).child(self.files_tabs(cx)) } else { bar };
         let mut ports = div().flex_none().flex().flex_wrap().gap(px(5.)).px(px(10.)).py(px(6.));
         let mut open: Vec<_> = self.ports.iter().filter(|p| p.port != 22 && p.port != 53).collect();
         open.sort_by_key(|p| p.port);

@@ -108,6 +108,7 @@ impl Brambler {
     /// A finished shell action (only project trash still goes through Exec).
     pub(crate) fn on_acted(&mut self, what: String, out: &str) {
         if out.contains(OK) {
+            self.fs_refresh();
             self.say(false, what);
         } else {
             let why: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();

@@ -34,7 +34,7 @@ pub(crate) fn clock(ts: i64) -> String {
 impl Brambler {
     /// Home: your projects and what is running in them, what needs you, and one line to tell the pack something.
     pub(crate) fn den(&self, cx: &mut Context<Self>) -> Div {
-        let pad = if self.win_w < 800.0 { 20.0 } else { 40.0 };
+        let pad = if self.win_w < 800.0 { 14.0 } else { 20.0 };
         let ask = match (self.cards_view(cx).or_else(|| self.ask_card(cx, true)), self.scheduled_view(cx)) {
             (None, None) => None,
             (a, l) => Some(div().flex().flex_col().gap(px(20.)).children(a).children(l).into_any_element()),
@@ -89,7 +89,7 @@ impl Brambler {
                     .gap(px(14.))
                     .px(px(20.))
                     .min_h(px(58.))
-                    .rounded(px(18.))
+                    .rounded(px(8.))
                     .bg(alpha(PANEL, 0.96))
                     .border_1()
                     .border_color(if self.draft.is_empty() { alpha(LINE, 1.0) } else { alpha(ACCENT, 0.9) })
@@ -110,7 +110,7 @@ impl Brambler {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(div().flex().flex_col().gap(px(20.)).max_w(px(980.)).pb(px(12.)).child(self.projects_head(cx)).children(self.new_project_row(cx)).children(ask).children(console).child(self.projects_view(cx)).children(self.mesh_view(cx)));
-        div().size_full().flex().flex_col().gap(px(14.)).px(px(pad)).pt(px(28.)).pb(px(crate::home::DOCK_ROOM + 6.)).font_family(UI).child(scroll).child(bar)
+            .child(div().flex().flex_col().gap(px(20.)).w_full().pb(px(12.)).child(self.projects_head(cx)).children(self.new_project_row(cx)).children(ask).children(console).child(self.projects_view(cx)).children(self.mesh_view(cx)));
+        div().size_full().flex().flex_col().gap(px(14.)).px(px(pad)).pt(px(16.)).pb(px(crate::home::DOCK_ROOM + 6.)).font_family(UI).child(scroll).child(bar)
     }
 }
