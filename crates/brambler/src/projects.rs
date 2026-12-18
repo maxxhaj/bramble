@@ -171,7 +171,7 @@ impl Brambler {
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(if danger { RED } else { LINE }))
-                .text_size(px(12.))
+                .text_size(px(11.))
                 .text_color(rgb(if danger { RED } else { MUTED }))
                 .cursor_pointer()
                 .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
@@ -204,8 +204,8 @@ impl Brambler {
                     cx.notify();
                 }))
                 .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(c)))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(FG)).child(crate::side::pretty(t)))
-                .child(div().flex_none().text_size(px(12.)).text_color(rgb(c)).child(st))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FG)).child(crate::side::pretty(t)))
+                .child(div().flex_none().text_size(px(11.)).text_color(rgb(c)).child(st))
                 .child(tiny(format!("pj-k-{}", t.name), if hot { "close?".into() } else { "close".into() }, hot).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if !busy || this.armed(&format!("kill:{kill}")) {
@@ -265,7 +265,7 @@ impl Brambler {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex().items_baseline().gap(px(12.)).flex_1().min_w(px(240.)).child(div().flex_none().text_size(px(15.)).text_color(rgb(FG)).child(name.clone())).child(div().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FAINT)).child(meta)))
+                    .child(div().flex().items_baseline().gap(px(12.)).flex_1().min_w(px(240.)).child(div().flex_none().text_size(px(13.)).text_color(rgb(FG)).child(name.clone())).child(div().min_w_0().truncate().text_size(px(11.)).text_color(rgb(FAINT)).child(meta)))
                     .child(start(format!("pj-c{n}"), Some(AgentKind::Claude), path.clone(), name.clone(), cx))
                     .child(start(format!("pj-h{n}"), None, path.clone(), name.clone(), cx))
                     .child(tiny(format!("pj-w{n}"), "worktree".into(), false).on_click(cx.listener(move |this, _, window, cx| {
@@ -301,7 +301,7 @@ impl Brambler {
                         .gap(px(8.))
                         .py(px(6.))
                         .pl(px(22.))
-                        .child(div().flex_1().h(px(28.)).px(px(10.)).flex().items_center().rounded(px(4.)).bg(rgb(BG)).border_1().border_color(rgb(ACCENT)).text_size(px(13.)).child(Input::new(&self.pj.wt).appearance(false)))
+                        .child(div().flex_1().h(px(28.)).px(px(10.)).flex().items_center().rounded(px(4.)).bg(rgb(BG)).border_1().border_color(rgb(ACCENT)).text_size(px(12.)).child(Input::new(&self.pj.wt).appearance(false)))
                         .child(tiny("pj-wt-go".into(), "create".into(), false).on_click(cx.listener(move |this, _, _, cx| {
                             let v = this.pj.wt.read(cx).value().to_string();
                             this.create_worktree(p.clone(), &v);
@@ -329,7 +329,7 @@ impl Brambler {
                         .gap(px(8.))
                         .h(px(28.))
                         .pl(px(22.))
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(MUTED)).child(format!("worktree {label}  ·  {branch}")))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(MUTED)).child(format!("worktree {label}  ·  {branch}")))
                         .child(start(format!("pj-wc{n}-{j}"), Some(AgentKind::Claude), w1, label.clone(), cx))
                         .child(start(format!("pj-wh{n}-{j}"), None, w2, label.clone(), cx))
                         .child(tiny(format!("pj-wr{n}-{j}"), if hot { "remove it?".into() } else { "remove".into() }, hot).on_click(cx.listener(move |this, _, _, cx| {
@@ -348,21 +348,21 @@ impl Brambler {
             list = list.child(block);
         }
         if hidden > 0 || self.pj.all {
-            list = list.child(div().id("pj-all").py(px(10.)).text_size(px(12.)).text_color(rgb(MUTED)).cursor_pointer().hover(|d| d.text_color(rgb(FG))).child(if self.pj.all { "show fewer".to_string() } else { format!("show all {} projects", order.len()) }).on_click(cx.listener(|this, _, _, cx| {
+            list = list.child(div().id("pj-all").py(px(10.)).text_size(px(11.)).text_color(rgb(MUTED)).cursor_pointer().hover(|d| d.text_color(rgb(FG))).child(if self.pj.all { "show fewer".to_string() } else { format!("show all {} projects", order.len()) }).on_click(cx.listener(|this, _, _, cx| {
                 this.pj.all = !this.pj.all;
                 cx.notify();
             })));
         }
         let loose: Vec<&TmuxSession> = self.tmux.iter().filter(|t| !placed.contains(&t.name) && (filter.is_empty() || t.name.to_lowercase().contains(&filter))).collect();
         if !loose.is_empty() {
-            let mut block = div().flex().flex_col().py(px(8.)).child(div().text_size(px(13.)).text_color(rgb(FAINT)).pb(px(4.)).child("other sessions"));
+            let mut block = div().flex().flex_col().py(px(8.)).child(div().text_size(px(12.)).text_color(rgb(FAINT)).pb(px(4.)).child("other sessions"));
             for t in loose {
                 block = block.child(sess_row(t, cx));
             }
             list = list.child(block);
         }
         if self.repos.is_empty() && self.tmux.is_empty() {
-            list = list.child(div().py(px(30.)).text_size(px(14.)).text_color(rgb(MUTED)).child("No projects yet. Press new project and type a name."));
+            list = list.child(div().py(px(30.)).text_size(px(12.5)).text_color(rgb(MUTED)).child("No projects yet. Press new project and type a name."));
         }
         list
     }
@@ -389,7 +389,7 @@ impl Brambler {
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(if danger { RED } else if primary { ACCENT } else { LINE }))
-                .text_size(px(12.))
+                .text_size(px(11.))
                 .text_color(rgb(if danger { RED } else if primary { ACCENT } else { MUTED }))
                 .cursor_pointer()
                 .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
@@ -400,10 +400,10 @@ impl Brambler {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(div().text_size(px(18.)).text_color(rgb(FG)).mr(px(6.)).child("projects"))
-            .child(div().text_size(px(12.)).text_color(rgb(sub.1)).child(sub.0))
+            .child(div().text_size(px(15.)).text_color(rgb(FG)).mr(px(6.)).child("projects"))
+            .child(div().text_size(px(11.)).text_color(rgb(sub.1)).child(sub.0))
             .child(div().flex_1().min_w(px(10.)))
-            .children((self.repos.len() > 6).then(|| div().w(px(140.)).h(px(26.)).px(px(8.)).flex().items_center().rounded(px(4.)).border_1().border_color(rgb(LINE)).text_size(px(12.)).child(Input::new(&self.spaces.filter).appearance(false))));
+            .children((self.repos.len() > 6).then(|| div().w(px(140.)).h(px(26.)).px(px(8.)).flex().items_center().rounded(px(4.)).border_1().border_color(rgb(LINE)).text_size(px(11.)).child(Input::new(&self.spaces.filter).appearance(false))));
         if n_idle > 0 {
             let hot = self.pj.armed.as_deref() == Some("cleanup");
             row = row.child(small("pj-clean", if hot { format!("close {n_idle} idle?") } else { format!("clean up {n_idle}") }, false, hot).on_click(cx.listener(move |this, _, _, cx| {
@@ -433,13 +433,13 @@ impl Brambler {
     pub(crate) fn new_project_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         self.pj.adding.then(|| {
             let b = |id: &'static str, t: &'static str, primary: bool| {
-                div().id(id).h(px(28.)).px(px(10.)).flex().flex_none().items_center().rounded(px(4.)).border_1().border_color(rgb(if primary { ACCENT } else { LINE })).text_size(px(12.)).text_color(rgb(if primary { ACCENT } else { MUTED })).cursor_pointer().child(t)
+                div().id(id).h(px(28.)).px(px(10.)).flex().flex_none().items_center().rounded(px(4.)).border_1().border_color(rgb(if primary { ACCENT } else { LINE })).text_size(px(11.)).text_color(rgb(if primary { ACCENT } else { MUTED })).cursor_pointer().child(t)
             };
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().h(px(30.)).px(px(10.)).flex().items_center().rounded(px(4.)).bg(rgb(PANEL)).border_1().border_color(rgb(ACCENT)).text_size(px(13.)).child(Input::new(&self.pj.new).appearance(false)))
+                .child(div().flex_1().h(px(30.)).px(px(10.)).flex().items_center().rounded(px(4.)).bg(rgb(PANEL)).border_1().border_color(rgb(ACCENT)).text_size(px(12.)).child(Input::new(&self.pj.new).appearance(false)))
                 .child(b("pj-new-go", "create", true).on_click(cx.listener(|this, _, _, cx| {
                     let v = this.pj.new.read(cx).value().to_string();
                     this.create_project(&v);

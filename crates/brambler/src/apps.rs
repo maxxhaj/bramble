@@ -412,7 +412,7 @@ impl Brambler {
             .bg(alpha(PANEL, 0.9))
             .border_b_1()
             .border_color(rgb(LINE))
-            .child(div().text_size(px(12.)).text_color(rgb(FG)).child(l.source.replace("/home/herd", "~")))
+            .child(div().text_size(px(11.)).text_color(rgb(FG)).child(l.source.replace("/home/herd", "~")))
             .child(div().text_size(px(10.5)).text_color(rgb(if bad { RED } else { FAINT })).child(if bad { "bad pattern".to_string() } else { format!("{count} lines") }))
             .child(div().flex_1())
             .child(field(220., &l.input))

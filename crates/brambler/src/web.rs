@@ -317,9 +317,9 @@ impl Brambler {
         let now = crate::activity::now_s();
         let mut col = div().flex().flex_col().gap(px(4.)).max_w(px(900.));
         match &self.web.files {
-            None => col = col.child(div().py(px(20.)).text_size(px(15.)).text_color(rgb(MUTED)).child("Looking...")),
+            None => col = col.child(div().py(px(20.)).text_size(px(13.)).text_color(rgb(MUTED)).child("Looking...")),
             Some((_, items)) if items.is_empty() => {
-                col = col.child(div().py(px(20.)).text_size(px(15.)).text_color(rgb(MUTED)).child("Nothing new in the last 14 days. Pages, images, PDFs and notebooks your agents write to an out or artifacts folder show up here by themselves."))
+                col = col.child(div().py(px(20.)).text_size(px(13.)).text_color(rgb(MUTED)).child("Nothing new in the last 14 days. Pages, images, PDFs and notebooks your agents write to an out or artifacts folder show up here by themselves."))
             }
             Some((_, items)) => {
                 let mut projects: Vec<&str> = Vec::new();
@@ -329,7 +329,7 @@ impl Brambler {
                     }
                 }
                 for (pi, p) in projects.iter().enumerate() {
-                    col = col.child(div().mt(px(if pi == 0 { 0. } else { 14. })).mb(px(4.)).text_size(px(13.)).text_color(rgb(FAINT)).child(p.to_string()));
+                    col = col.child(div().mt(px(if pi == 0 { 0. } else { 14. })).mb(px(4.)).text_size(px(12.)).text_color(rgb(FAINT)).child(p.to_string()));
                     for (i, a) in items.iter().filter(|a| a.project == *p).take(8).enumerate() {
                         let rel = a.rel.clone();
                         let name = a.rel.rsplit('/').next().unwrap_or(&a.rel).to_string();
@@ -350,9 +350,9 @@ impl Brambler {
                                     cx.notify();
                                 }))
                                 .child(div().w(px(8.)).flex_none().child(div().size(px(6.)).rounded_full().bg(if new { rgb(ACCENT) } else { alpha(BG, 0.0).into() })))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).text_color(rgb(FG)).child(name))
-                                .child(div().flex_none().font_family(crate::view::MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(a.kind.clone()))
-                                .child(div().flex_none().w(px(70.)).font_family(crate::view::MONO).text_size(px(12.)).text_color(rgb(FAINT)).child(crate::activity::age(a.mtime, now))),
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).text_color(rgb(FG)).child(name))
+                                .child(div().flex_none().font_family(crate::view::MONO).text_size(px(11.)).text_color(rgb(MUTED)).child(a.kind.clone()))
+                                .child(div().flex_none().w(px(70.)).font_family(crate::view::MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(crate::activity::age(a.mtime, now))),
                         );
                     }
                 }

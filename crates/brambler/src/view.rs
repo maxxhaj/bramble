@@ -92,7 +92,7 @@ pub(crate) fn keycap(id: impl Into<ElementId>, label: String, key: Option<String
         .border_color(alpha(edge, if primary || danger { 0.9 } else { 1.0 }))
         .bg(alpha(if danger { RED } else { ACCENT }, if primary || danger { 0.14 } else { 0.0 }))
         .font_family(UI)
-        .text_size(px(12.))
+        .text_size(px(11.))
         .text_color(rgb(FG))
         .cursor_pointer()
         .hover(move |d| d.bg(alpha(if danger { RED } else { ACCENT }, 0.24)).border_color(rgb(if danger { RED } else { ACCENT })));
@@ -227,7 +227,7 @@ impl Brambler {
                     .border_1()
                     .border_color(alpha(if err { RED } else { ACCENT }, 0.6))
                     .font_family(UI)
-                    .text_size(px(12.))
+                    .text_size(px(11.))
                     .text_color(rgb(FG))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -344,7 +344,7 @@ impl Brambler {
                             .items_center()
                             .rounded(px(4.))
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_size(px(12.))
                             .text_color(rgb(MUTED))
                             .hover(|d| d.bg(rgb(PANEL_HI)).text_color(rgb(FG)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -354,8 +354,8 @@ impl Brambler {
                             }))
                             .child(if self.pj.rail_hidden { "▸" } else { "◂" }),
                     )
-                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FG)).child("bramble"))
-                    .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("/ {place}"))),
+                    .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(FG)).child("bramble"))
+                    .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("/ {place}"))),
             )
             .child(
                 div()

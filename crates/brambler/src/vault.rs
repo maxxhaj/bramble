@@ -210,7 +210,7 @@ impl Brambler {
         let small = |t: &str| div().text_size(px(11.)).text_color(rgb(FAINT)).child(t.to_string());
         let mut body = div().flex().flex_col().gap(px(14.));
         if self.server_ver < 36 {
-            body = body.child(div().text_size(px(15.)).text_color(rgb(MUTED)).child("The VM is too old for the vault. Update brambled on the VM first."));
+            body = body.child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("The VM is too old for the vault. Update brambled on the VM first."));
         } else if v.form {
             let on_save = cx.listener(|this, _, window, cx| {
                 let (m, k, val) = (this.vault.f_mod.read(cx).value().trim().to_string(), this.vault.f_key.read(cx).value().trim().to_string(), this.vault.f_val.read(cx).value().to_string());
@@ -223,7 +223,7 @@ impl Brambler {
                 }
                 cx.notify();
             });
-            let field = |s: &Entity<InputState>| div().h(px(42.)).px(px(14.)).flex().items_center().rounded(px(12.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(15.)).child(Input::new(s).appearance(false));
+            let field = |s: &Entity<InputState>| div().h(px(42.)).px(px(14.)).flex().items_center().rounded(px(12.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(13.)).child(Input::new(s).appearance(false));
             body = body
                 .child(small("MODULE"))
                 .child(field(&v.f_mod))
@@ -248,7 +248,7 @@ impl Brambler {
             let q = v.filter.read(cx).value().to_string();
             let groups = visible(&v.mods, &q);
             if groups.is_empty() {
-                body = body.child(div().text_size(px(15.)).text_color(rgb(FAINT)).child(if v.mods.is_empty() { "Nothing stored yet. Add a key." } else { "No names match." }));
+                body = body.child(div().text_size(px(13.)).text_color(rgb(FAINT)).child(if v.mods.is_empty() { "Nothing stored yet. Add a key." } else { "No names match." }));
             }
             for (g, rows) in groups {
                 body = body.child(small(&g.to_uppercase()));
@@ -268,8 +268,8 @@ impl Brambler {
                             .cursor_pointer()
                             .hover(|d| d.bg(rgb(PANEL)))
                             .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., FAINT))
-                            .child(div().flex_1().truncate().text_size(px(15.)).text_color(rgb(FG)).child(name.clone()))
-                            .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("{} key{}", m.keys.len(), if m.keys.len() == 1 { "" } else { "s" })))
+                            .child(div().flex_1().truncate().text_size(px(13.)).text_color(rgb(FG)).child(name.clone()))
+                            .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("{} key{}", m.keys.len(), if m.keys.len() == 1 { "" } else { "s" })))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.vault.unfolded.remove(&n) {
                                     this.vault.unfolded.insert(n.clone());
@@ -284,7 +284,7 @@ impl Brambler {
                             let asked = v.confirm.as_ref().map_or(false, |c| c.0 == module && c.1 == key);
                             let (m1, k1, m2, k2, m3, k3, m4, k4) = (module.clone(), key.clone(), module.clone(), key.clone(), module.clone(), key.clone(), module.clone(), key.clone());
                             let id = |s: &str| ElementId::Name(format!("{s}-{module}-{key}-{ki}").into());
-                            let btn = |s: &str, label: &str, danger: bool| div().id(id(s)).h(px(28.)).px(px(10.)).flex().items_center().rounded_full().border_1().border_color(rgb(if danger { RED } else { LINE })).text_size(px(12.5)).text_color(rgb(if danger { RED } else { MUTED })).cursor_pointer().hover(|d| d.bg(rgb(PANEL))).child(label.to_string());
+                            let btn = |s: &str, label: &str, danger: bool| div().id(id(s)).h(px(28.)).px(px(10.)).flex().items_center().rounded_full().border_1().border_color(rgb(if danger { RED } else { LINE })).text_size(px(11.5)).text_color(rgb(if danger { RED } else { MUTED })).cursor_pointer().hover(|d| d.bg(rgb(PANEL))).child(label.to_string());
                             card = card.child(
                                 div()
                                     .min_h(px(40.))
@@ -296,8 +296,8 @@ impl Brambler {
                                     .items_center()
                                     .gap_x(px(10.))
                                     .gap_y(px(4.))
-                                    .child(div().min_w(px(150.)).flex_1().truncate().font_family(MONO).text_size(px(12.5)).text_color(rgb(FG)).child(key.clone()))
-                                    .child(div().min_w(px(110.)).max_w(px(300.)).truncate().font_family(MONO).text_size(px(12.5)).text_color(rgb(if shown.is_some() { AMBER } else { FAINT })).child(shown.clone().unwrap_or_else(|| "••••••••".into())))
+                                    .child(div().min_w(px(150.)).flex_1().truncate().font_family(MONO).text_size(px(11.5)).text_color(rgb(FG)).child(key.clone()))
+                                    .child(div().min_w(px(110.)).max_w(px(300.)).truncate().font_family(MONO).text_size(px(11.5)).text_color(rgb(if shown.is_some() { AMBER } else { FAINT })).child(shown.clone().unwrap_or_else(|| "••••••••".into())))
                                     .child(
                                         div()
                                             .flex()
@@ -343,7 +343,7 @@ impl Brambler {
             .child(div().text_size(px(30.)).text_color(rgb(FG)).child("Vault"))
             .child(div().flex_1())
             .children((self.server_ver >= 36 && !v.form).then(|| {
-                div().w(px(200.)).min_w(px(160.)).h(px(36.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(14.)).child(Input::new(&v.filter).appearance(false))
+                div().w(px(200.)).min_w(px(160.)).h(px(36.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(12.5)).child(Input::new(&v.filter).appearance(false))
             }))
             .children((self.server_ver >= 36 && !v.form).then(|| keycap("vt-add", "add".into(), None, true, false).on_click(cx.listener(|this, _, _, cx| {
                 this.vault.form = true;
@@ -380,8 +380,8 @@ impl Brambler {
                         .border_1()
                         .border_color(rgb(LINE))
                         .child(head)
-                        .children(v.note.as_ref().map(|(t, bad)| div().text_size(px(14.)).text_color(rgb(if *bad { RED } else { AMBER })).child(t.clone())))
-                        .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("Values stay on the VM. Reveal hides itself after 20 seconds; a copy is wiped from the clipboard after 30."))
+                        .children(v.note.as_ref().map(|(t, bad)| div().text_size(px(12.5)).text_color(rgb(if *bad { RED } else { AMBER })).child(t.clone())))
+                        .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child("Values stay on the VM. Reveal hides itself after 20 seconds; a copy is wiped from the clipboard after 30."))
                         .child(div().id("vault-list").flex_1().min_h_0().overflow_y_scroll().child(body)),
                 )
                 .into_any_element(),

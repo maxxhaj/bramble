@@ -186,7 +186,7 @@ impl Brambler {
                 .border_2()
                 .border_color(rgb(if hovered.is_some() { ACCENT } else { BRONZE }))
                 .child(div().text_size(px(9.5)).text_color(rgb(BRONZE)).child(title.to_uppercase()))
-                .child(div().px(px(8.)).text_size(px(13.)).text_color(rgb(if hovered.is_some() { ACCENT } else { MUTED })).child(hovered.unwrap_or("choose")))
+                .child(div().px(px(8.)).text_size(px(12.)).text_color(rgb(if hovered.is_some() { ACCENT } else { MUTED })).child(hovered.unwrap_or("choose")))
                 .with_animation(fx::id("rad-core", gen), fx::ms(380, fx::out_back), move |el, e| {
                     let s = e.max(0.05);
                     el.left(px(at.0 - core * s / 2.0)).top(px(at.1 - core * s / 2.0)).size(px(core * s)).opacity(e.clamp(0.0, 1.0))
@@ -254,7 +254,7 @@ impl Brambler {
                 .bg(if on { alpha(ACCENT, 0.14) } else { alpha(BG, 0.0) })
                 .hover(|d| d.bg(if on { alpha(ACCENT, 0.18) } else { alpha(PANEL, 1.0) }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .text_size(px(15.))
+                .text_size(px(13.))
                 .text_color(rgb(if on { FG } else { MUTED }))
                 .child(name)
         };
@@ -275,9 +275,9 @@ impl Brambler {
             .cursor_pointer()
             .hover(|d| d.border_color(rgb(ACCENT)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .text_size(px(12.))
+            .text_size(px(11.))
             .text_color(rgb(MUTED))
-            .child(div().font_family(crate::view::MONO).text_size(px(12.)).child("⌘K"))
+            .child(div().font_family(crate::view::MONO).text_size(px(11.)).child("⌘K"))
             .child("search")
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_palette();

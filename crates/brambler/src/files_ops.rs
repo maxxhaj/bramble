@@ -64,7 +64,7 @@ fn small(id: String, label: String, on: bool, danger: bool) -> Stateful<Div> {
         .rounded(px(4.))
         .border_1()
         .border_color(rgb(if danger { RED } else if on { ACCENT } else { LINE }))
-        .text_size(px(12.))
+        .text_size(px(11.))
         .text_color(rgb(if danger { RED } else if on { ACCENT } else { MUTED }))
         .cursor_pointer()
         .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
@@ -193,7 +193,7 @@ impl Brambler {
 
     /// browse | recent: the two faces of Files (recent is what agents wrote lately, opened in a page viewer).
     pub(crate) fn files_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let tab = |id: &'static str, label: &'static str, on: bool| div().id(id).px(px(2.)).text_size(px(13.)).text_color(rgb(if on { FG } else { FAINT })).border_b_1().border_color(rgb(if on { ACCENT } else { BG })).cursor_pointer().hover(|d| d.text_color(rgb(FG))).child(label);
+        let tab = |id: &'static str, label: &'static str, on: bool| div().id(id).px(px(2.)).text_size(px(12.)).text_color(rgb(if on { FG } else { FAINT })).border_b_1().border_color(rgb(if on { ACCENT } else { BG })).cursor_pointer().hover(|d| d.text_color(rgb(FG))).child(label);
         div()
             .flex()
             .items_center()
@@ -256,7 +256,7 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(div().flex_1().h(px(26.)).px(px(8.)).flex().items_center().rounded(px(4.)).bg(rgb(BG)).border_1().border_color(rgb(ACCENT)).text_size(px(12.)).child(Input::new(&self.fs.name).appearance(false)))
+                    .child(div().flex_1().h(px(26.)).px(px(8.)).flex().items_center().rounded(px(4.)).bg(rgb(BG)).border_1().border_color(rgb(ACCENT)).text_size(px(11.)).child(Input::new(&self.fs.name).appearance(false)))
                     .child(small("fs-ok".into(), "ok".into(), true, false).on_click(cx.listener(|this, _, _, cx| {
                         this.fs_commit(cx);
                         cx.notify();
@@ -272,7 +272,7 @@ impl Brambler {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().flex_1().h(px(26.)).px(px(8.)).flex().items_center().rounded(px(4.)).bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_size(px(12.)).child(Input::new(&self.fs.q).appearance(false)))
+                .child(div().flex_1().h(px(26.)).px(px(8.)).flex().items_center().rounded(px(4.)).bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_size(px(11.)).child(Input::new(&self.fs.q).appearance(false)))
                 .child(small("fs-in".into(), "in files".into(), self.fs.content, false).on_click(cx.listener(|this, _, _, cx| {
                     this.fs.content = !this.fs.content;
                     this.fs_search(cx);
@@ -286,7 +286,7 @@ impl Brambler {
         let root = self.sys.root.clone().unwrap_or_default();
         let mut col = div().flex().flex_col();
         if self.fs.hits.is_empty() {
-            return col.child(div().px(px(12.)).py(px(10.)).text_size(px(12.)).text_color(rgb(FAINT)).child(if self.fs.q_len() < 2 { "type two letters" } else { "no matches" }));
+            return col.child(div().px(px(12.)).py(px(10.)).text_size(px(11.)).text_color(rgb(FAINT)).child(if self.fs.q_len() < 2 { "type two letters" } else { "no matches" }));
         }
         for (i, h) in self.fs.hits.iter().enumerate() {
             let abs = format!("{root}/{}", h.path);
@@ -307,7 +307,7 @@ impl Brambler {
                         this.send(ClientMsg::ReadFile { path: abs.clone(), max: 2 << 20 });
                         cx.notify();
                     }))
-                    .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(match line {
+                    .child(div().truncate().text_size(px(12.)).text_color(rgb(FG)).child(match line {
                         Some(l) => format!("{}:{l}", h.path),
                         None => h.path.clone(),
                     }))

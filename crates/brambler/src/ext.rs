@@ -345,12 +345,12 @@ impl Brambler {
                         .flex()
                         .items_baseline()
                         .gap(px(10.))
-                        .child(div().text_size(px(18.)).text_color(rgb(FG)).child(e.name.clone()))
+                        .child(div().text_size(px(15.)).text_color(rgb(FG)).child(e.name.clone()))
                         .child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(FAINT)).child(format!("v{}", e.version)))
                         .child(div().flex_1())
-                        .child(div().text_size(px(12.)).text_color(rgb(if e.error.is_some() { RED } else { GREEN })).child(if e.error.is_some() { "broken".to_string() } else { format!("{} moves", e.items.len()) })),
+                        .child(div().text_size(px(11.)).text_color(rgb(if e.error.is_some() { RED } else { GREEN })).child(if e.error.is_some() { "broken".to_string() } else { format!("{} moves", e.items.len()) })),
                 )
-                .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child(e.about.clone()));
+                .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(e.about.clone()));
             if let Some(err) = &e.error {
                 card = card.child(div().font_family(MONO).text_size(px(11.)).text_color(rgb(RED)).child(err.clone()));
             }
@@ -363,14 +363,14 @@ impl Brambler {
                         .h(px(24.))
                         .child(div().w(px(58.)).text_size(px(11.)).text_color(rgb(ACCENT)).child(it.kind()))
                         .child(div().font_family(MONO).w(px(90.)).text_size(px(11.)).text_color(rgb(FAINT)).child(format!(";{}", it.trigger)))
-                        .child(div().flex_none().text_size(px(13.)).text_color(rgb(FG)).child(it.title.clone()))
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FAINT)).child(it.about.clone())),
+                        .child(div().flex_none().text_size(px(12.)).text_color(rgb(FG)).child(it.title.clone()))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(rgb(FAINT)).child(it.about.clone())),
                 );
             }
             list = list.child(card);
         }
         if self.exts.is_empty() {
-            list = list.child(div().text_size(px(14.)).text_color(rgb(MUTED)).child("Nothing installed. Make your own, or paste a git URL."));
+            list = list.child(div().text_size(px(12.5)).text_color(rgb(MUTED)).child("Nothing installed. Make your own, or paste a git URL."));
         }
         Some(
             div()
@@ -400,7 +400,7 @@ impl Brambler {
                         .border_color(rgb(LINE))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_size(px(30.)).text_color(rgb(FG)).child("Your library"))
-                        .child(div().text_size(px(13.)).line_height(px(19.)).text_color(rgb(MUTED)).child("Recipes, commands and tells that live in your own folder. They appear in cmd+K, and `;trigger something` runs one from anywhere. They only describe moves; nothing runs until you choose it."))
+                        .child(div().text_size(px(12.)).line_height(px(19.)).text_color(rgb(MUTED)).child("Recipes, commands and tells that live in your own folder. They appear in cmd+K, and `;trigger something` runs one from anywhere. They only describe moves; nothing runs until you choose it."))
                         .child(list)
                         .child(
                             div()

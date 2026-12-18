@@ -125,7 +125,7 @@ impl Brambler {
                 .items_center()
                 .rounded_full()
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(px(12.))
                 .bg(alpha(ACCENT, if on { 0.2 } else { 0.0 }))
                 .text_color(rgb(if on { FG } else { MUTED }))
                 .child(label)
@@ -162,7 +162,7 @@ impl Brambler {
                 .items_center()
                 .rounded_full()
                 .cursor_pointer()
-                .text_size(px(14.))
+                .text_size(px(12.5))
                 .bg(alpha(ACCENT, if on { 0.16 } else { 0.0 }))
                 .text_color(rgb(if on { FG } else { MUTED }))
                 .hover(|d| d.bg(alpha(ACCENT, 0.12)))
@@ -200,7 +200,7 @@ impl Brambler {
                 .border_1()
                 .border_color(alpha(if on { ACCENT } else { LINE }, 1.0))
                 .bg(alpha(ACCENT, if on { 0.14 } else { 0.0 }))
-                .text_size(px(13.))
+                .text_size(px(12.))
                 .text_color(rgb(if on { FG } else { MUTED }))
                 .cursor_pointer()
                 .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
@@ -253,7 +253,7 @@ impl Brambler {
             .border_1()
             .border_color(rgb(LINE))
             .font_family(UI)
-            .child(div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(MUTED)).child("Faster than typing: tap a move, set a rule once, or hand the work to another agent."))
+            .child(div().text_size(px(12.)).line_height(px(18.)).text_color(rgb(MUTED)).child("Faster than typing: tap a move, set a rule once, or hand the work to another agent."))
             .child(label("MOVES, ONE TAP (YOUR LIBRARY)"))
             .child(moves)
             .child(label("RAILS: SET ONCE, THE AGENT KEEPS THEM"))
@@ -299,7 +299,7 @@ impl Brambler {
                     .rounded_full()
                     .border_1()
                     .border_color(rgb(LINE))
-                    .text_size(px(12.))
+                    .text_size(px(11.))
                     .text_color(rgb(MUTED))
                     .cursor_pointer()
                     .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
@@ -329,7 +329,7 @@ impl Brambler {
                     .gap(px(2.))
                     .min_w_0()
                     .child(div().truncate().text_size(px(32.)).line_height(px(38.)).text_color(rgb(FG)).child(crate::side::pretty(t)))
-                    .child(div().truncate().text_size(px(13.)).text_color(rgb(MUTED)).child(format!("{short}  ·  {kind}  ·  {} turn{}{}", cps.len(), if cps.len() == 1 { "" } else { "s" }, self.kn.heard.get(name).map_or(String::new(), |t| format!("  ·  heard you at {}", hhmm(*t as i64)))))),
+                    .child(div().truncate().text_size(px(12.)).text_color(rgb(MUTED)).child(format!("{short}  ·  {kind}  ·  {} turn{}{}", cps.len(), if cps.len() == 1 { "" } else { "s" }, self.kn.heard.get(name).map_or(String::new(), |t| format!("  ·  heard you at {}", hhmm(*t as i64)))))),
             )
             .child(
                 div()
@@ -338,7 +338,7 @@ impl Brambler {
                     .gap(px(14.))
                     .child(nudges)
                     .child(self.mode_toggle(cx))
-                    .child(div().flex().items_center().gap(px(7.)).text_size(px(13.)).text_color(rgb(dot)).child(div().size(px(8.)).rounded_full().bg(rgb(dot))).child(state)),
+                    .child(div().flex().items_center().gap(px(7.)).text_size(px(12.)).text_color(rgb(dot)).child(div().size(px(8.)).rounded_full().bg(rgb(dot))).child(state)),
             )
             .into_any_element();
 
@@ -385,7 +385,7 @@ impl Brambler {
                                 .rounded(px(10.))
                                 .bg(rgb(0xddd4c4))
                                 .font_family(MONO)
-                                .text_size(px(12.))
+                                .text_size(px(11.))
                                 .line_height(px(19.))
                                 .child(if c.files == 0 { "no tracked files changed before this".to_string() } else { format!("{} tracked file{} had changed since the turn before", c.files, if c.files == 1 { "" } else { "s" }) }),
                         )
@@ -405,7 +405,7 @@ impl Brambler {
                                         .rounded(px(12.))
                                         .bg(rgb(INK))
                                         .text_color(rgb(PAPER))
-                                        .text_size(px(14.))
+                                        .text_size(px(12.5))
                                         .cursor_pointer()
                                         .child(if hot { "Click again to rewind" } else { "Rewind to here" })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -427,7 +427,7 @@ impl Brambler {
                                         .rounded(px(12.))
                                         .border_1()
                                         .border_color(rgb(INK))
-                                        .text_size(px(14.))
+                                        .text_size(px(12.5))
                                         .cursor_pointer()
                                         .hover(|d| d.bg(rgb(0xddd4c4)))
                                         .child("Branch from here")
@@ -438,7 +438,7 @@ impl Brambler {
                                         })),
                                 ),
                         )
-                        .child(div().text_size(px(12.)).line_height(px(17.)).text_color(rgb(0x5b5448)).child(if chat { "Rewind restores the files and the conversation to before this turn. Branch keeps your work as-is and starts a git branch at this moment." } else { "Rewind restores the files to before this turn (the conversation cannot be rewound here)." }));
+                        .child(div().text_size(px(11.)).line_height(px(17.)).text_color(rgb(0x5b5448)).child(if chat { "Rewind restores the files and the conversation to before this turn. Branch keeps your work as-is and starts a git branch at this moment." } else { "Rewind restores the files to before this turn (the conversation cannot be rewound here)." }));
                 }
                 None => {
                     card = card.child(div().text_size(px(11.)).text_color(rgb(0x5b5448)).child("NO MOMENTS YET")).child(div().text_size(px(22.)).line_height(px(28.)).child("Every prompt you send leaves a checkpoint. They line up on the scrubber below."));

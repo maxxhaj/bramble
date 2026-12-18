@@ -14,6 +14,8 @@ const PAPER: u32 = 0x161b22;
 
 #[derive(Default)]
 pub struct Knife {
+    /// The one ask opened to read in full; the others are a single line.
+    pub open_card: Option<u64>,
     pub cards: Vec<AskCard>,
     /// Plan cards being edited: id -> (mark, text); mark is ' ' to do, 'x' done, '-' struck.
     pub plans: HashMap<u64, Vec<(char, String)>>,
@@ -72,7 +74,12 @@ impl Brambler {
                     k.cards.push(c);
                 }
             }
-            ServerMsg::CardAnswered { id, .. } => k.cards.retain(|c| c.id != id),
+            ServerMsg::CardAnswered { id, .. } => {
+                k.cards.retain(|c| c.id != id);
+                if k.open_card == Some(id) {
+                    k.open_card = None;
+                }
+            }
             ServerMsg::Schedules(v) => k.scheds = v,
             ServerMsg::Digest(d) => k.digest = Some(d),
             ServerMsg::ScheduleDone(_) => k.digest_t = None,
@@ -153,7 +160,7 @@ impl Brambler {
             .border_1()
             .border_color(rgb(if hot { INK } else { 0x2d333b }))
             .bg(alpha(INK, if hot { 1.0 } else { 0.0 }))
-            .text_size(px(13.))
+            .text_size(px(12.))
             .text_color(rgb(if hot { PAPER } else { INK }))
             .cursor_pointer()
             .hover(|d| d.opacity(0.82))
@@ -184,7 +191,7 @@ impl Brambler {
                     .border_1()
                     .border_color(rgb(if yes { GREEN } else { RED }))
                     .bg(alpha(if yes { GREEN } else { RED }, if yes { 1.0 } else { 0.0 }))
-                    .text_size(px(15.))
+                    .text_size(px(13.))
                     .text_color(rgb(if yes { BG } else { RED }))
                     .cursor_pointer()
                     .hover(|d| d.opacity(0.85))
@@ -207,7 +214,7 @@ impl Brambler {
             .bg(rgb(PANEL))
             .font_family(UI)
             .child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0xd29922)).child(format!("{} · needs your ok", c.from)).child(div().text_color(rgb(FAINT)).child(ago(c.at))))
-            .child(div().text_size(px(15.)).line_height(px(21.)).text_color(rgb(FG)).child(text))
+            .child(div().text_size(px(13.)).line_height(px(21.)).text_color(rgb(FG)).child(text))
             .child(row)
     }
 
@@ -222,8 +229,37 @@ impl Brambler {
         for c in &allow {
             col = col.child(self.allow_card(c, cx));
         }
-        for c in rest.into_iter().take(4) {
+        for c in rest.into_iter().take(6) {
             let id = c.id;
+            if self.kn.open_card != Some(id) {
+                let text = match &c.body {
+                    CardBody::Question { text, .. } | CardBody::Plan { text, .. } => text.clone(),
+                    CardBody::Diff { note, files, .. } => if note.is_empty() { format!("{} files changed", files.len()) } else { note.clone() },
+                };
+                col = col.child(
+                    div()
+                        .id(ElementId::Name(format!("kc-o{id}").into()))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .h(px(28.))
+                        .px(px(4.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(rgb(PANEL)))
+                        .text_size(px(12.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.kn.open_card = Some(id);
+                            cx.notify();
+                        }))
+                        .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(RED)))
+                        .child(div().flex_none().text_color(rgb(MUTED)).child(c.from.clone()))
+                        .child(div().flex_1().min_w_0().truncate().text_color(rgb(FG)).child(text.replace('\n', " ")))
+                        .child(div().flex_none().text_color(rgb(FAINT)).child(ago(c.at)))
+                        .child(div().flex_none().text_color(rgb(ACCENT)).child("answer")),
+                );
+                continue;
+            }
             let mut card = div().flex().flex_col().gap(px(10.)).p(px(14.)).rounded(px(8.)).bg(rgb(PAPER)).text_color(rgb(INK)).font_family(UI);
             card = card.child(div().flex().justify_between().text_size(px(11.)).text_color(rgb(0x8b949e)).child(format!("{} ASKS", c.from.to_uppercase())).child(ago(c.at)));
             let mut row = div().flex().flex_wrap().gap(px(8.));
@@ -234,7 +270,7 @@ impl Brambler {
             }));
             match &c.body {
                 CardBody::Question { text, options, free } => {
-                    card = card.child(div().text_size(px(15.)).line_height(px(21.)).child(text.clone()));
+                    card = card.child(div().text_size(px(13.)).line_height(px(21.)).child(text.clone()));
                     for (k, o) in options.iter().enumerate() {
                         let o = o.clone();
                         row = row.child(Self::paper_btn(format!("kc-{id}-{k}"), o.clone(), k == 0).on_click(cx.listener(move |this, _, _, cx| {
@@ -244,7 +280,7 @@ impl Brambler {
                         })));
                     }
                     if *free {
-                        card = card.child(div().h(px(38.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(rgb(0x0d1117)).text_size(px(14.)).child(gpui_kit::component::input::Input::new(&self.act.reply).appearance(false)));
+                        card = card.child(div().h(px(38.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(rgb(0x0d1117)).text_size(px(12.5)).child(gpui_kit::component::input::Input::new(&self.act.reply).appearance(false)));
                         row = row.child(Self::paper_btn(format!("kc-s{id}"), "send".into(), true).on_click(cx.listener(move |this, _, window, cx| {
                             let answer = this.act.reply.read(cx).value().trim().to_string();
                             if !answer.is_empty() {
@@ -257,8 +293,8 @@ impl Brambler {
                     }
                 }
                 CardBody::Diff { note, files, options, .. } => {
-                    card = card.child(div().text_size(px(15.)).line_height(px(21.)).child(if note.is_empty() { format!("{} file{} changed", files.len(), if files.len() == 1 { "" } else { "s" }) } else { note.clone() }));
-                    let mut list = div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(10.)).bg(rgb(0x0d1117)).font_family(crate::view::MONO).text_size(px(12.5));
+                    card = card.child(div().text_size(px(13.)).line_height(px(21.)).child(if note.is_empty() { format!("{} file{} changed", files.len(), if files.len() == 1 { "" } else { "s" }) } else { note.clone() }));
+                    let mut list = div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(10.)).bg(rgb(0x0d1117)).font_family(crate::view::MONO).text_size(px(11.5));
                     for f in files.iter().take(8) {
                         list = list.child(div().flex().justify_between().child(div().truncate().child(f.path.clone())).child(div().flex_none().child(format!("+{} -{}", f.added, f.removed))));
                     }
@@ -273,7 +309,7 @@ impl Brambler {
                     }
                 }
                 CardBody::Plan { text, .. } => {
-                    card = card.child(div().text_size(px(15.)).line_height(px(21.)).child(text.clone()));
+                    card = card.child(div().text_size(px(13.)).line_height(px(21.)).child(text.clone()));
                     let items = self.kn.plans.get(&id).cloned().unwrap_or_default();
                     let n = items.len();
                     let mut list = div().flex().flex_col().gap(px(6.));
@@ -296,7 +332,7 @@ impl Brambler {
                                         .border_color(rgb(if *mark == 'x' { INK } else { 0x2d333b }))
                                         .bg(alpha(INK, if *mark == 'x' { 1.0 } else { 0.0 }))
                                         .text_color(rgb(PAPER))
-                                        .text_size(px(13.))
+                                        .text_size(px(12.))
                                         .cursor_pointer()
                                         .child(match mark {
                                             'x' => "✓",
@@ -314,9 +350,9 @@ impl Brambler {
                                             cx.notify();
                                         })),
                                 )
-                                .child(div().flex_1().min_w_0().text_size(px(15.)).line_height(px(21.)).opacity(if struck { 0.45 } else { 1.0 }).child(t.clone()))
+                                .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(21.)).opacity(if struck { 0.45 } else { 1.0 }).child(t.clone()))
                                 .children((i > 0).then(|| {
-                                    div().id(ElementId::Name(format!("kp-u{id}-{i}").into())).px(px(6.)).cursor_pointer().text_size(px(15.)).child("↑").on_click(cx.listener(move |this, _, _, cx| {
+                                    div().id(ElementId::Name(format!("kp-u{id}-{i}").into())).px(px(6.)).cursor_pointer().text_size(px(13.)).child("↑").on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(v) = this.kn.plans.get_mut(&id) {
                                             v.swap(i, i - 1);
                                         }
@@ -324,7 +360,7 @@ impl Brambler {
                                     }))
                                 }))
                                 .children((i + 1 < n).then(|| {
-                                    div().id(ElementId::Name(format!("kp-d{id}-{i}").into())).px(px(6.)).cursor_pointer().text_size(px(15.)).child("↓").on_click(cx.listener(move |this, _, _, cx| {
+                                    div().id(ElementId::Name(format!("kp-d{id}-{i}").into())).px(px(6.)).cursor_pointer().text_size(px(13.)).child("↓").on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(v) = this.kn.plans.get_mut(&id) {
                                             v.swap(i, i + 1);
                                         }
@@ -333,7 +369,7 @@ impl Brambler {
                                 })),
                         );
                     }
-                    card = card.child(list).child(div().text_size(px(12.)).text_color(rgb(0x8b949e)).child("tap a box: done, struck, to do. Arrows reorder. The agent gets your version."));
+                    card = card.child(list).child(div().text_size(px(11.)).text_color(rgb(0x8b949e)).child("tap a box: done, struck, to do. Arrows reorder. The agent gets your version."));
                     row = row.child(Self::paper_btn(format!("kc-s{id}"), "send my version".into(), true).on_click(cx.listener(move |this, _, _, cx| {
                         let answer = plan_answer(&this.kn.plans.get(&id).cloned().unwrap_or_default());
                         this.send(ClientMsg::CardAnswer { id, answer });
@@ -342,7 +378,11 @@ impl Brambler {
                     })));
                 }
             }
-            col = col.child(card.child(row.child(dismiss)));
+            let hide = Self::paper_btn(format!("kc-h{id}"), "hide".into(), false).on_click(cx.listener(|this, _, _, cx| {
+                this.kn.open_card = None;
+                cx.notify();
+            }));
+            col = col.child(card.child(row.child(hide).child(dismiss)));
         }
         Some(col.into_any_element())
     }
@@ -365,9 +405,9 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().flex_none().font_family(crate::view::MONO).text_size(px(13.)).text_color(rgb(MUTED)).child(crate::den::clock(s.at as i64)))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).text_color(rgb(FG)).child(what))
-                    .child(div().id(ElementId::Name(format!("sc-x{id}").into())).cursor_pointer().text_size(px(12.)).text_color(rgb(FAINT)).hover(|d| d.text_color(rgb(FG))).child("cancel").on_click(cx.listener(move |this, _, _, cx| {
+                    .child(div().flex_none().font_family(crate::view::MONO).text_size(px(12.)).text_color(rgb(MUTED)).child(crate::den::clock(s.at as i64)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(FG)).child(what))
+                    .child(div().id(ElementId::Name(format!("sc-x{id}").into())).cursor_pointer().text_size(px(11.)).text_color(rgb(FAINT)).hover(|d| d.text_color(rgb(FG))).child("cancel").on_click(cx.listener(move |this, _, _, cx| {
                         this.send(ClientMsg::Unschedule { id });
                         this.kn.scheds.retain(|s| s.id != id);
                         cx.notify();
@@ -397,9 +437,9 @@ impl Brambler {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(PANEL)))
                     .child(icon("file", 16., MUTED))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).text_color(rgb(FG)).child(f.name.clone()))
-                    .child(div().flex_none().text_size(px(12.)).text_color(rgb(FAINT)).child(format!("{}  ·  {}", size(f.size), ago(f.mtime))))
-                    .child(div().flex_none().text_size(px(12.)).text_color(rgb(ACCENT)).child("bring to Downloads"))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(FG)).child(f.name.clone()))
+                    .child(div().flex_none().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("{}  ·  {}", size(f.size), ago(f.mtime))))
+                    .child(div().flex_none().text_size(px(11.)).text_color(rgb(ACCENT)).child("bring to Downloads"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.download(remote.clone());
                         this.say(false, "bringing it down...".into());
@@ -408,7 +448,7 @@ impl Brambler {
             );
         }
         if self.kn.beam.is_empty() {
-            list = list.child(div().p(px(14.)).text_size(px(15.)).text_color(rgb(FAINT)).child("Nothing in the beam folder yet."));
+            list = list.child(div().p(px(14.)).text_size(px(13.)).text_color(rgb(FAINT)).child("Nothing in the beam folder yet."));
         }
         Some(
             div()
@@ -442,9 +482,9 @@ impl Brambler {
                             cx.notify();
                         }))
                         .child(div().text_size(px(30.)).text_color(rgb(FG)).child("Beam"))
-                        .child(div().text_size(px(14.)).line_height(px(20.)).text_color(rgb(MUTED)).child("Drop files here to send them to the VM. Your phone and the agents use the same folder (~/beam). Anything new that lands there shows up on every screen."))
+                        .child(div().text_size(px(12.5)).line_height(px(20.)).text_color(rgb(MUTED)).child("Drop files here to send them to the VM. Your phone and the agents use the same folder (~/beam). Anything new that lands there shows up on every screen."))
                         .child(div().id("beam-list").flex_1().min_h_0().overflow_y_scroll().child(list))
-                        .child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("esc closes")),
+                        .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("esc closes")),
                 )
                 .into_any_element(),
         )

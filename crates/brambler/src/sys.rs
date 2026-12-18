@@ -449,7 +449,7 @@ impl Brambler {
                     .cursor_pointer()
                     .bg(alpha(ACCENT, if on { 0.16 } else { 0.0 }))
                     .hover(|d| d.bg(alpha(ACCENT, 0.1)))
-                    .text_size(px(13.))
+                    .text_size(px(12.))
                     .text_color(rgb(if on { FG } else { MUTED }))
                     .child(name)
                     .child(
@@ -687,7 +687,7 @@ impl Brambler {
             .border_b_1()
             .border_color(rgb(LINE))
             .font_family(UI)
-            .text_size(px(12.5))
+            .text_size(px(11.5))
             .child(left)
             .child(div().text_color(rgb(FAINT)).text_size(px(11.5)).child(keys.to_string()))
     }
@@ -794,7 +794,7 @@ impl Brambler {
             .flex()
             .flex_col()
             .font_family(UI)
-            .text_size(px(14.))
+            .text_size(px(12.5))
             .child(self.toolbar(
                 div()
                     .flex()
@@ -870,7 +870,7 @@ impl Brambler {
             .flex()
             .flex_col()
             .font_family(UI)
-            .text_size(px(14.))
+            .text_size(px(12.5))
             .child(self.toolbar(
                 div()
                     .flex()
@@ -933,7 +933,7 @@ impl Brambler {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(13.)).text_color(rgb(FG)).child(self.repos.iter().find(|r| r.path == root).map_or(crate::tools::short_path(&root), |r| format!("{}  ·  {}", r.name, r.branch))))
+                    .child(div().text_size(px(12.)).text_color(rgb(FG)).child(self.repos.iter().find(|r| r.path == root).map_or(crate::tools::short_path(&root), |r| format!("{}  ·  {}", r.name, r.branch))))
                     .child(keycap("env-term", "terminal".into(), None, false, false).on_click(cx.listener(move |this, _, _, cx| {
                         this.shell_in(r0.clone(), None);
                         cx.notify();
@@ -1081,12 +1081,12 @@ impl Brambler {
                         })),
                 );
                 if let Some(ed) = ed {
-                    right = right.child(div().flex_1().min_h_0().p(px(8.)).font_family(MONO).text_size(px(12.5)).child(Editor::new(ed).h_full()));
+                    right = right.child(div().flex_1().min_h_0().p(px(8.)).font_family(MONO).text_size(px(11.5)).child(Editor::new(ed).h_full()));
                 } else if f.binary {
                     right = right.child(div().px(px(20.)).py(px(14.)).text_color(rgb(FAINT)).child(format!("binary file, {}", size(f.size))));
                 } else {
                     let mark = self.sys.goto.as_ref().filter(|(p, _)| *p == f.path).map(|(_, l)| *l as usize);
-                    let mut body = div().id("viewer").flex_1().min_h_0().overflow_scroll().track_scroll(&self.sys.view_scroll).flex().flex_col().py(px(8.)).font_family(MONO).text_size(px(12.));
+                    let mut body = div().id("viewer").flex_1().min_h_0().overflow_scroll().track_scroll(&self.sys.view_scroll).flex().flex_col().py(px(8.)).font_family(MONO).text_size(px(11.));
                     for (n, l) in f.text.lines().enumerate().take(5000) {
                         body = body.child(
                             div()
@@ -1121,7 +1121,7 @@ impl Brambler {
             .flex()
             .flex_col()
             .font_family(UI)
-            .text_size(px(14.))
+            .text_size(px(12.5))
             .child(self.toolbar(div().flex().items_center().gap(px(18.)).child(self.files_tabs(cx)).child(div().text_color(rgb(FAINT)).child(crumbs)), ""))
             .child(
                 div()
@@ -1148,7 +1148,7 @@ impl Brambler {
                 .border_t_1()
                 .border_color(if c.danger { hs(RED) } else { hs(ACCENT) })
                 .font_family(UI)
-                .text_size(px(14.))
+                .text_size(px(12.5))
                 .child(div().text_color(rgb(FG)).child(c.text.clone()))
                 .child(div().text_color(rgb(MUTED)).child(if forced { "shift+Y do it   any other key cancels" } else { "y / enter confirm   any other key cancels" })),
         )

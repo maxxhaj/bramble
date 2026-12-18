@@ -95,7 +95,7 @@ impl Brambler {
         let frac = (b.steps as f32 / TOTAL_STEPS as f32).min(1.0);
         let fade = b.done_at.map_or(1.0, |d| (1.0 - d.elapsed().as_secs_f32() / 0.45).clamp(0.0, 1.0));
         let blink = (t * 2.2) as u32 % 2 == 0;
-        let mut log = div().flex().flex_col().gap(px(3.)).font_family(MONO).text_size(px(12.5));
+        let mut log = div().flex().flex_col().gap(px(3.)).font_family(MONO).text_size(px(11.5));
         let n = b.lines.len();
         for (i, (at, text, st)) in b.lines.iter().enumerate().skip(n.saturating_sub(9)) {
             let (tag, c) = match st {

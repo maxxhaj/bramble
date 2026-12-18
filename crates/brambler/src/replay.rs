@@ -222,7 +222,7 @@ impl Brambler {
             })));
         }
         if r.recs.is_empty() {
-            list = list.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("no recordings yet (needs server v29)"));
+            list = list.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("no recordings yet (needs server v29)"));
         }
         body = body.child(list);
         if let Some(n) = &r.note {
@@ -330,7 +330,7 @@ impl Brambler {
                         .border_1()
                         .border_color(rgb(LINE))
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(div().text_size(px(15.)).text_color(rgb(FG)).child("Replay"))
+                        .child(div().text_size(px(13.)).text_color(rgb(FG)).child("Replay"))
                         .child(div().id("replay-body").overflow_y_scroll().flex_1().child(body))
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
                 ),

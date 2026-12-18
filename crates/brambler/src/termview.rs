@@ -614,7 +614,7 @@ impl Brambler {
 
     fn pane_body(&self, id: SessionId, focused: bool) -> AnyElement {
         let Some(screen) = self.screens.get(&id) else {
-            return div().px(px(PADX)).py(px(8.)).text_size(px(12.)).text_color(rgb(FAINT)).child(if self.conn == Conn::Online { "attaching..." } else { "waiting for the VM..." }).into_any_element();
+            return div().px(px(PADX)).py(px(8.)).text_size(px(11.)).text_color(rgb(FAINT)).child(if self.conn == Conn::Online { "attaching..." } else { "waiting for the VM..." }).into_any_element();
         };
         let painter = self.painter();
         let sel = if focused { self.sel } else { None };
@@ -699,7 +699,7 @@ impl Brambler {
                         this.open_tmux(&name);
                         cx.notify();
                     }))
-                    .child(div().truncate().text_size(px(12.5)).text_color(rgb(FG)).child(crate::side::pretty(t)))
+                    .child(div().truncate().text_size(px(11.5)).text_color(rgb(FG)).child(crate::side::pretty(t)))
                     .child(div().flex().items_center().gap(px(6.)).text_size(px(10.5)).text_color(rgb(c)).child(div().size(px(6.)).rounded_full().bg(rgb(c))).child(st))
                     .child(div().truncate().text_size(px(10.)).text_color(rgb(FAINT)).child(t.cwd.replace("/home/herd", "~"))),
             );
@@ -711,7 +711,7 @@ impl Brambler {
             .items_center()
             .justify_center()
             .gap(px(16.))
-            .child(div().text_size(px(15.)).text_color(rgb(FG)).child("Live: your sessions, side by side"))
+            .child(div().text_size(px(13.)).text_color(rgb(FG)).child("Live: your sessions, side by side"))
             .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(if self.tmux.is_empty() { "nothing is running on the VM yet. start one from the dock." } else { "click one or several to watch them here" }))
             .child(grid)
     }
@@ -759,7 +759,7 @@ impl Brambler {
                     .items_center()
                     .rounded(px(5.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(px(11.))
                     .text_color(rgb(MUTED))
                     .hover(|d| d.bg(rgb(LINE)).text_color(rgb(FG)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -790,7 +790,7 @@ impl Brambler {
                         .gap(px(8.))
                         .min_w_0()
                         .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
-                        .children((!session_page).then(|| div().truncate().text_size(px(12.)).text_color(rgb(if focused { FG } else { MUTED })).child(name.clone())))
+                        .children((!session_page).then(|| div().truncate().text_size(px(11.)).text_color(rgb(if focused { FG } else { MUTED })).child(name.clone())))
                         .children((!st.is_empty() && !session_page).then(|| div().flex_none().text_size(px(11.)).text_color(rgb(dot)).child(st)))
                         // a plain PTY dies when brambled restarts; tmux sessions don't
                         .children(self.tmux_name(id).is_none().then(|| div().flex_none().px(px(5.)).rounded_full().bg(alpha(RED, 0.18)).text_size(px(10.)).text_color(rgb(RED)).child("not persistent")))

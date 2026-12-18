@@ -335,7 +335,7 @@ impl Brambler {
                     .gap(px(8.))
                     .border_b_1()
                     .border_color(rgb(LINE))
-                    .child(div().text_size(px(13.)).text_color(rgb(FG)).child(format!("#{} {}", pr.number, pr.title)))
+                    .child(div().text_size(px(12.)).text_color(rgb(FG)).child(format!("#{} {}", pr.number, pr.title)))
                     .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{} wants to merge {} into {} · +{} -{}{}", pr.author, pr.head, pr.base, pr.additions, pr.deletions, if conflicts { " · has conflicts" } else { "" })))
                     .child(div().h(px(64.)).px(px(8.)).py(px(5.)).rounded(px(6.)).bg(rgb(BG)).border_1().border_color(rgb(LINE)).text_size(px(11.)).child(Textarea::new(&p.body).appearance(false).h_full()))
                     .child(actions);

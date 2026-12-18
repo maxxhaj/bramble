@@ -109,7 +109,7 @@ impl Brambler {
                     .items_center()
                     .gap(px(8.))
                     .child(div().size(px(7.)).bg(rgb(dot)))
-                    .child(div().text_size(px(13.)).text_color(rgb(FG)).child(if acc.label.is_empty() { acc.id.clone() } else { acc.label.clone() }))
+                    .child(div().text_size(px(12.)).text_color(rgb(FG)).child(if acc.label.is_empty() { acc.id.clone() } else { acc.label.clone() }))
                     .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(format!("{} · {state}", acc.id)))
                     .child(div().flex_1())
                     .child(div().text_size(px(10.5)).text_color(rgb(MUTED)).child(who)),
@@ -159,7 +159,7 @@ impl Brambler {
             rows = rows.child(card);
         }
         if a.list.is_empty() {
-            rows = rows.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("asking the VM..."));
+            rows = rows.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("asking the VM..."));
         }
         // the OAuth link of a login in progress
         let login = a.login.as_ref().map(|(id, url, tmux)| {
@@ -172,7 +172,7 @@ impl Brambler {
                 .rounded(px(8.))
                 .border_1()
                 .border_color(rgb(ACCENT))
-                .child(div().text_size(px(12.)).text_color(rgb(FG)).child(format!("Sign in `{id}`: open the link, approve, then paste the code in the session")))
+                .child(div().text_size(px(11.)).text_color(rgb(FG)).child(format!("Sign in `{id}`: open the link, approve, then paste the code in the session")))
                 .child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(url.clone()))
                 .child(
                     div()
@@ -240,7 +240,7 @@ impl Brambler {
                         .border_1()
                         .border_color(rgb(LINE))
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(div().text_size(px(15.)).text_color(rgb(FG)).child("Accounts"))
+                        .child(div().text_size(px(13.)).text_color(rgb(FG)).child("Accounts"))
                         .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("Each account is its own login on the VM. Start a session as one, or move a running one when a limit hits."))
                         .child(div().id("accounts-list").overflow_y_scroll().flex_1().child(rows))
                         .children(login)

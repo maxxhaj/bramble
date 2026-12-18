@@ -66,7 +66,7 @@ impl Brambler {
         let w = (self.win_w - 60.0).min(1000.0);
         let mut body = div().id("race-body").flex().flex_col().gap(px(22.)).max_h(px((self.win_h - 200.0).max(240.0))).overflow_y_scroll();
         if gs.is_empty() {
-            body = body.child(div().text_size(px(15.)).text_color(rgb(MUTED)).child("No race is running. Type /best 3 and a task in the command bar."));
+            body = body.child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("No race is running. Type /best 3 and a task in the command bar."));
         }
         for (gi, (stem, v)) in gs.iter().enumerate() {
             let best = leanest(v);
@@ -102,9 +102,9 @@ impl Brambler {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(div().font_family(MONO).text_size(px(18.)).text_color(rgb(FG)).child(format!("#{k}")))
+                                .child(div().font_family(MONO).text_size(px(15.)).text_color(rgb(FG)).child(format!("#{k}")))
                                 .child(div().size(px(8.)).rounded_full().bg(rgb(c)))
-                                .child(div().text_size(px(13.)).text_color(rgb(c)).child(st))
+                                .child(div().text_size(px(12.)).text_color(rgb(c)).child(st))
                                 .child(div().flex_1())
                                 .children((best == Some(id)).then(|| div().px(px(8.)).py(px(2.)).rounded_full().bg(alpha(GREEN, 0.18)).text_size(px(11.)).text_color(rgb(GREEN)).child("leanest"))),
                         )
@@ -139,7 +139,7 @@ impl Brambler {
                         ),
                 );
             }
-            body = body.child(div().flex().flex_col().gap(px(10.)).child(div().text_size(px(20.)).text_color(rgb(FG)).child(stem.clone())).child(row));
+            body = body.child(div().flex().flex_col().gap(px(10.)).child(div().text_size(px(14.)).text_color(rgb(FG)).child(stem.clone())).child(row));
         }
         Some(
             div()
@@ -169,7 +169,7 @@ impl Brambler {
                         .border_color(rgb(LINE))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_size(px(30.)).text_color(rgb(FG)).child("The race"))
-                        .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("Same task, several hunters, each in its own worktree. Read what they did, keep the best, the rest are dropped."))
+                        .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child("Same task, several hunters, each in its own worktree. Read what they did, keep the best, the rest are dropped."))
                         .child(body)
                         .child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("esc to close"))
                         .with_animation(crate::fx::id("race", 0), crate::fx::ms(320, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * 26.0))),

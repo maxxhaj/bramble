@@ -226,7 +226,7 @@ impl Brambler {
                 .border_1()
                 .border_color(rgb(if hot { INK } else { 0x2d333b }))
                 .bg(if hot { alpha(INK, 1.0) } else { alpha(PAPER, 0.0) })
-                .text_size(px(13.))
+                .text_size(px(12.))
                 .text_color(rgb(if hot { PAPER } else { INK }))
                 .cursor_pointer()
                 .hover(|d| d.opacity(0.82))
@@ -270,7 +270,7 @@ impl Brambler {
                 .shadow(vec![BoxShadow { color: alpha(0x000000, 0.55), offset: point(px(0.), px(22.)), blur_radius: px(50.), spread_radius: px(0.), inset: false }])
                 .font_family(UI)
                 .child(div().flex().items_center().gap(px(8.)).text_size(px(11.)).text_color(rgb(0x8b949e)).child(div().size(px(8.)).rounded_full().bg(rgb(RED))).child("waiting on you"))
-                .child(div().max_h(px(88.)).overflow_hidden().text_size(px(16.)).line_height(px(22.)).text_color(rgb(INK)).child(crate::tools::tidy(&it.title)))
+                .child(div().max_h(px(88.)).overflow_hidden().text_size(px(14.)).line_height(px(22.)).text_color(rgb(INK)).child(crate::tools::tidy(&it.title)))
                 .child(div().font_family(MONO).text_size(px(10.5)).line_height(px(15.)).p(px(10.)).rounded(px(8.)).bg(rgb(0x0d1117)).text_color(rgb(0x8b949e)).child(crate::tools::tidy(&it.body.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"))))
                 .child(row)
                 .with_animation(crate::fx::id("ask", id as u32), crate::fx::ms(420, crate::fx::out_back), |el, e| el.opacity(e.clamp(0.0, 1.0)).mt(px((1.0 - e) * -24.0)))
@@ -357,7 +357,7 @@ impl Brambler {
                         .border_1()
                         .border_color(rgb(LINE))
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(div().flex().items_center().gap(px(12.)).child(div().text_size(px(15.)).text_color(rgb(FG)).child("Activity")).child(tabs))
+                        .child(div().flex().items_center().gap(px(12.)).child(div().text_size(px(13.)).text_color(rgb(FG)).child("Activity")).child(tabs))
                         .child(div().id("activity-body").overflow_y_scroll().flex_1().child(body))
                         .children(a.note.as_ref().map(|(err, t)| div().text_size(px(11.)).text_color(rgb(if *err { RED } else { MUTED })).child(t.clone())))
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
@@ -370,7 +370,7 @@ impl Brambler {
         use bramble_proto::AgentStatus;
         let mut col = div().flex().flex_col().gap(px(8.));
         let Some((ts, items)) = &self.act.since else {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("nothing to report"));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("nothing to report"));
         };
         col = col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(format!("while you were away ({})", dur(t_now - ts))));
         for it in items {
@@ -394,7 +394,7 @@ impl Brambler {
                             .items_center()
                             .gap(px(8.))
                             .child(div().size(px(7.)).bg(rgb(c)))
-                            .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(crate::side::pretty_name(&it.tmux)))
+                            .child(div().text_size(px(11.5)).text_color(rgb(FG)).child(crate::side::pretty_name(&it.tmux)))
                             .child(div().text_size(px(10.5)).text_color(rgb(c)).child(word))
                             .child(div().flex_1())
                             .child(div().text_size(px(10.5)).text_color(rgb(MUTED)).child(format!("{} turns · {} files · ${:.2}", it.turns, it.files, it.usd))),
@@ -436,7 +436,7 @@ impl Brambler {
                     .bg(rgb(PANEL_HI))
                     .border_1()
                     .border_color(rgb(if want == AgentStatus::NeedsYou { RED } else { LINE }))
-                    .child(div().text_size(px(12.5)).text_color(rgb(FG)).truncate().child(crate::side::pretty(t)))
+                    .child(div().text_size(px(11.5)).text_color(rgb(FG)).truncate().child(crate::side::pretty(t)))
                     .child(div().text_size(px(10.)).text_color(rgb(FAINT)).truncate().child(crate::tools::short_path(&t.cwd)));
                 if let Some(u) = u {
                     let frac = u.context as f32 / 200_000.0;
@@ -485,7 +485,7 @@ impl Brambler {
         let a = &self.act;
         let mut col = div().flex().flex_col().gap(px(8.));
         if a.inbox.is_empty() {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("Nothing needs you. Agents that ask, finish, fail or hit a limit show up here."));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("Nothing needs you. Agents that ask, finish, fail or hit a limit show up here."));
         }
         for it in &a.inbox {
             let (c, word) = match it.kind {
@@ -512,7 +512,7 @@ impl Brambler {
                         .items_center()
                         .gap(px(8.))
                         .child(div().size(px(7.)).bg(rgb(c)))
-                        .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(crate::tools::tidy(&it.title)))
+                        .child(div().text_size(px(11.5)).text_color(rgb(FG)).child(crate::tools::tidy(&it.title)))
                         .child(div().text_size(px(10.5)).text_color(rgb(c)).child(word))
                         .child(div().flex_1())
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(age(it.ts, t_now))),
@@ -561,7 +561,7 @@ impl Brambler {
     fn usage_tab(&self, t_now: i64) -> Div {
         let mut col = div().flex().flex_col().gap(px(10.));
         let Some(u) = &self.act.usage else {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("asking the VM..."));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("asking the VM..."));
         };
         let bar = |frac: f32, c: u32| div().h(px(4.)).w_full().bg(rgb(LINE)).child(div().h_full().w(relative(frac.clamp(0.0, 1.0))).bg(rgb(c)));
         col = col.child(div().text_size(px(10.)).text_color(rgb(FAINT)).child("ACCOUNTS (cost is API list price, not your subscription bill)"));
@@ -580,7 +580,7 @@ impl Brambler {
                         div()
                             .flex()
                             .gap(px(10.))
-                            .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(acc.id.clone()))
+                            .child(div().text_size(px(11.5)).text_color(rgb(FG)).child(acc.id.clone()))
                             .child(div().flex_1())
                             .children(limited.map(|l| div().text_size(px(11.)).text_color(rgb(AMBER)).child(l)))
                             .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("5h ${:.2} · 7d ${:.2}", acc.usd_5h, acc.usd_7d))),
@@ -624,11 +624,11 @@ impl Brambler {
         }
         col = col.child(chips);
         let Some(pick) = &a.pick else {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("Pick an agent. A checkpoint is taken before each of its turns; go back to any of them."));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("Pick an agent. A checkpoint is taken before each of its turns; go back to any of them."));
         };
         let list = a.cps.get(pick).cloned().unwrap_or_default();
         if list.is_empty() {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("no checkpoints yet for this session"));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("no checkpoints yet for this session"));
         }
         for c in list.iter().take(30) {
             let id = c.id;

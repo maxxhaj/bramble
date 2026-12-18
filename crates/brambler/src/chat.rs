@@ -237,16 +237,16 @@ impl Brambler {
             match m.kind {
                 Kind::User => {
                     flow = flow.child(div().flex().justify_end().child(
-                        div().max_w(px(col_w * 0.82)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(alpha(ACCENT, 0.16)).border_1().border_color(alpha(ACCENT, 0.4)).text_size(px(15.)).line_height(px(22.)).text_color(rgb(FG)).child(m.text.clone()),
+                        div().max_w(px(col_w * 0.82)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(alpha(ACCENT, 0.16)).border_1().border_color(alpha(ACCENT, 0.4)).text_size(px(13.)).line_height(px(22.)).text_color(rgb(FG)).child(m.text.clone()),
                     ));
                 }
                 Kind::Agent => {
-                    let mut col = div().flex().flex_col().gap(px(8.)).max_w(px(col_w)).text_size(px(15.5)).line_height(px(24.)).text_color(rgb(FG));
+                    let mut col = div().flex().flex_col().gap(px(8.)).max_w(px(col_w)).text_size(px(13.)).line_height(px(24.)).text_color(rgb(FG));
                     for para in m.text.split("\n\n").filter(|p| !p.trim().is_empty()) {
                         let code = para.lines().all(|l| l.starts_with("    ") || l.trim().is_empty()) || para.lines().filter(|l| l.trim_start().chars().next().map_or(false, |c| c.is_ascii_digit())).count() == para.lines().count() && para.lines().count() > 1 && para.contains("  ");
                         let (txt, marks) = inline(para);
                         col = col.child(if code {
-                            div().p(px(10.)).rounded(px(10.)).bg(rgb(PANEL)).font_family(MONO).text_size(px(13.)).line_height(px(19.)).text_color(rgb(MUTED)).child(para.to_string())
+                            div().p(px(10.)).rounded(px(10.)).bg(rgb(PANEL)).font_family(MONO).text_size(px(12.)).line_height(px(19.)).text_color(rgb(MUTED)).child(para.to_string())
                         } else {
                             div().child(StyledText::new(txt).with_highlights(marks))
                         });
@@ -276,7 +276,7 @@ impl Brambler {
                         .border_color(rgb(LINE))
                         .cursor_pointer()
                         .hover(|d| d.border_color(alpha(ACCENT, 0.6)))
-                        .child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).text_color(rgb(MUTED)).child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., FAINT)).child(div().min_w_0().flex_1().truncate().child(label)))
+                        .child(div().flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(rgb(MUTED)).child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., FAINT)).child(div().min_w_0().flex_1().truncate().child(label)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.chat_open.remove(&key) {
                                 this.chat_open.insert(key.clone());
@@ -285,7 +285,7 @@ impl Brambler {
                         }));
                     if open {
                         for s in steps {
-                            card = card.child(div().font_family(MONO).text_size(px(12.)).line_height(px(18.)).text_color(rgb(MUTED)).child(s.text.clone()));
+                            card = card.child(div().font_family(MONO).text_size(px(11.)).line_height(px(18.)).text_color(rgb(MUTED)).child(s.text.clone()));
                         }
                     }
                     flow = flow.child(card);
@@ -293,28 +293,28 @@ impl Brambler {
                     continue;
                 }
                 Kind::Note => {
-                    flow = flow.child(div().text_size(px(13.)).text_color(rgb(FAINT)).child(m.text.clone()));
+                    flow = flow.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(m.text.clone()));
                 }
             }
             i += 1;
         }
         for p in &chat.pending {
-            flow = flow.child(div().flex().justify_end().opacity(0.6).child(div().max_w(px(col_w * 0.82)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(alpha(ACCENT, 0.1)).border_1().border_color(alpha(ACCENT, 0.3)).text_size(px(15.)).line_height(px(22.)).text_color(rgb(FG)).child(p.clone())));
+            flow = flow.child(div().flex().justify_end().opacity(0.6).child(div().max_w(px(col_w * 0.82)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(alpha(ACCENT, 0.1)).border_1().border_color(alpha(ACCENT, 0.3)).text_size(px(13.)).line_height(px(22.)).text_color(rgb(FG)).child(p.clone())));
         }
         if let Some(b) = &chat.busy {
             let t = self.started.elapsed().as_secs_f32();
             let dots = ".".repeat(1 + (t * 2.0) as usize % 3);
-            flow = flow.child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).text_color(rgb(AMBER)).child(div().size(px(8.)).rounded_full().bg(alpha(AMBER, 0.5 + 0.5 * (t * 4.0).sin().abs()))).child(format!("{}{dots}", b.trim_start_matches(|c: char| !c.is_alphanumeric()).split(" (").next().unwrap_or("working").trim_end_matches('…'))).child(div().text_color(rgb(FAINT)).child(b.split_once('(').map_or(String::new(), |x| format!("({}", x.1)))));
+            flow = flow.child(div().flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(rgb(AMBER)).child(div().size(px(8.)).rounded_full().bg(alpha(AMBER, 0.5 + 0.5 * (t * 4.0).sin().abs()))).child(format!("{}{dots}", b.trim_start_matches(|c: char| !c.is_alphanumeric()).split(" (").next().unwrap_or("working").trim_end_matches('…'))).child(div().text_color(rgb(FAINT)).child(b.split_once('(').map_or(String::new(), |x| format!("({}", x.1)))));
         }
         if chat.msgs.is_empty() && chat.busy.is_none() && chat.pending.is_empty() {
-            flow = flow.child(div().text_size(px(15.)).text_color(rgb(FAINT)).child("Nothing here yet. Say something below."));
+            flow = flow.child(div().text_size(px(13.)).text_color(rgb(FAINT)).child("Nothing here yet. Say something below."));
         }
 
         // an interactive question gets buttons
         let mut ask = div();
         if !chat.options.is_empty() {
             let mut row = div().flex().flex_col().gap(px(8.)).p(px(14.)).rounded(px(14.)).bg(rgb(0xf1ebdd)).text_color(rgb(0x12142a));
-            row = row.child(div().text_size(px(15.)).child(chat.question.clone().unwrap_or_else(|| "The agent is waiting for your choice.".into())));
+            row = row.child(div().text_size(px(13.)).child(chat.question.clone().unwrap_or_else(|| "The agent is waiting for your choice.".into())));
             for (k, label) in &chat.options {
                 let key = k.clone();
                 row = row.child(
@@ -325,7 +325,7 @@ impl Brambler {
                         .rounded(px(10.))
                         .bg(rgb(0xddd4c4))
                         .cursor_pointer()
-                        .text_size(px(14.))
+                        .text_size(px(12.5))
                         .hover(|d| d.bg(rgb(0xcfc5b2)))
                         .child(format!("{k}   {label}"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -351,7 +351,7 @@ impl Brambler {
                 .rounded_full()
                 .border_1()
                 .border_color(alpha(RED, 0.6))
-                .text_size(px(12.5))
+                .text_size(px(11.5))
                 .text_color(rgb(RED))
                 .cursor_pointer()
                 .hover(|d| d.bg(alpha(RED, 0.15)))
@@ -373,7 +373,7 @@ impl Brambler {
                     .rounded_full()
                     .border_1()
                     .border_color(rgb(LINE))
-                    .text_size(px(12.5))
+                    .text_size(px(11.5))
                     .text_color(rgb(MUTED))
                     .cursor_pointer()
                     .hover(|d| d.border_color(rgb(ACCENT)).text_color(rgb(FG)))
@@ -401,10 +401,10 @@ impl Brambler {
                     .bg(rgb(PANEL))
                     .border_1()
                     .border_color(alpha(ACCENT, 0.5))
-                    .text_size(px(16.))
+                    .text_size(px(14.))
                     .text_color(rgb(FG))
                     .child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(&self.steer).appearance(false)))
-                    .child(div().flex_none().text_size(px(12.)).text_color(rgb(FAINT)).child("enter to send")),
+                    .child(div().flex_none().text_size(px(11.)).text_color(rgb(FAINT)).child("enter to send")),
             );
 
         let stick = {

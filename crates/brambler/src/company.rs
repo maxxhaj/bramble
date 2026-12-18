@@ -41,7 +41,7 @@ impl Brambler {
         let mut col = div().flex().flex_col().gap(px(4.)).p(px(10.)).rounded(px(6.)).border_1().border_color(rgb(LINE)).child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("messages for this task"));
         for m in mail.iter().rev().take(6).rev() {
             let who = if m.from.is_empty() { "you".to_string() } else { m.from.clone() };
-            col = col.child(div().flex().gap(px(8.)).text_size(px(12.)).child(div().flex_none().text_color(rgb(MUTED)).child(who)).child(div().flex_1().min_w_0().text_color(rgb(FG)).child(m.text.chars().take(240).collect::<String>())));
+            col = col.child(div().flex().gap(px(8.)).text_size(px(11.)).child(div().flex_none().text_color(rgb(MUTED)).child(who)).child(div().flex_1().min_w_0().text_color(rgb(FG)).child(m.text.chars().take(240).collect::<String>())));
         }
         Some(col)
     }
@@ -84,7 +84,7 @@ impl Brambler {
                         cx.notify();
                     }))
                     .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(c)))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(FG)).child(t.title.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(FG)).child(t.title.clone()))
                     .child(div().flex_none().text_size(px(11.)).text_color(rgb(FAINT)).child(self.crew_label(t)))
                     .child(div().flex_none().max_w(px(220.)).truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(last_mail.unwrap_or(said)))
                     .child(div().flex_none().text_size(px(11.)).text_color(rgb(c)).child(st)),

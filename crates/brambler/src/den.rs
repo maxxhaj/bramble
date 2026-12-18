@@ -45,7 +45,7 @@ impl Brambler {
             for row in self.run_out.iter().skip(self.run_out.len().saturating_sub(40)) {
                 out = out.child(div().flex_none().whitespace_nowrap().text_color(rgb(MUTED)).child(row.text()));
             }
-            div().flex().flex_col().gap(px(6.)).child(div().flex().justify_between().child(div().text_size(px(12.)).text_color(rgb(FAINT)).child(if self.running.is_some() { "Running on the VM" } else { "On the VM" })).child(div().id("den-out-x").cursor_pointer().text_size(px(12.)).text_color(rgb(MUTED)).child("close").on_click(cx.listener(|this, _, _, cx| {
+            div().flex().flex_col().gap(px(6.)).child(div().flex().justify_between().child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(if self.running.is_some() { "Running on the VM" } else { "On the VM" })).child(div().id("den-out-x").cursor_pointer().text_size(px(11.)).text_color(rgb(MUTED)).child("close").on_click(cx.listener(|this, _, _, cx| {
                 this.stop_command();
                 this.run_out.clear();
                 cx.notify();
@@ -76,7 +76,7 @@ impl Brambler {
             }
         };
         let bad = !draft.is_empty() && !draft.starts_with(';') && bramble_logic::intent::parse(draft, &names).is_err();
-        let chipb = |id: &'static str, text: String| div().id(id).flex_none().h(px(28.)).px(px(10.)).flex().items_center().rounded(px(8.)).bg(rgb(BG)).cursor_pointer().hover(|d| d.bg(rgb(LINE))).text_size(px(12.)).text_color(rgb(MUTED)).child(text);
+        let chipb = |id: &'static str, text: String| div().id(id).flex_none().h(px(28.)).px(px(10.)).flex().items_center().rounded(px(8.)).bg(rgb(BG)).cursor_pointer().hover(|d| d.bg(rgb(LINE))).text_size(px(11.)).text_color(rgb(MUTED)).child(text);
         let bar = div()
             .flex_none()
             .flex()
@@ -94,7 +94,7 @@ impl Brambler {
                     .border_1()
                     .border_color(if self.draft.is_empty() { alpha(LINE, 1.0) } else { alpha(ACCENT, 0.9) })
                     .child(div().text_color(rgb(ACCENT)).font_family(MONO).child("❯"))
-                    .child(div().flex_1().min_w_0().text_size(px(16.)).text_color(rgb(FG)).child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)))
+                    .child(div().flex_1().min_w_0().text_size(px(14.)).text_color(rgb(FG)).child(gpui_kit::component::input::Textarea::new(&self.composer).appearance(false)))
                     .child(chipb("den-kind", kind.to_string()).on_click(cx.listener(|this, _, _, cx| {
                         this.new_kind = if this.new_kind == AgentKind::Agy { AgentKind::Claude } else { AgentKind::Agy };
                         cx.notify();
@@ -104,7 +104,7 @@ impl Brambler {
                         cx.notify();
                     }))),
             )
-            .child(div().px(px(22.)).text_size(px(12.5)).text_color(rgb(if bad { RED } else { FAINT })).child(hint));
+            .child(div().px(px(22.)).text_size(px(11.5)).text_color(rgb(if bad { RED } else { FAINT })).child(hint));
         let scroll = div()
             .id("den-scroll")
             .flex_1()

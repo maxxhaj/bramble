@@ -179,7 +179,7 @@ impl Brambler {
 
     /// A diff whose lines can be clicked to comment on.
     pub(crate) fn review_diff(&self, f: &FileDiff, cx: &mut Context<Self>) -> Div {
-        let mut d = div().flex().flex_col().font_family(MONO).text_size(px(12.5)).line_height(px(19.));
+        let mut d = div().flex().flex_col().font_family(MONO).text_size(px(11.5)).line_height(px(19.));
         d = d.child(div().text_size(px(11.)).text_color(rgb(MUTED)).pb(px(4.)).child(format!("{}   +{} -{}   click a line to comment", f.path, f.added, f.removed)));
         for (hi, h) in f.hunks.iter().enumerate() {
             for (li, (n, (tag, text))) in numbered(&h.header, &h.lines).into_iter().enumerate() {

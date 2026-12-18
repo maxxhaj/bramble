@@ -203,7 +203,7 @@ impl Brambler {
                         .border_1()
                         .border_color(rgb(LINE))
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(div().flex().items_center().gap(px(12.)).child(div().text_size(px(15.)).text_color(rgb(FG)).child("Control")).child(tabs))
+                        .child(div().flex().items_center().gap(px(12.)).child(div().text_size(px(13.)).text_color(rgb(FG)).child("Control")).child(tabs))
                         .child(div().id("control-body").overflow_y_scroll().flex_1().child(body))
                         .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child("esc to close")),
                 ),
@@ -229,7 +229,7 @@ impl Brambler {
         }
         col = col.child(chips);
         let Some(p) = &c.policy else {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("asking the VM..."));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("asking the VM..."));
         };
         col = col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child(if p.scope.is_empty() {
             "Global rules (~/.claude/settings.json). Claude Code applies them itself: allowed things stop asking, denied things are refused.".to_string()
@@ -295,7 +295,7 @@ impl Brambler {
             );
         }
         if p.rules.is_empty() {
-            col = col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("no rules yet: every permission prompt reaches you"));
+            col = col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("no rules yet: every permission prompt reaches you"));
         }
         let na = c.new_action;
         col = col.child(
@@ -339,7 +339,7 @@ impl Brambler {
         let c = &self.ctl;
         let mut col = div().flex().flex_col().gap(px(8.));
         if c.devices.is_empty() {
-            return col.child(div().text_size(px(12.)).text_color(rgb(FAINT)).child("asking the VM... (needs server v29 device support)"));
+            return col.child(div().text_size(px(11.)).text_color(rgb(FAINT)).child("asking the VM... (needs server v29 device support)"));
         }
         for d in &c.devices {
             let id = d.id.clone();
@@ -374,7 +374,7 @@ impl Brambler {
                             .items_center()
                             .gap(px(8.))
                             .child(div().size(px(7.)).bg(rgb(if d.online { GREEN } else { FAINT })))
-                            .child(div().text_size(px(12.5)).text_color(rgb(FG)).child(if d.name.is_empty() { d.id.chars().take(8).collect::<String>() } else { d.name.clone() }))
+                            .child(div().text_size(px(11.5)).text_color(rgb(FG)).child(if d.name.is_empty() { d.id.chars().take(8).collect::<String>() } else { d.name.clone() }))
                             .children(d.me.then(|| div().text_size(px(10.5)).text_color(rgb(ACCENT)).child("this device")))
                             .child(div().flex_1())
                             .child(div().text_size(px(10.5)).text_color(rgb(if view_only { AMBER } else { MUTED })).child(if view_only { "view-only" } else { "full access" }))

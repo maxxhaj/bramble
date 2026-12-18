@@ -328,8 +328,8 @@ impl Brambler {
                         cx.notify();
                     }))
                     .child(icon(ic, 16., if on { ACCENT } else { MUTED }))
-                    .child(div().flex_none().max_w(px(330.)).truncate().text_size(px(15.)).text_color(rgb(FG)).child(title))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(rgb(FAINT)).child(sub)),
+                    .child(div().flex_none().max_w(px(330.)).truncate().text_size(px(13.)).text_color(rgb(FG)).child(title))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(rgb(FAINT)).child(sub)),
             );
         }
         let empty = p.query.is_empty();

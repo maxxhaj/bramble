@@ -253,7 +253,7 @@ impl Brambler {
             .border_r_1()
             .border_color(rgb(LINE))
             .child(chips)
-            .child(div().flex().items_center().gap(px(8.)).child(icon("git-branch", 14., STEEL)).child(div().text_size(px(12.)).text_color(rgb(FG)).child(branch)))
+            .child(div().flex().items_center().gap(px(8.)).child(icon("git-branch", 14., STEEL)).child(div().text_size(px(11.)).text_color(rgb(FG)).child(branch)))
             .child(actions)
             .child(label("CHANGES"))
             .child(files)

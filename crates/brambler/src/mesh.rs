@@ -50,9 +50,9 @@ impl Brambler {
                     cx.notify();
                 })))
         });
-        let mut col = div().flex().flex_col().gap(px(10.)).child(div().flex().items_center().gap(px(14.)).child(div().text_size(px(15.)).text_color(rgb(MUTED)).child("Friends")).children(actions));
+        let mut col = div().flex().flex_col().gap(px(10.)).child(div().flex().items_center().gap(px(14.)).child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("Friends")).children(actions));
         if m.peers.is_empty() {
-            return Some(col.child(div().text_size(px(14.)).text_color(rgb(FAINT)).child(if self.server_ver >= 37 { "Nobody yet. Invite copies a code for them; Join uses one they sent." } else { "No friends connected yet." })));
+            return Some(col.child(div().text_size(px(12.5)).text_color(rgb(FAINT)).child(if self.server_ver >= 37 { "Nobody yet. Invite copies a code for them; Join uses one they sent." } else { "No friends connected yet." })));
         }
         let mut peers = div().flex().flex_wrap().gap(px(8.));
         for (i, p) in m.peers.iter().enumerate() {
@@ -67,7 +67,7 @@ impl Brambler {
                     .rounded_full()
                     .border_1()
                     .border_color(rgb(if on { ACCENT } else { LINE }))
-                    .text_size(px(14.))
+                    .text_size(px(12.5))
                     .text_color(rgb(if on { FG } else { MUTED }))
                     .cursor_pointer()
                     .child(p.name.clone())
@@ -104,13 +104,13 @@ impl Brambler {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().truncate().text_size(px(15.)).text_color(rgb(FG)).child(line(&msg.text)))
-                            .child(div().truncate().text_size(px(12.5)).text_color(rgb(MUTED)).child(sub)),
+                            .child(div().truncate().text_size(px(13.)).text_color(rgb(FG)).child(line(&msg.text)))
+                            .child(div().truncate().text_size(px(11.5)).text_color(rgb(MUTED)).child(sub)),
                     ),
             );
         }
         if m.recent.is_empty() {
-            rows = rows.child(div().px(px(12.)).text_size(px(14.)).text_color(rgb(FAINT)).child("No mail yet."));
+            rows = rows.child(div().px(px(12.)).text_size(px(12.5)).text_color(rgb(FAINT)).child("No mail yet."));
         }
         let peer = m.peers[pick].name.clone();
         Some(col.child(rows).child(
@@ -118,7 +118,7 @@ impl Brambler {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().flex_1().min_w_0().h(px(40.)).px(px(14.)).flex().items_center().rounded(px(12.)).bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_size(px(14.)).child(Input::new(&self.mesh_in).appearance(false)))
+                .child(div().flex_1().min_w_0().h(px(40.)).px(px(14.)).flex().items_center().rounded(px(12.)).bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_size(px(12.5)).child(Input::new(&self.mesh_in).appearance(false)))
                 .child(keycap("ms-send", format!("send to {peer}").into(), None, true, false).on_click(cx.listener(move |this, _, window, cx| {
                     let text = this.mesh_in.read(cx).value().trim().to_string();
                     if !text.is_empty() {

@@ -161,7 +161,7 @@ impl Brambler {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().flex().items_center().gap(px(7.)).child(icon("users", 14., STEEL)).child(div().text_size(px(12.)).text_color(rgb(FG)).child(format!("team {team}"))))
+                            .child(div().flex().items_center().gap(px(7.)).child(icon("users", 14., STEEL)).child(div().text_size(px(11.)).text_color(rgb(FG)).child(format!("team {team}"))))
                             .child(div().id("tm-hide").cursor_pointer().child(icon("x", 12., MUTED)).on_click(cx.listener(|this, _, _, cx| {
                                 this.team_hidden = true;
                                 cx.notify();
