@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 37;
+pub const VERSION: u16 = 38;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -1129,6 +1129,8 @@ pub enum ServerMsg {
     ArtifactNew { project: String, rel: String, kind: String, mtime: i64 },
     /// v37 viewer: screenshot for Snap.
     SnapPng { target: String, png: Vec<u8> },
+    /// v38: who started each task ("Minhaj", "Claude app", "Claude chat", "schedule"). Full list on connect and on change.
+    TaskOrigins(Vec<TaskOrigin>),
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax
@@ -2187,6 +2189,12 @@ pub struct MeshMsg {
 }
 
 // ---- v34 types
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskOrigin {
+    pub task: TaskId,
+    pub by: String,
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct JobDone {

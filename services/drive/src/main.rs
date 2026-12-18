@@ -132,7 +132,7 @@ impl Conn {
             }
         };
         let mut c = Conn { r, w, repos: vec![], tmux: vec![], trees: vec![], runs: vec![], tasks: vec![], next_id: 100, _child: child };
-        write_msg(&mut c.w, &ClientMsg::Hello { version: VERSION, device: "drive".into(), kind: DeviceKind::Cli }).await?;
+        write_msg(&mut c.w, &ClientMsg::Hello { version: VERSION, device: if connector() { "drive (connector)" } else { "drive" }.into(), kind: DeviceKind::Cli }).await?;
         write_msg(&mut c.w, &ClientMsg::Worktrees { repo: String::new() }).await?;
         // the first Repos and Tmux arrive by themselves after Hello
         let t = tokio::time::Instant::now();

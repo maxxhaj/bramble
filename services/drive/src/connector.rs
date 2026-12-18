@@ -26,7 +26,9 @@ use tokio::sync::Mutex;
 const ACCESS_TTL: u64 = 24 * 3600;
 const REFRESH_TTL: u64 = 60 * 24 * 3600;
 /// Where claude.ai / Claude apps send the browser back after sign-in.
-const REDIRECT_HOSTS: [&str; 2] = ["https://claude.ai/", "https://claude.com/"];
+const REDIRECTS: [&str; 2] = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
+/// Most open connections at once (Funnel is the public internet).
+const MAX_CONNS: usize = 64;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Client {
@@ -58,6 +60,8 @@ struct Req {
     state: String,
     status: Status,
     at: u64,
+    /// shown in the browser; Minhaj types it into the card. A sign-in someone else started can't match it.
+    pair: String,
 }
 struct Code {
     client: String,
@@ -144,7 +148,15 @@ fn esc(s: &str) -> String {
 
 type Resp = Response<Full<Bytes>>;
 fn resp(code: StatusCode, ctype: &str, body: impl Into<Bytes>) -> Resp {
-    Response::builder().status(code).header("content-type", ctype).header("cache-control", "no-store").body(Full::new(body.into())).unwrap()
+    Response::builder()
+        .status(code)
+        .header("content-type", ctype)
+        .header("cache-control", "no-store")
+        .header("x-frame-options", "DENY")
+        .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "no-referrer")
+        .body(Full::new(body.into())).unwrap()
 }
 fn js(code: StatusCode, v: Value) -> Resp {
     resp(code, "application/json", v.to_string())
@@ -153,6 +165,10 @@ fn oauth_err(e: &str, d: &str) -> Resp {
     js(StatusCode::BAD_REQUEST, json!({"error": e, "error_description": d}))
 }
 fn page(title: &str, text: &str, refresh: Option<&str>) -> Resp {
+    page_code(title, text, refresh, "")
+}
+fn page_code(title: &str, text: &str, refresh: Option<&str>, code: &str) -> Resp {
+    let big = if code.is_empty() { String::new() } else { format!(r#"<p style="font:600 40px ui-monospace,monospace;letter-spacing:.2em;margin:.6em 0">{}</p>"#, esc(code)) };
     let meta = refresh.map(|u| format!(r#"<meta http-equiv="refresh" content="3;url={}">"#, esc(u))).unwrap_or_default();
     resp(
         StatusCode::OK,
@@ -160,7 +176,7 @@ fn page(title: &str, text: &str, refresh: Option<&str>) -> Resp {
         format!(
             r#"<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">{meta}<title>bramble</title>
 <body style="font:17px/1.5 system-ui;max-width:30em;margin:18vh auto;padding:0 1.2em;background:#f6f3ec;color:#1f2420">
-<h2 style="font-weight:600">{}</h2><p>{}</p></body>"#,
+<h2 style="font-weight:600">{}</h2>{big}<p>{}</p></body>"#,
             esc(title),
             esc(text)
         ),
@@ -172,15 +188,29 @@ pub async fn serve(listen: String, base: String) -> Result<()> {
     let st: Shared = Arc::new(Mutex::new(St { base, saved: load(), reqs: HashMap::new(), codes: HashMap::new(), asked: vec![] }));
     let l = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("bind {listen}"))?;
     eprintln!("bramble connector on {listen}");
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNS));
     loop {
         let (sock, _) = l.accept().await?;
+        let Ok(permit) = slots.clone().try_acquire_owned() else { continue }; // full: drop it
         let st = st.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             let svc = hyper::service::service_fn(move |r| {
                 let st = st.clone();
-                async move { Ok::<_, Infallible>(route(st, r).await) }
+                async move {
+                    let (m, p, ua) = (r.method().clone(), r.uri().path().to_string(), r.headers().get("user-agent").and_then(|h| h.to_str().ok()).unwrap_or("").chars().take(40).collect::<String>());
+                    let out = route(st, r).await;
+                    eprintln!("{m} {p} -> {} [{ua}]", out.status().as_u16());
+                    Ok::<_, Infallible>(out)
+                }
             });
-            let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(sock), svc).await;
+            let conn = hyper::server::conn::http1::Builder::new()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .max_buf_size(64 << 10)
+                .serve_connection(TokioIo::new(sock), svc);
+            // a whole request/response may take a while (wait_lead ≤ 4 min), never forever
+            let _ = tokio::time::timeout(Duration::from_secs(300), conn).await;
         });
     }
 }
@@ -216,7 +246,8 @@ async fn route(st: Shared, r: Request<Incoming>) -> Resp {
                 return oauth_err("invalid_client_metadata", "json body");
             };
             let redirects: Vec<String> = v["redirect_uris"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-            if redirects.is_empty() || !redirects.iter().all(|u| REDIRECT_HOSTS.iter().any(|h| u.starts_with(h))) {
+            eprintln!("register: name={:?} redirects={redirects:?}", v["client_name"]);
+            if redirects.is_empty() || !redirects.iter().all(|u| REDIRECTS.contains(&u.as_str())) {
                 return oauth_err("invalid_redirect_uri", "only Claude apps (claude.ai / claude.com) may connect");
             }
             let name: String = v["client_name"].as_str().unwrap_or("Claude").chars().take(60).collect();
@@ -243,7 +274,7 @@ async fn route(st: Shared, r: Request<Incoming>) -> Resp {
                     s.reqs.remove(&rid);
                     page("Timed out", "No answer on the card. Start again from the Claude app.", None)
                 }
-                Status::Pending => page("Check your phone", "Tap allow on the bramble card (Needs you) to connect this Claude app.", Some(&format!("/authorize/wait?r={rid}"))),
+                Status::Pending => page_code("Check your phone", "Type this code into the bramble card (Needs you) to connect. Didn't start this yourself? Tap deny.", Some(&format!("/authorize/wait?r={rid}")), &q.pair.clone()),
                 Status::Denied(why) => {
                     s.reqs.remove(&rid);
                     page("Not connected", &why, None)
@@ -312,31 +343,46 @@ async fn authorize(st: Shared, q: HashMap<String, String>) -> Resp {
     }
     s.asked.push(t);
     let rid = random();
-    s.reqs.insert(rid.clone(), Req { client, redirect, challenge, state: g("state"), status: Status::Pending, at: t });
+    let pair = pair_code();
+    s.reqs.insert(rid.clone(), Req { client, redirect, challenge, state: g("state"), status: Status::Pending, at: t, pair: pair.clone() });
     drop(s);
     let st2 = st.clone();
+    let pair2 = pair.clone();
     let r2 = rid.clone();
     tokio::spawn(async move {
         let text = format!(
-            "A Claude chat app (\"{}\") wants to drive bramble: projects, sessions, leads, files under ~/work, cards. No shell commands; risky steps still ask you.\n\nAllow only if you just pressed Connect yourself.",
+            "A Claude chat app (\"{}\") wants to drive bramble: projects, sessions, leads, files under ~/work, cards. No shell commands; risky steps still ask you.\n\nTo allow, type the code shown in YOUR browser. If you didn't just press Connect, tap deny.",
             c.name
         );
         let ans = async {
             let mut conn = super::Conn::open(None).await?;
-            conn.card("allow: connect a Claude chat to bramble?".into(), CardBody::Question { text, options: vec!["allow".into(), "deny".into()], free: false }, Duration::from_secs(600))
+            conn.card("allow: connect a Claude chat to bramble?".into(), CardBody::Question { text, options: vec!["deny".into()], free: true }, Duration::from_secs(600))
                 .await
         }
         .await;
         let status = match ans.as_deref() {
-            Ok("allow") => Status::Allowed,
-            Ok(_) => Status::Denied("Minhaj said no.".into()),
+            Ok(a) if same_code(a, &pair2) => Status::Allowed,
+            Ok("deny") | Ok("") => Status::Denied("Minhaj said no.".into()),
+            Ok(_) => Status::Denied("The code didn't match. Start again from the Claude app.".into()),
             Err(e) => Status::Denied(format!("{e:#}")),
         };
         if let Some(r) = st2.lock().await.reqs.get_mut(&r2) {
             r.status = status;
         }
     });
-    page("Check your phone", "Tap allow on the bramble card (Needs you) to connect this Claude app.", Some(&format!("/authorize/wait?r={rid}")))
+    page_code("Check your phone", "Type this code into the bramble card (Needs you) to connect. Didn't start this yourself? Tap deny.", Some(&format!("/authorize/wait?r={rid}")), &pair)
+}
+
+/// 6 letters/digits without look-alikes (no 0/O/1/I/L).
+fn pair_code() -> String {
+    const A: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    let mut b = [0u8; 6];
+    getrandom::getrandom(&mut b).expect("getrandom");
+    b.iter().map(|x| A[*x as usize % A.len()] as char).collect()
+}
+fn same_code(typed: &str, want: &str) -> bool {
+    let t: String = typed.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+    t.len() == want.len() && t.bytes().zip(want.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }
 
 async fn token(st: Shared, f: HashMap<String, String>) -> Resp {
@@ -414,5 +460,9 @@ mod tests {
         assert_eq!(f["redirect_uri"], "https://claude.ai/api/mcp/auth_callback");
         assert_eq!(f["x"], "a b");
         assert_eq!(encode("a b/c"), "a%20b%2Fc");
+        let c = pair_code();
+        assert_eq!(c.len(), 6);
+        assert!(same_code(&format!(" {} ", c.to_lowercase()), &c));
+        assert!(!same_code("allow", &c));
     }
 }
