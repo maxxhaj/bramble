@@ -62,6 +62,7 @@ impl Brambler {
         for t in open {
             let id = t.id;
             let (lead, _) = self.crew(t);
+            let lead_id = lead.map(|r| r.id);
             let (c, st) = match t.state {
                 TaskState::NeedsYou => (RED, "needs you"),
                 TaskState::Working => (ACCENT_BLUE, "working"),
@@ -82,11 +83,16 @@ impl Brambler {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|d| d.bg(alpha(ACCENT, 0.08)))
+                    // the lead's own transcript; with no lead on record, the task's diff
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_mode(crate::sys::Mode::Git);
-                        this.git.file = None;
-                        this.git.task = Some((id, Vec::new()));
-                        this.send(bramble_proto::ClientMsg::GetDiff { task: id });
+                        if let Some(run) = lead_id {
+                            this.go(crate::View::Run(run));
+                        } else {
+                            this.set_mode(crate::sys::Mode::Git);
+                            this.git.file = None;
+                            this.git.task = Some((id, Vec::new()));
+                            this.send(bramble_proto::ClientMsg::GetDiff { task: id });
+                        }
                         cx.notify();
                     }))
                     .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(c)))
