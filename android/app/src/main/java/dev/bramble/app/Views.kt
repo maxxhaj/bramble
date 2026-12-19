@@ -236,7 +236,7 @@ fun RunScreen() {
             }
         }
         Divider()
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = st, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = st, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (Link.blocks.isEmpty()) item { Note(if (Link.up) "loading transcript…" else "offline") }
             items(Link.blocks.size) { i -> BlockView(id, i, Link.blocks[i]) }
         }
@@ -251,26 +251,57 @@ fun RunScreen() {
     }
 }
 
+// "[from the product manager] ..." is mail the company put in this run's inbox, not something Minhaj typed
+private val MAIL = Regex("^\\[([^\\]]{1,70})\\]\\s*(.*)", RegexOption.DOT_MATCHES_ALL)
+
+/** Claude Code's transcript: no boxes, a dot per step, results indented under it, everything visible, tap to see all of one. */
 @Composable
 private fun BlockView(run: Int, index: Int, b: JSONObject) {
     val kind = b.keys().asSequence().firstOrNull() ?: return
     val v = b.optJSONObject(kind) ?: JSONObject()
+    val ind = Modifier.padding(start = 14.dp)
     when (kind) {
-        "User" -> Box(Modifier.fillMaxWidth().background(H.PANEL_HI).border(1.dp, H.LINE).padding(10.dp)) { T(v.str("text"), H.FG, 12.5.sp, maxLines = 60) }
-        "Text" -> T(v.str("text"), H.FG, 12.5.sp, maxLines = Int.MAX_VALUE)
-        "Thinking" -> T(v.str("text"), H.FAINT, 11.5.sp, maxLines = 6)
-        "Tool" -> ToolBlock(v)
-        "Plan" -> Column(Modifier.fillMaxWidth().border(1.dp, H.LINE).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Label("plan")
-            for (it in v.optJSONArray("items").objs()) Row(verticalAlignment = Alignment.CenterVertically) {
-                val s = it.str("state")
-                Pip(when (s) { "Done", "Completed" -> H.GREEN; "Active", "InProgress" -> H.AMBER; else -> H.FAINT })
-                Spacer(Modifier.width(8.dp)); T(it.str("text").ifEmpty { it.str("title") }, if (s == "Done" || s == "Completed") H.FAINT else H.FG, 12.sp, maxLines = 3)
+        "User" -> {
+            var open by remember { mutableStateOf(false) }
+            val raw = v.str("text")
+            val m = MAIL.find(raw)
+            Column(Modifier.fillMaxWidth().clickable { open = !open }) {
+                if (m != null) {
+                    T("mail · " + m.groupValues[1], H.FAINT, 10.5.sp)
+                    T(m.groupValues[2], H.MUTED, 11.sp, maxLines = if (open) Int.MAX_VALUE else 4, modifier = ind)
+                } else Row {
+                    T("> ", H.GREEN, 12.sp, FontWeight.Bold)
+                    T(raw, H.FG, 12.sp, maxLines = if (open) Int.MAX_VALUE else 12, modifier = Modifier.weight(1f))
+                }
             }
         }
-        "Ask" -> Column(Modifier.fillMaxWidth().background(H.ACCENT.copy(alpha = .08f)).border(1.dp, H.ACCENT).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            T(v.str("title"), H.FG, 12.5.sp, FontWeight.SemiBold, maxLines = 4)
-            if (v.str("detail").isNotEmpty()) T(v.str("detail"), H.MUTED, 11.5.sp, maxLines = 20)
+        "Text" -> Row {
+            T("\u25CF ", H.FG, 12.sp)
+            T(v.str("text"), H.FG, 12.sp, maxLines = Int.MAX_VALUE, modifier = Modifier.weight(1f))
+        }
+        "Thinking" -> {
+            var open by remember { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().clickable { open = !open }) {
+                T("thinking", H.FAINT, 10.5.sp)
+                T(v.str("text"), H.FAINT, 11.sp, maxLines = if (open) Int.MAX_VALUE else 5, modifier = ind)
+            }
+        }
+        "Tool" -> ToolBlock(v)
+        "Plan" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            T("plan", H.FAINT, 10.5.sp)
+            for (it in v.optJSONArray("items").objs()) {
+                val s = it.str("state")
+                val done = s == "Done" || s == "Completed" || s == "completed"
+                val doing = s == "Active" || s == "InProgress" || s == "in_progress"
+                Row(ind) {
+                    T(if (done) "[x] " else if (doing) "[~] " else "[ ] ", if (doing) H.AMBER else H.FAINT, 11.5.sp)
+                    T(it.str("text").ifEmpty { it.str("title") }, if (done) H.FAINT else H.FG, 11.5.sp, maxLines = 4, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        "Ask" -> Column(Modifier.fillMaxWidth().border(1.dp, H.AMBER).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            T(v.str("title"), H.FG, 12.sp, FontWeight.SemiBold, maxLines = 6)
+            if (v.str("detail").isNotEmpty()) T(v.str("detail"), H.MUTED, 11.sp, maxLines = 20)
             val answered = !v.isNull("answered")
             val opts = v.optJSONArray("options")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -282,12 +313,8 @@ private fun BlockView(run: Int, index: Int, b: JSONObject) {
                 }
             }
         }
-        "Notice" -> T(v.str("text"), if (v.optBoolean("error")) H.RED else H.AMBER, 11.5.sp, maxLines = 10)
-        "TurnEnd" -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).height(1.dp).background(H.LINE))
-            T("  turn  ·  %.1fs  ·  $%.3f  ".format(v.optLong("duration_ms") / 1000.0, v.optDouble("cost_usd")), H.FAINT, 10.sp)
-            Box(Modifier.weight(1f).height(1.dp).background(H.LINE))
-        }
+        "Notice" -> T(v.str("text"), if (v.optBoolean("error")) H.RED else H.AMBER, 11.sp, maxLines = 10)
+        "TurnEnd" -> T("%.1fs  \u00B7  $%.3f".format(v.optLong("duration_ms") / 1000.0, v.optDouble("cost_usd")), H.FAINT, 10.sp)
         else -> T(kind, H.FAINT, 10.sp)
     }
 }
@@ -295,22 +322,23 @@ private fun BlockView(run: Int, index: Int, b: JSONObject) {
 @Composable
 private fun ToolBlock(v: JSONObject) {
     var open by remember { mutableStateOf(false) }
-    val state = v.str("state")
-    val c = when (state) { "Done", "Completed" -> H.GREEN; "Failed", "Error" -> H.RED; "Running", "Pending" -> H.AMBER; else -> H.FAINT }
-    Column(Modifier.fillMaxWidth().border(1.dp, H.LINE).clickable { open = !open }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Pip(c); Spacer(Modifier.width(8.dp))
-            T(v.str("kind").lowercase().ifEmpty { "tool" }, H.STEEL, 11.sp); Spacer(Modifier.width(8.dp))
-            T(v.str("title"), H.FG, 11.5.sp, modifier = Modifier.weight(1f))
-            Ico(if (open) "chevron-down" else "chevron-right", 12.dp, H.FAINT)
+    val c = when (v.str("state")) { "Done", "Completed" -> H.GREEN; "Failed", "Error" -> H.RED; "Running", "Pending" -> H.AMBER; else -> H.FAINT }
+    val title = v.str("title").ifEmpty { v.str("kind").ifEmpty { "tool" } }
+    val detail = v.str("detail")
+    val out = v.str("output").trim()
+    val d = v.optJSONObject("diff")
+    val ind = Modifier.padding(start = 14.dp)
+    Column(Modifier.fillMaxWidth().clickable { open = !open }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row {
+            T("\u25CF ", c, 12.sp)
+            T(title, H.FG, 12.sp, FontWeight.SemiBold, maxLines = if (open) 6 else 2, modifier = Modifier.weight(1f))
         }
-        if (open) {
-            if (v.str("detail").isNotEmpty()) T(v.str("detail"), H.MUTED, 10.5.sp, maxLines = 30)
-            val d = v.optJSONObject("diff")
-            if (d != null) Box(Modifier.heightIn(max = 360.dp)) { DiffBody(d) }
-            if (v.str("output").isNotEmpty()) Box(Modifier.fillMaxWidth().background(H.BG).padding(6.dp).horizontalScroll(rememberScrollState())) {
-                T(v.str("output").take(8000), H.FAINT, 10.5.sp, maxLines = 80)
-            }
+        if (detail.isNotEmpty() && detail != title) T(detail, H.FAINT, 11.sp, maxLines = if (open) 30 else 1, modifier = ind)
+        if (d != null) T("+${d.optInt("added")} \u2212${d.optInt("removed")}  ${d.str("path")}", H.MUTED, 11.sp, modifier = ind)
+        if (out.isNotEmpty()) Row(ind) {
+            T("\u2514 ", H.FAINT, 11.sp)
+            T(if (open) out.take(8000) else out.lines().take(3).joinToString("\n"), H.FAINT, 11.sp, maxLines = if (open) 80 else 3, modifier = Modifier.weight(1f))
         }
+        if (open && d != null) Box(Modifier.heightIn(max = 360.dp)) { DiffBody(d) }
     }
 }
