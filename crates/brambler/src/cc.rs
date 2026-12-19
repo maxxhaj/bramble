@@ -12,7 +12,7 @@ use crate::{Brambler, Conn, View};
 
 const LH: f32 = 20.0;
 const SANS: &str = MONO; // terminal vibe: one mono font, like Claude Code
-const COLUMN: f32 = 900.0;
+const COLUMN: f32 = 100_000.0; // full width: no wasted margins
 const ORANGE: u32 = 0xd77757; // Claude's spinner colour
 const CODE: u32 = 0xe0a878; // inline code, Caelestia tertiary
 pub(crate) const ADD_BG: u32 = 0x233a1e;
@@ -36,17 +36,14 @@ fn chip(id: String, label: &str, on: bool) -> Stateful<Div> {
     div()
         .id(ElementId::Name(id.into()))
         .flex_none()
-        .h(px(24.))
-        .px(px(8.))
+        .h(px(20.))
+        .px(px(6.))
         .flex()
         .items_center()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(alpha(if on { ACCENT } else { LINE }, if on { 0.7 } else { 1. }))
-        .bg(alpha(ACCENT, if on { 0.12 } else { 0. }))
+        .rounded(px(4.))
         .font_family(MONO)
         .text_size(px(11.5))
-        .text_color(rgb(if on { FG } else { MUTED }))
+        .text_color(rgb(if on { ACCENT } else { FAINT }))
         .cursor_pointer()
         .hover(|d| d.text_color(rgb(FG)).bg(alpha(PANEL_HI, 1.)))
         .child(label.to_string())
@@ -273,15 +270,35 @@ impl Brambler {
         let size = self.cc_size;
         Some(match b {
             Block::User { text } => match mail(text) {
-                Some((from, body)) => div()
-                    .flex()
-                    .text_color(rgb(FAINT))
-                    .font_family(MONO)
-                    .text_size(px(size - 1.))
-                    .line_height(px((size - 1.) * 1.5))
-                    .child(gutter((size - 1.) * 1.5, crate::view::icon("mail", 12., FAINT).into_any_element()))
-                    .child(div().flex_1().min_w_0().child(format!("mail · {from}")).child(div().text_color(rgb(MUTED)).child(body.to_string())))
-                    .into_any_element(),
+                Some((from, body)) => {
+                    let open = self.expanded.contains(&(run, i));
+                    let all: Vec<&str> = body.lines().collect();
+                    let shown = if open { all.len() } else { all.len().min(3) };
+                    let mut col = div().flex_1().min_w_0().child(div().child(format!("mail · {from}")));
+                    for l in &all[..shown] {
+                        col = col.child(div().text_color(rgb(MUTED)).child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
+                    }
+                    if all.len() > shown {
+                        col = col.child(div().child(format!("... +{} lines (click to expand)", all.len() - shown)));
+                    } else if open && all.len() > 3 {
+                        col = col.child(div().child("(click to collapse)"));
+                    }
+                    div()
+                        .id(key("ml"))
+                        .cursor_pointer()
+                        .flex()
+                        .text_color(rgb(FAINT))
+                        .font_family(MONO)
+                        .text_size(px(size - 1.))
+                        .line_height(px((size - 1.) * 1.5))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle(run, i);
+                            cx.notify();
+                        }))
+                        .child(gutter((size - 1.) * 1.5, crate::view::icon("mail", 12., FAINT).into_any_element()))
+                        .child(col)
+                        .into_any_element()
+                }
                 None => div()
                     .flex()
                     .px(px(6.))
@@ -491,8 +508,8 @@ impl Brambler {
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(20.))
-            .h(px(46.))
+            .px(px(10.))
+            .h(px(30.))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(div().size(px(8.)).flex_none().rounded_full().bg(rgb(dot)))
@@ -507,6 +524,19 @@ impl Brambler {
                     .children((!role.is_empty()).then(|| lbl(role)))
                     .child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(rgb(if status == AgentStatus::NeedsYou { RED } else { FAINT })).child([word.to_string(), doing, cost].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))),
             )
+    }
+
+    /// What you can change, as plain text links under the prompt (like Claude Code's footer).
+    fn run_controls(&self, id: RunId, cx: &mut Context<Self>) -> Div {
+        let status = self.runs.iter().find(|r| r.id == id).map_or(AgentStatus::Unknown, |r| r.status);
+        let text = self.transcript_text(id);
+        let tools = self.cc_tools;
+        let size = self.cc_size;
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(2.))
             .child(chip("ck-auto".into(), if self.cc_auto { "auto: on" } else { "auto: off" }, self.cc_auto).on_click(cx.listener(|this, _, _, cx| {
                 this.cc_auto = !this.cc_auto;
                 crate::tools::set_auto(this.cc_auto);
@@ -575,7 +605,7 @@ impl Brambler {
             now.saturating_sub(r.started_at)
         });
         let empty = self.draft.is_empty();
-        let bottom = div().flex_none().px(px(20.)).pb(px(12.)).pt(px(6.)).flex().justify_center().child(
+        let bottom = div().flex_none().px(px(10.)).pb(px(6.)).pt(px(4.)).flex().justify_center().child(
             div()
                 .w_full()
                 .max_w(px(COLUMN))
@@ -606,15 +636,15 @@ impl Brambler {
                     mono()
                         .flex()
                         .justify_between()
-                        .px(px(4.))
+                        .items_center()
                         .text_size(px(11.5))
                         .text_color(rgb(FAINT))
+                        .child(self.run_controls(id, cx))
                         .child(match status {
-                            AgentStatus::NeedsYou => "needs your answer above · shift+tab auto mode".to_string(),
-                            AgentStatus::Working => "enter queues · esc interrupts · shift+tab auto mode".to_string(),
-                            _ => "enter send · shift+enter newline · shift+tab auto mode · esc back".to_string(),
-                        })
-                        .child(model),
+                            AgentStatus::NeedsYou => format!("needs you · {model}"),
+                            AgentStatus::Working => format!("esc interrupts · {model}"),
+                            _ => model,
+                        }),
                 ),
         );
 
@@ -626,7 +656,7 @@ impl Brambler {
             .flex_col()
             .bg(rgb(BG))
             .child(self.run_head(id, cx))
-            .child(div().id("run-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).px(px(20.)).flex().justify_center().child(flow))
+            .child(div().id("run-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).px(px(10.)).child(flow))
             .child(bottom)
     }
 
