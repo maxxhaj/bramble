@@ -28,6 +28,8 @@ object Link {
     private var started = false
 
     var server by mutableStateOf("")
+    /** Run screen: answer plain Allow questions for me (saved in prefs "bramble"). */
+    var autoAllow by mutableStateOf(false)
     var up by mutableStateOf(false)
     var connecting by mutableStateOf(false)
     var connErr by mutableStateOf("")
