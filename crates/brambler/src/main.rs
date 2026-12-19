@@ -248,6 +248,12 @@ struct Brambler {
     view: View,
     /// Collapsed-by-default rows (thinking, tool output) that the user opened.
     expanded: HashSet<(RunId, u32)>,
+    /// Run view: tool rows 0 compact / 1 open / 2 hidden, thinking shown, prose size.
+    cc_tools: u8,
+    cc_think: bool,
+    cc_size: f32,
+    /// Allow every permission question that is a plain Allow/Always/Deny (never a real question).
+    cc_auto: bool,
     /// Mirror of the composer's text (kept in sync on every change).
     draft: String,
     composer: Entity<gpui_kit::component::input::TextareaState>,
@@ -606,6 +612,10 @@ impl Brambler {
             opened: HashSet::new(),
             view: View::Board,
             expanded: HashSet::new(),
+            cc_tools: 0,
+            cc_think: false,
+            cc_size: 13.,
+            cc_auto: crate::tools::auto_on(),
             draft: String::new(),
             composer,
             want_focus: Some(true),
@@ -1122,6 +1132,7 @@ impl Brambler {
                     if stick {
                         self.scroll.scroll_to_bottom();
                     }
+                    self.auto_answer();
                 }
                 ServerMsg::Block { run, index, block } => {
                     let stick = self.at_bottom(); // follow the stream only if the reader is already at the end
@@ -1133,6 +1144,7 @@ impl Brambler {
                     if stick {
                         self.scroll.scroll_to_bottom();
                     }
+                    self.auto_answer();
                 }
                 ServerMsg::RunStarted { run } => {
                     self.opened.insert(run); // the starter receives its transcript unasked
@@ -1257,6 +1269,27 @@ impl Brambler {
             v.push(id);
         }
         v
+    }
+
+    /// Auto mode: say Allow to plain permission questions (first option Allow). Real questions are left for you.
+    pub(crate) fn auto_answer(&mut self) {
+        if !self.cc_auto {
+            return;
+        }
+        let mut todo = Vec::new();
+        for (run, v) in &self.blocks {
+            for (i, b) in v.iter().enumerate() {
+                if let Block::Ask { title, options, answered: None, .. } = b {
+                    if options.first().map_or(false, |o| o.eq_ignore_ascii_case("allow")) {
+                        todo.push((*run, i as u32, title.clone()));
+                    }
+                }
+            }
+        }
+        for (run, i, title) in todo {
+            self.answer(run, i, 0);
+            self.say(false, format!("auto mode allowed: {title}"));
+        }
     }
 
     fn open_needed(&mut self) {

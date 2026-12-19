@@ -165,3 +165,21 @@ pub fn notify_mac(title: &str, body: &str) {
     let script = format!("display notification \"{}\" with title \"Bramble\" subtitle \"{}\" sound name \"Pop\"", esc(body), esc(title));
     let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
 }
+
+fn auto_file() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/bramble/auto-mode")
+}
+
+/// Auto mode survives restarts: it is on while this file exists.
+pub(crate) fn auto_on() -> bool {
+    auto_file().exists()
+}
+
+pub(crate) fn set_auto(on: bool) {
+    let f = auto_file();
+    if on {
+        let _ = std::fs::write(&f, "1");
+    } else {
+        let _ = std::fs::remove_file(&f);
+    }
+}
