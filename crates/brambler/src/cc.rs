@@ -178,7 +178,71 @@ fn todos(items: &[PlanItem]) -> Div {
     d
 }
 
+/// Commands the run composer understands itself (a headless run has no slash commands of its own).
+const COMMANDS: &[(&str, &str)] = &[
+    ("/auto", "allow plain permission questions for you  (/auto on | off)"),
+    ("/permissions", "what is allowed right now"),
+    ("/tools", "compact | open | hide  (/tools open)"),
+    ("/thinking", "show or hide the agent's thinking"),
+    ("/size", "text size, 11 to 20  (/size 14)"),
+    ("/copy", "copy this transcript"),
+    ("/stop", "interrupt the agent"),
+];
+
 impl Brambler {
+    /// A slash command typed in a run. True when handled here; anything else goes to the agent as typed.
+    pub(crate) fn slash(&mut self, run: RunId, line: &str, cx: &mut Context<Self>) -> bool {
+        let mut it = line.split_whitespace();
+        let cmd = it.next().unwrap_or("");
+        let arg = it.next().unwrap_or("");
+        match cmd {
+            "/auto" => {
+                self.cc_auto = match arg {
+                    "on" => true,
+                    "off" => false,
+                    _ => !self.cc_auto,
+                };
+                crate::tools::set_auto(self.cc_auto);
+                self.say(false, if self.cc_auto { "auto mode on: plain permission questions are allowed for you".into() } else { "auto mode off: you answer every permission question".into() });
+                self.auto_answer();
+            }
+            "/permissions" => {
+                let s = if self.cc_auto { "auto mode is ON: every plain Allow question is allowed for you; real questions still come to you. /auto off to stop." } else { "auto mode is OFF: every permission question waits for you (1 allow, 2 allow always, 3 deny). /auto on, or shift+tab." };
+                self.say(false, s.into());
+            }
+            "/tools" => {
+                self.cc_tools = match arg {
+                    "open" | "full" => 1,
+                    "hide" | "hidden" => 2,
+                    "compact" => 0,
+                    _ => (self.cc_tools + 1) % 3,
+                };
+                self.expanded.clear();
+                self.say(false, format!("tools: {}", ["compact", "open", "hidden"][self.cc_tools.min(2) as usize]));
+            }
+            "/thinking" => {
+                self.cc_think = !self.cc_think;
+                self.expanded.clear();
+                self.say(false, if self.cc_think { "thinking shown".into() } else { "thinking folded".into() });
+            }
+            "/size" => match arg.parse::<f32>() {
+                Ok(n) => self.cc_size = n.clamp(11., 20.),
+                Err(_) => self.say(true, "usage: /size 14".into()),
+            },
+            "/copy" => {
+                let t = self.transcript_text(run);
+                cx.write_to_clipboard(ClipboardItem::new_string(t));
+                self.say(false, "transcript copied".into());
+            }
+            "/stop" => {
+                self.send(bramble_proto::ClientMsg::Interrupt { run });
+                self.say(false, "interrupt sent".into());
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Markdown as a page: sized headings, lists, check boxes, tables, code cards with a copy button.
     fn md(&self, src: &str, key: &str, size: f32, cx: &mut Context<Self>) -> Div {
         let lh = size * 1.6;
@@ -619,6 +683,14 @@ impl Brambler {
                         .child(crate::view::icon("asterisk", 14., ORANGE))
                         .child(div().text_color(rgb(ORANGE)).child(format!("{activity}...")))
                         .child(div().text_color(rgb(FAINT)).child(format!("({}s · esc to interrupt)", elapsed.unwrap_or(0))))
+                }))
+                .children(self.draft.starts_with('/').then(|| {
+                    let typed = self.draft.split_whitespace().next().unwrap_or("/").to_string();
+                    let mut c = mono().flex().flex_col().px(px(10.)).py(px(6.)).rounded(px(5.)).bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_size(px(12.));
+                    for (name, what) in COMMANDS.iter().filter(|(n, _)| n.starts_with(typed.as_str())) {
+                        c = c.child(div().flex().gap(px(12.)).child(div().w(px(110.)).flex_none().text_color(rgb(ACCENT)).child(name.to_string())).child(div().text_color(rgb(MUTED)).child(what.to_string())));
+                    }
+                    c
                 }))
                 .child(
                     mono()

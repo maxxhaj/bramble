@@ -1364,6 +1364,9 @@ impl Brambler {
         match self.view {
             View::Term(_) | View::Live => return false, // a terminal has no composer; keys go straight to the shell
             View::Run(run) => {
+                if text.starts_with('/') && self.slash(run, &text, cx) {
+                    return true;
+                }
                 self.blocks.entry(run).or_default().push(Block::User { text: text.clone() }); // shown at once; the server's copy replaces by index
                 self.send(ClientMsg::Prompt { run, text });
                 self.scroll.scroll_to_bottom();
