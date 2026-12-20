@@ -114,7 +114,7 @@ fun Md(src: String, size: TextUnit = 12.sp) {
                         Row(Modifier.fillMaxWidth().background(if (head) H.PANEL_HI else Color.Transparent).padding(horizontal = 8.dp, vertical = 5.dp)) {
                             r.forEach { c ->
                                 Text(
-                                    inlineMd(c), color = if (head) H.FG else H.MUTED, fontSize = size - 1.sp, fontFamily = H.Mono,
+                                    inlineMd(c), color = if (head) H.FG else H.MUTED, fontSize = (size.value - 1f).sp, fontFamily = H.Mono,
                                     fontWeight = if (head) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f).padding(end = 6.dp),
                                 )
                             }
