@@ -215,6 +215,19 @@ fun RunScreen() {
     var prompt by remember(id) { mutableStateOf("") }
     val st = rememberLazyListState()
     LaunchedEffect(Link.blocks.size) { if (Link.blocks.isNotEmpty()) st.animateScrollToItem(Link.blocks.size - 1) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { Link.autoAllow = ctx.getSharedPreferences("bramble", 0).getBoolean("auto", false) }
+    // auto mode: plain permission questions (first option Allow) are answered for you; real questions are not
+    LaunchedEffect(Link.blocks.size, Link.autoAllow) {
+        if (!Link.autoAllow) return@LaunchedEffect
+        Link.blocks.forEachIndexed { i, b ->
+            val a = b.optJSONObject("Ask") ?: return@forEachIndexed
+            val opts = a.optJSONArray("options")
+            if (a.isNull("answered") && opts != null && opts.length() > 0 && opts.optString(0).equals("allow", ignoreCase = true)) {
+                Link.msg("Answer", JSONObject().put("run", id).put("block", i).put("option", 0))
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).clickable { Link.closeRun() }, contentAlignment = Alignment.Center) { Ico("chevron-left", 18.dp) }
@@ -228,6 +241,12 @@ fun RunScreen() {
                     info?.optDouble("cost_usd")?.takeIf { it > 0 }?.let { "$%.2f".format(it) },
                 ).joinToString("  ·  "), H.FAINT, 10.5.sp)
             }
+            Key(if (Link.autoAllow) "auto on" else "auto", primary = Link.autoAllow, needsVm = false) {
+                Link.autoAllow = !Link.autoAllow
+                ctx.getSharedPreferences("bramble", 0).edit().putBoolean("auto", Link.autoAllow).apply()
+                Link.say(if (Link.autoAllow) "auto mode: permission questions are allowed for you" else "auto mode off")
+            }
+            Spacer(Modifier.width(6.dp))
             if (info?.optBoolean("alive") == true) {
                 if (info.str("status") == "Working") Key("stop", icon = "square") { Link.msg("Interrupt", JSONObject().put("run", id)) }
                 Spacer(Modifier.width(6.dp))
@@ -277,7 +296,7 @@ private fun BlockView(run: Int, index: Int, b: JSONObject) {
         }
         "Text" -> Row {
             T("\u25CF ", H.FG, 12.sp)
-            T(v.str("text"), H.FG, 12.sp, maxLines = Int.MAX_VALUE, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f)) { Md(v.str("text")) }
         }
         "Thinking" -> {
             var open by remember { mutableStateOf(false) }
