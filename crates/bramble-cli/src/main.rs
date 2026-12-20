@@ -658,6 +658,23 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // mode RUN default|acceptEdits|plan|bypassPermissions: Claude Code permission mode of a live run (v40)
+        "mode" => {
+            let run: u32 = args.get(1).and_then(|s| s.parse().ok()).context("usage: bramble mode RUN default|acceptEdits|plan|bypassPermissions")?;
+            let mode = args.get(2).cloned().context("usage: bramble mode RUN default|acceptEdits|plan|bypassPermissions")?;
+            write_msg(&mut w, &ClientMsg::SetMode { run, mode }).await?;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::ModeSet { run: id, mode, ok, msg }) if id == run => {
+                        if ok { println!("run {run}: {mode}"); return Ok(()); }
+                        bail!("run {run}: {msg}");
+                    }
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    Some(_) => {}
+                    None => bail!("connection closed"),
+                }
+            }
+        }
         // digest [SINCE_UNIX] [--raw]: the morning card as text
         "digest" => {
             let since = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);

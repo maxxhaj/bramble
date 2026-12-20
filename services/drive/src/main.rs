@@ -371,6 +371,7 @@ fn tools() -> Value {
         t("schedule", "Do something later, even with no app open. Give one of: session+text (type into a session), project+prompt (start a Claude task), cmd (shell command, needs Minhaj's allow). when: 15m, 2h, HH:MM (VM clock), or unix seconds.", json!({"when": s("15m | 2h | 09:30"), "session": s("session to tell"), "text": s("what to type"), "project": s("project for a new task"), "prompt": s("task prompt"), "cmd": s("shell command (asks Minhaj)"), "cwd": s("folder for cmd, default the project or ~/work")}), &["when"]),
         t("scheduled", "Pending scheduled jobs and the latest finished ones.", json!({}), &[]),
         t("agents", "Agents started from the bramble apps (not tmux sessions): id, folder, task, status, cost.", json!({}), &[]),
+        t("set_mode", "Set a live claude agent's permission mode: default (asks for risky steps), acceptEdits (file edits without asking), plan (read-only planning), bypassPermissions (asks nothing; only with Minhaj's yes). Agy agents have no modes. A lead may set only its own workers.", json!({"id": json!({"type": "integer"}), "mode": json!({"type": "string", "enum": ["default", "acceptEdits", "plan", "bypassPermissions"]})}), &["id", "mode"]),
         t("stop_agent", "Stop an agent by id (see agents/leads). Leads and workers of tasks, and anything a Claude app started, stop at once (their worktree and commits stay). Other agents ask Minhaj first. Returns whether it really stopped.", json!({"id": json!({"type": "integer"})}), &["id"]),
         t("run", "Run a shell command on the VM and return its output. Always asks Minhaj first (allow/deny card). Prefer new_session for real work.", json!({"cmd": s("bash command"), "cwd": s("folder under ~/work"), "timeout_s": json!({"type": "integer", "description": "default 120, max 1800"})}), &["cmd"]),
         t("start_lead", "Product-manager move: start a LEAD (senior dev) on a goal. Makes a fresh git worktree + branch in the project and a Claude lead working in it; it shows in the bramble apps under tasks, where Minhaj can talk to it too. Give a real brief: goal, why, done-when, constraints. Then keep driving it with tell_lead / wait_lead until done. One lead per goal; reuse an open lead for follow-ups. Pick the lead to fit the job: role (a team profile, see roles) or agent + model + effort.", json!({"project": s("project name"), "title": s("short task title"), "brief": s("goal, context, acceptance criteria, constraints"), "role": s("team profile name (see roles); default opus"), "agent": s("claude | agy (overrides role)"), "model": s("exact model id, e.g. claude-opus-5-5, claude-sonnet-5-5, gemini-4-neon-high (overrides role)"), "effort": s("low | medium | high | xhigh | max (for agy it picks the model's tier)"), "team": json!({"type": "array", "description": "optional preset workers started with the lead (the lead may keep, re-task or stop them): [{title, brief, why, role | agent+model+effort}]", "items": {"type": "object"}})}), &["project", "title", "brief"]),
@@ -627,6 +628,22 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
         "agents" => {
             let v: Vec<Value> = c.runs.iter().map(|r| json!({"id": r.id, "folder": r.cwd, "title": r.title, "status": status(r.status), "doing": r.activity, "cost_usd": r.cost_usd, "started_at": r.started_at})).collect();
             Ok(serde_json::to_string_pretty(&v)?)
+        }
+        "set_mode" => {
+            let id = a.get("id").and_then(Value::as_u64).context("id is required")? as u32;
+            let mode = a.get("mode").and_then(Value::as_str).context("mode is required")?.to_string();
+            if caller().is_some() {
+                own_worker(c, id)?;
+            }
+            if mode == "bypassPermissions" {
+                c.approve(&format!("let agent {id} skip all permission asks"), &format!("{} wants agent {id} in bypassPermissions: it would run anything without asking you.", from())).await?;
+            }
+            let m = mode.clone();
+            let r = c.ask(ClientMsg::SetMode { run: id, mode: m }, |x| match x {
+                ServerMsg::ModeSet { run, ok, msg, .. } if *run == id => Some(if *ok { Ok(()) } else { Err(anyhow::anyhow!("{msg}")) }),
+                _ => None,
+            }).await;
+            r.map(|()| format!("agent {id} is now in {mode} mode"))
         }
         "stop_agent" => {
             let id = a.get("id").and_then(Value::as_u64).context("id is required")? as u32;
@@ -925,7 +942,7 @@ mod tests {
         assert!(plain(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let l = plain(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let names: Vec<&str> = l["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["projects", "sessions", "new_project", "new_session", "send", "read", "close_session", "artifacts", "list_dir", "read_file", "write_file", "show", "ask_minhaj", "schedule", "scheduled", "agents", "stop_agent", "run", "start_lead", "leads", "tell_lead", "wait_lead", "deny_lead_ask", "lead_diff", "spawn_worker", "roles", "workers", "tell_agent", "wait_agent", "digest", "mesh", "mesh_send"]);
+        assert_eq!(names, ["projects", "sessions", "new_project", "new_session", "send", "read", "close_session", "artifacts", "list_dir", "read_file", "write_file", "show", "ask_minhaj", "schedule", "scheduled", "agents", "set_mode", "stop_agent", "run", "start_lead", "leads", "tell_lead", "wait_lead", "deny_lead_ask", "lead_diff", "spawn_worker", "roles", "workers", "tell_agent", "wait_agent", "digest", "mesh", "mesh_send"]);
         assert_eq!(plain(&json!({"jsonrpc":"2.0","id":3,"method":"nope"})).unwrap()["error"]["code"], -32601);
         assert!(plain(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call"})).is_none());
     }

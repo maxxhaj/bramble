@@ -885,6 +885,25 @@ impl Run {
         self.begin_turn();
     }
 
+    /// v40: Claude Code's permission mode, set live over stream-json. Agy runs have none.
+    pub fn set_mode(&self, mode: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(MODES.contains(&mode), "mode must be one of {}", MODES.join(", "));
+        anyhow::ensure!(self.info.lock().kind == AgentKind::Claude, "only claude runs have permission modes");
+        anyhow::ensure!(self.pid.is_some(), "run is not live");
+        self.send(json!({"type":"control_request","request_id":format!("mode{}", now()),"request":{"subtype":"set_permission_mode","mode":mode}}));
+        self.dir_write("mode", mode);
+        Ok(())
+    }
+
+    /// Mode last set for this run, if any.
+    pub fn mode(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.join("mode")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    fn dir_write(&self, name: &str, v: &str) {
+        let _ = std::fs::write(self.dir.join(name), v);
+    }
+
     pub fn interrupt(&self) {
         match self.info.lock().kind {
             AgentKind::Claude => self.send(json!({"type":"control_request","request_id":format!("int{}", now()),"request":{"subtype":"interrupt"}})),
@@ -1649,6 +1668,8 @@ pub fn trust(dir: &str) {
         }
     }
 }
+pub const MODES: [&str; 4] = ["default", "acceptEdits", "plan", "bypassPermissions"];
+
 static TRUST_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]

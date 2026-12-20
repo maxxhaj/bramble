@@ -574,6 +574,9 @@ where
             if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
                 continue;
             }
+            if matches!(m, ServerMsg::RunModes(_) | ServerMsg::ModeSet { .. }) && ver_fwd.load(Ordering::Relaxed) < 40 {
+                continue;
+            }
             if matches!(m, ServerMsg::TaskOrigins(_)) && ver_fwd.load(Ordering::Relaxed) < 38 {
                 continue;
             }
@@ -676,6 +679,9 @@ where
                     tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
                     if version >= 38 {
                         tx.send(ServerMsg::TaskOrigins(origin::all())).await?;
+                    }
+                    if version >= 40 {
+                        tx.send(ServerMsg::RunModes(run_modes(&hub))).await?;
                     }
                     if version >= 33 {
                         tx.send(ServerMsg::TaskExtras(hub.prompts.extras(&hub.tasks.snapshot(), &hub.runs.list()))).await?;
@@ -858,6 +864,14 @@ where
                     if let Some(r) = hub.runs.get(run) {
                         r.interrupt();
                     }
+                }
+                ClientMsg::SetMode { run, mode } => {
+                    let r = match hub.runs.get(run) { Some(r) => r.set_mode(&mode), None => Err(anyhow::anyhow!("no run {run}")) };
+                    let (ok, msg) = match r { Ok(()) => (true, String::new()), Err(e) => (false, format!("{e:#}")) };
+                    if ok {
+                        let _ = events.send(ServerMsg::RunModes(run_modes(&hub)));
+                    }
+                    tx.send(ServerMsg::ModeSet { run, mode, ok, msg }).await?;
                 }
                 ClientMsg::StopRun { run } => {
                     if let Some(r) = hub.runs.get(run) {
@@ -2244,6 +2258,11 @@ async fn new_team(
 
 fn now_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// v40: (run, mode) for live claude runs with a mode set.
+fn run_modes(hub: &Hub) -> Vec<(u32, String)> {
+    hub.runs.list().into_iter().filter(|i| i.alive).filter_map(|i| hub.runs.get(i.id)?.mode().map(|m| (i.id, m))).collect()
 }
 
 /// Make the task's worktree and start its lead (NewTask and the scheduler).
