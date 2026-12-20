@@ -25,14 +25,20 @@ pub enum Md {
     /// indent level, ordered number if any
     Item(usize, Option<u32>, Inline),
     Quote(Inline),
-    Code(String),
+    /// language (may be empty), source
+    Code(String, String),
+    /// `- [ ]` / `- [x]`
+    Task(usize, bool, Inline),
+    /// header cells, body rows
+    Table(Vec<Inline>, Vec<Vec<Inline>>),
     Rule,
 }
 
 pub fn parse(src: &str) -> Vec<Md> {
     let mut out = Vec::new();
     let mut para: Vec<&str> = Vec::new();
-    let mut code: Option<String> = None;
+    let mut code: Option<(String, String)> = None;
+    let mut table: Vec<&str> = Vec::new();
     let flush = |para: &mut Vec<&str>, out: &mut Vec<Md>| {
         if !para.is_empty() {
             out.push(Md::Para(inline(&para.join(" "))));
@@ -40,9 +46,10 @@ pub fn parse(src: &str) -> Vec<Md> {
         }
     };
     for line in src.lines() {
-        if let Some(buf) = code.as_mut() {
+        if let Some((_, buf)) = code.as_mut() {
             if line.trim_start().starts_with("```") {
-                out.push(Md::Code(code.take().unwrap().trim_end().to_string()));
+                let (lang, src) = code.take().unwrap();
+                out.push(Md::Code(lang, src.trim_end().to_string()));
             } else {
                 buf.push_str(line);
                 buf.push('\n');
@@ -51,9 +58,15 @@ pub fn parse(src: &str) -> Vec<Md> {
         }
         let t = line.trim_start();
         let indent = (line.len() - t.len()) / 2;
-        if t.starts_with("```") {
+        if t.starts_with('|') {
             flush(&mut para, &mut out);
-            code = Some(String::new());
+            table.push(t);
+            continue;
+        }
+        end_table(&mut table, &mut out);
+        if let Some(l) = t.strip_prefix("```") {
+            flush(&mut para, &mut out);
+            code = Some((l.trim().to_string(), String::new()));
         } else if t.is_empty() {
             flush(&mut para, &mut out);
         } else if matches!(t, "---" | "***" | "___") {
@@ -68,7 +81,11 @@ pub fn parse(src: &str) -> Vec<Md> {
             out.push(Md::Quote(inline(q)));
         } else if let Some(i) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
             flush(&mut para, &mut out);
-            out.push(Md::Item(indent, None, inline(i)));
+            match (i.strip_prefix("[ ] "), i.strip_prefix("[x] ").or_else(|| i.strip_prefix("[X] "))) {
+                (Some(r), _) => out.push(Md::Task(indent, false, inline(r))),
+                (_, Some(r)) => out.push(Md::Task(indent, true, inline(r))),
+                _ => out.push(Md::Item(indent, None, inline(i))),
+            }
         } else if let Some((n, rest)) = t.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
             flush(&mut para, &mut out);
             out.push(Md::Item(indent, n.parse().ok(), inline(rest)));
@@ -76,11 +93,32 @@ pub fn parse(src: &str) -> Vec<Md> {
             para.push(t);
         }
     }
-    if let Some(c) = code {
-        out.push(Md::Code(c.trim_end().to_string())); // unterminated fence while streaming
+    if let Some((lang, c)) = code {
+        out.push(Md::Code(lang, c.trim_end().to_string())); // unterminated fence while streaming
     }
+    end_table(&mut table, &mut out);
     flush(&mut para, &mut out);
     out
+}
+
+fn cells(l: &str) -> Vec<Inline> {
+    l.trim().trim_matches('|').split('|').map(|c| inline(c.trim())).collect()
+}
+
+/// Pipe lines become a table when the second one is a `---|---` rule; otherwise they stay text.
+fn end_table(t: &mut Vec<&str>, out: &mut Vec<Md>) {
+    if t.is_empty() {
+        return;
+    }
+    let rule = t.get(1).map_or(false, |l| l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) && l.contains('-'));
+    if rule {
+        out.push(Md::Table(cells(t[0]), t[2..].iter().map(|l| cells(l)).collect()));
+    } else {
+        for l in t.iter() {
+            out.push(Md::Para(inline(l)));
+        }
+    }
+    t.clear();
 }
 
 /// Inline spans. An unclosed marker is plain text, so half-streamed `**bo`
@@ -139,9 +177,12 @@ mod tests {
         assert_eq!(p.spans.iter().map(|s| s.1).collect::<Vec<_>>(), [Mark::Bold, Mark::Code, Mark::Link]);
         assert_eq!(&p.text[p.spans[0].0.clone()], "bold");
         assert!(matches!(md[2], Md::Item(0, None, _)) && matches!(md[3], Md::Item(1, None, _)) && matches!(md[4], Md::Item(0, Some(1), _)));
-        assert_eq!(md[5], Md::Code("fn main() {}".into()));
+        assert_eq!(md[5], Md::Code("rust".into(), "fn main() {}".into()));
         // streaming: unclosed markers stay literal, unterminated fence still renders
         assert_eq!(inline("a **bo").text, "a **bo");
-        assert_eq!(parse("```\nlet x").pop(), Some(Md::Code("let x".into())));
+        assert_eq!(parse("```\nlet x").pop(), Some(Md::Code("".into(), "let x".into())));
+        let t = parse("| a | b |\n|---|---|\n| 1 | **2** |\n\n- [x] done\n- [ ] todo");
+        assert!(matches!(&t[0], Md::Table(h, r) if h.len() == 2 && r.len() == 1));
+        assert!(matches!(t[1], Md::Task(0, true, _)) && matches!(t[2], Md::Task(0, false, _)));
     }
 }

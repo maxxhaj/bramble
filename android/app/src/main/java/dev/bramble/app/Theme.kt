@@ -36,28 +36,28 @@ import androidx.compose.ui.unit.sp
  * near-black panels, bone text, crimson only on focus / selection / primary.
  */
 object H {
-    val BG = Color(0xFF0B0D1A)
-    val FG = Color(0xFFF1EBDD)
-    val PANEL = Color(0xFF11142A)
-    val PANEL_HI = Color(0xFF1B1F3D)
-    val LINE = Color(0xFF262B4D)
-    val MUTED = Color(0xFF9FA2BF)
-    val FAINT = Color(0xFF5F6486)
-    val ACCENT = Color(0xFFF2C14E)
-    val GREEN = Color(0xFF6FD3A0)
-    val AMBER = Color(0xFF8CB4FF)
-    val RED = Color(0xFFFF6A55)
-    val COPPER = Color(0xFFC98F5F)
-    val STEEL = Color(0xFFC6C8DC)
+    val BG = Color(0xFF0D1117)
+    val FG = Color(0xFFE6EDF3)
+    val PANEL = Color(0xFF161B22)
+    val PANEL_HI = Color(0xFF21262D)
+    val LINE = Color(0xFF30363D)
+    val MUTED = Color(0xFF8B949E)
+    val FAINT = Color(0xFF6E7681)
+    val ACCENT = Color(0xFF3FB950)
+    val GREEN = Color(0xFF3FB950)
+    val AMBER = Color(0xFFD29922)
+    val RED = Color(0xFFF85149)
+    val COPPER = Color(0xFFDB6D28)
+    val STEEL = Color(0xFFC9D1D9)
     /** the wolf dial's disk on Home */
-    val MOON = Color(0xFFA8A39D)
-    val GOLD = Color(0xFFF2C14E)
-    val BRONZE = Color(0xFF3B4170)
+    val MOON = Color(0xFF8B949E)
+    val GOLD = Color(0xFFD29922)
+    val BRONZE = Color(0xFF30363D)
     val CLAUDE = Color(0xFFD97757)
-    val AGY = Color(0xFFF0D9A0)
+    val AGY = Color(0xFF58A6FF)
 
-    /** The Mac's voice for chrome; code, paths and numbers stay in Krypton (Marcellus's zero looks like an O). */
-    val Ui = FontFamily(Font(R.font.marcellus_regular, FontWeight.Normal))
+    /** One monospace voice everywhere, like the Mac client. */
+    val Ui get() = Mono
 
     val Mono = FontFamily(
         Font(R.font.krypton_light, FontWeight.Light),
@@ -90,7 +90,7 @@ fun T(
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
 ) = Text(
-    text, color = color, fontSize = size, fontWeight = weight, fontFamily = if (codeLike(text)) H.Mono else H.Ui,
+    text, color = color, fontSize = size, fontWeight = weight, fontFamily = H.Mono,
     maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = modifier,
 )
 
