@@ -49,7 +49,8 @@ fn to_view(m: &mesh::Msg) -> MeshMsg {
         to: String::new(),
         at: m.received as u64,
         kind: m.kind.clone(),
-        text: clip(&m.text, 2000),
+        // full text: agents read replies through this view (it was cut at 2000 chars mid-sentence); 64k is only a runaway guard
+        text: clip(&m.text, 64_000),
         context: m.context_id.clone(),
         task: m.task_id.clone(),
         link: m.links.first().cloned(),
