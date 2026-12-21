@@ -852,7 +852,17 @@ where
                 }
                 ClientMsg::Prompt { run, text } => {
                     if let Some(r) = hub.runs.get(run) {
-                        r.prompt(text);
+                        let info = r.info.lock().clone();
+                        if !info.alive && info.role == Role::Lead && info.task.is_some() {
+                            // A lead whose process exited would swallow the message and sit Idle
+                            // forever; start a fresh lead in the same worktree with the brief.
+                            match revive_lead(&hub, &r, &text, &events) {
+                                Ok(id) => tx.send(ServerMsg::RunStarted { run: id }).await?,
+                                Err(e) => tx.send(ServerMsg::Error(format!("revive lead: {e:#}"))).await?,
+                            }
+                        } else {
+                            r.prompt(text);
+                        }
                     }
                 }
                 ClientMsg::Answer { run, block, option } => {
@@ -2258,6 +2268,24 @@ async fn new_team(
 
 fn now_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Start a new lead for a dead lead's task: same agent, model and worktree, its original
+/// brief, a note that it is a restart, then the new message.
+fn revive_lead(hub: &Hub, old: &agents::Run, text: &str, events: &broadcast::Sender<ServerMsg>) -> anyhow::Result<u32> {
+    let info = old.info.lock().clone();
+    let task = info.task.context("not a task run")?;
+    let brief = old.transcript(0).into_iter().find_map(|b| if let bramble_proto::Block::User { text } = b { Some(text) } else { None }).unwrap_or_default();
+    let prompt = format!(
+        "{brief}\n\n[bramble: the previous lead process (run {}) exited; you are a fresh lead in the same worktree. Check git status and git log for work already done, then continue.]\n\n{text}",
+        info.id
+    );
+    let model = (!info.model.is_empty()).then(|| info.model.clone());
+    let run = hub.runs.start(info.kind, Role::Lead, info.cwd.clone(), prompt, Some(task), model, events.clone())?;
+    let id = run.id();
+    hub.tasks.attach_run(task, id);
+    let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+    Ok(id)
 }
 
 /// v40: (run, mode) for live claude runs with a mode set.

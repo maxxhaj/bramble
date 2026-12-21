@@ -423,10 +423,9 @@ impl Runs {
             }
             AgentKind::Agy => {
                 let mut c = Command::new("agy");
+                // `agy acp` has no --model flag (it exited at once with "flags provided but
+                // not defined: -model"); the model is set over ACP after session/new.
                 c.arg("acp");
-                if let Some(m) = &model {
-                    c.args(["--model", m]);
-                }
                 c
             }
         };
@@ -1199,6 +1198,11 @@ impl Run {
         // A response to one of ours.
         if let Some(err) = v.get("error") {
             let msg = err["message"].as_str().unwrap_or("agent error").to_string();
+            if v["id"] == 3 {
+                // set_model refused: keep going on agy's default model, the prompt is already queued.
+                self.push(Block::Notice { text: format!("model not set, using agy's default: {msg}"), error: true });
+                return;
+            }
             self.push(Block::Notice {
                 text: msg,
                 error: true,
@@ -1212,6 +1216,9 @@ impl Run {
         if v["id"] == 2 {
             if let Some(sid) = res["sessionId"].as_str() {
                 *self.acp_session.lock() = Some(sid.to_string());
+                if let Some(m) = agy_model(&self.info.lock().model) {
+                    self.send(json!({"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{"sessionId":sid,"modelId":m}}));
+                }
                 let q: Vec<String> = std::mem::take(&mut *self.queued.lock());
                 // The first queued prompt was already shown as a User block.
                 for t in q {
@@ -1632,6 +1639,20 @@ pub fn clean_model(m: Option<String>) -> Option<String> {
     Some(format!("{name}@{effort}"))
 }
 
+/// agy model id for ACP session/set_model: "gemini-4-neon@high" → "gemini-4-neon-high";
+/// a full id ("gemini-4-neon-high") passes through. Empty → agy's default.
+fn agy_model(m: &str) -> Option<String> {
+    let m = m.trim();
+    if m.is_empty() {
+        return None;
+    }
+    Some(match m.split_once('@') {
+        Some((n, e)) if !e.is_empty() && !n.ends_with(&format!("-{e}")) => format!("{n}-{e}"),
+        Some((n, _)) => n.to_string(),
+        None => m.to_string(),
+    })
+}
+
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// v39: mark `dir` trusted for Claude Code (~/.claude.json projects.<dir>.hasTrustDialogAccepted),
@@ -1674,6 +1695,13 @@ static TRUST_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod model_tests {
+    #[test]
+    fn agy_models() {
+        assert_eq!(super::agy_model("gemini-4-neon@high").as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(super::agy_model("gemini-4-neon-high").as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(super::agy_model("gemini-4-neon-high@high").as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(super::agy_model(""), None);
+    }
     #[test]
     fn clean() {
         use super::clean_model as c;

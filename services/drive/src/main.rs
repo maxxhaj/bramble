@@ -286,7 +286,9 @@ impl Conn {
 
     /// The task's lead run (first Lead run attached to it).
     fn lead(&self, t: &TaskInfo) -> Result<RunInfo> {
-        t.runs.iter().filter_map(|id| self.runs.iter().find(|r| r.id == *id)).find(|r| r.role == Role::Lead).cloned().with_context(|| format!("task {} has no live lead", t.id))
+        // the live lead if there is one (a dead lead may have been revived as a newer run), else the latest
+        let leads: Vec<&RunInfo> = t.runs.iter().filter_map(|id| self.runs.iter().find(|r| r.id == *id)).filter(|r| r.role == Role::Lead).collect();
+        leads.iter().rev().find(|r| r.alive).or(leads.last()).map(|r| (*r).clone()).with_context(|| format!("task {} has no lead", t.id))
     }
 
     /// What a run said lately: its last `n` text blocks and any open question.
@@ -726,6 +728,9 @@ async fn call(c: &mut Conn, name: &str, a: &Value) -> Result<String> {
             let l = c.lead(&t)?;
             write_msg(&mut c.w, &ClientMsg::Prompt { run: l.id, text: format!("[from the product manager] {}", need(a, "text")?) }).await?;
             c.settle().await?;
+            if !l.alive {
+                return Ok(format!("the lead of task {} (run {}) had exited, so bramble started a fresh lead in the same worktree with the brief and your message; wait_lead task={} to follow it", t.id, l.id, t.id));
+            }
             Ok(format!("sent to the lead of task {} (it was {})", t.id, status(l.status)))
         }
         "wait_lead" => {
