@@ -244,7 +244,9 @@ fun RunScreen() {
             Key(if (Link.autoAllow) "auto on" else "auto", primary = Link.autoAllow, needsVm = false) {
                 Link.autoAllow = !Link.autoAllow
                 ctx.getSharedPreferences("bramble", 0).edit().putBoolean("auto", Link.autoAllow).apply()
-                Link.say(if (Link.autoAllow) "auto mode: permission questions are allowed for you" else "auto mode off")
+                // v41: tell the VM, so every run is auto-allowed even when no app has it open
+                if (Link.serverVersion >= 41) Link.msg("SetAuto", JSONObject().put("run", JSONObject.NULL).put("on", Link.autoAllow))
+                Link.say(if (Link.autoAllow) "auto mode: permission questions are allowed for you on every run, app open or not" else "auto mode off")
             }
             Spacer(Modifier.width(6.dp))
             if (info?.optBoolean("alive") == true) {

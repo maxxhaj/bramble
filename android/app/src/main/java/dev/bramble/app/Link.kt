@@ -338,6 +338,8 @@ object Link {
             "JobsDone" -> jobsDone = arr(v)
             "Digest" -> digest = v as JSONObject
             "Mesh" -> mesh = v as JSONObject
+            // v41: auto-allow lives on the VM, so it works with the app closed
+            "Auto" -> autoAllow = (v as JSONObject).optBoolean("all")
             "Vault" -> vault = arr(v)
             "VaultValue" -> { val o = v as JSONObject; vaultValues[o.str("module") + "/" + o.str("key")] = o.str("value") }
             "ScheduleDone" -> {
