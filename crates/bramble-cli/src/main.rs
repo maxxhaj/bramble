@@ -658,6 +658,34 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        // auto [on|off] [RUN|clear RUN]: server-side auto-allow of plain permission questions (v41)
+        "auto" => {
+            let (run, on) = match (args.get(1).map(|s| s.as_str()), args.get(2)) {
+                (None, _) => (None, None),
+                (Some("on"), r) => (r.map(|r| r.parse::<u32>()).transpose()?, Some(true)),
+                (Some("off"), r) => (r.map(|r| r.parse::<u32>()).transpose()?, Some(false)),
+                (Some("clear"), Some(r)) => (Some(r.parse::<u32>()?), None),
+                _ => bail!("usage: bramble auto [on|off] [RUN] | bramble auto clear RUN"),
+            };
+            if args.len() > 1 {
+                write_msg(&mut w, &ClientMsg::SetAuto { run, on: if run.is_none() { on.or(Some(false)) } else { on } }).await?;
+            }
+            // the server sends Auto on connect; after a SetAuto, skip that first one and wait for the update
+            let mut skip = args.len() > 1;
+            loop {
+                match read_msg(&mut r).await? {
+                    Some(ServerMsg::Auto { .. }) if skip => skip = false,
+                    Some(ServerMsg::Auto { all, runs }) => {
+                        println!("auto-allow for all runs: {}", if all { "ON" } else { "off" });
+                        for (id, v) in runs { println!("  run {id}: {}", if v { "on" } else { "off" }); }
+                        return Ok(());
+                    }
+                    Some(ServerMsg::Error(e)) => bail!(e),
+                    Some(_) => {}
+                    None => bail!("connection closed"),
+                }
+            }
+        }
         // mode RUN default|acceptEdits|plan|bypassPermissions: Claude Code permission mode of a live run (v40)
         "mode" => {
             let run: u32 = args.get(1).and_then(|s| s.parse().ok()).context("usage: bramble mode RUN default|acceptEdits|plan|bypassPermissions")?;

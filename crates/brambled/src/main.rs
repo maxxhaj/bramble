@@ -574,6 +574,9 @@ where
             if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
                 continue;
             }
+            if matches!(m, ServerMsg::Auto { .. }) && ver_fwd.load(Ordering::Relaxed) < 41 {
+                continue;
+            }
             if matches!(m, ServerMsg::RunModes(_) | ServerMsg::ModeSet { .. }) && ver_fwd.load(Ordering::Relaxed) < 40 {
                 continue;
             }
@@ -682,6 +685,9 @@ where
                     }
                     if version >= 40 {
                         tx.send(ServerMsg::RunModes(run_modes(&hub))).await?;
+                    }
+                    if version >= 41 {
+                        tx.send(auto_msg()).await?;
                     }
                     if version >= 33 {
                         tx.send(ServerMsg::TaskExtras(hub.prompts.extras(&hub.tasks.snapshot(), &hub.runs.list()))).await?;
@@ -882,6 +888,15 @@ where
                         let _ = events.send(ServerMsg::RunModes(run_modes(&hub)));
                     }
                     tx.send(ServerMsg::ModeSet { run, mode, ok, msg }).await?;
+                }
+                ClientMsg::SetAuto { run, on } => {
+                    agents::auto::set(run, on);
+                    for i in hub.runs.list().into_iter().filter(|i| i.alive) {
+                        if let Some(r) = hub.runs.get(i.id) {
+                            r.auto_answer_open();
+                        }
+                    }
+                    let _ = events.send(auto_msg());
                 }
                 ClientMsg::StopRun { run } => {
                     if let Some(r) = hub.runs.get(run) {
@@ -2286,6 +2301,12 @@ fn revive_lead(hub: &Hub, old: &agents::Run, text: &str, events: &broadcast::Sen
     hub.tasks.attach_run(task, id);
     let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
     Ok(id)
+}
+
+/// v41: auto-allow state for clients.
+fn auto_msg() -> ServerMsg {
+    let s = agents::auto::get();
+    ServerMsg::Auto { all: s.all, runs: s.runs.into_iter().collect() }
 }
 
 /// v40: (run, mode) for live claude runs with a mode set.

@@ -74,6 +74,33 @@ pub struct Run {
 /// Where run journals live. A run is a process in its own systemd scope that
 /// reads a fifo and appends to out.log, so it outlives brambled; a restarted
 /// brambled replays out.log to rebuild the transcript and carries on.
+/// v41: server-side auto-allow (state file auto.json next to runs/). Plain permission
+/// questions (a run asking to use a tool) are answered "allow once" here, so it no longer
+/// depends on a phone or Mac having the run open. Real questions are never auto-answered.
+pub mod auto {
+    use parking_lot::Mutex;
+    use std::collections::BTreeMap;
+    #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+    pub struct State { pub all: bool, pub runs: BTreeMap<u32, bool> }
+    static S: Mutex<Option<State>> = Mutex::new(None);
+    fn file() -> std::path::PathBuf { super::runs_dir().with_file_name("auto.json") }
+    pub fn get() -> State {
+        let mut g = S.lock();
+        g.get_or_insert_with(|| std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()).clone()
+    }
+    pub fn on(run: u32) -> bool { let s = get(); s.runs.get(&run).copied().unwrap_or(s.all) }
+    pub fn set(run: Option<u32>, on: Option<bool>) {
+        let mut s = get();
+        match (run, on) {
+            (None, v) => s.all = v.unwrap_or(false),
+            (Some(r), Some(v)) => { s.runs.insert(r, v); }
+            (Some(r), None) => { s.runs.remove(&r); }
+        }
+        let _ = std::fs::write(file(), serde_json::to_string(&s).unwrap_or_default());
+        *S.lock() = Some(s);
+    }
+}
+
 fn runs_dir() -> PathBuf {
     // Tests point this somewhere else so they never touch live runs.
     if let Some(d) = std::env::var_os("BRAMBLE_RUNS_DIR") {
@@ -767,6 +794,37 @@ impl Run {
     }
 
     /// An Ask that was already answered before a restart: mark it, don't wait on it.
+    /// Auto-allow a just-asked permission question if auto is on for this run (never on replay).
+    fn auto_answer(&self, idx: u32, opt: u8) {
+        if self.replaying.load(Ordering::Relaxed) || !auto::on(self.id()) {
+            return;
+        }
+        self.answer(idx, opt);
+    }
+
+    fn asks_person(&self, idx: u32) -> bool {
+        matches!(self.blocks.lock().get(idx as usize), Some(Block::Ask { title, .. }) if title.contains("AskUserQuestion") || title.contains("ExitPlanMode"))
+    }
+
+    /// Auto-allow every open permission question (when auto is switched on).
+    pub fn auto_answer_open(&self) {
+        if !auto::on(self.id()) {
+            return;
+        }
+        let idxs: Vec<u32> = self.pending.lock().keys().copied().collect();
+        for idx in idxs {
+            let opt = match self.pending.lock().get(&idx) {
+                Some(Pending::Claude { .. }) if !self.asks_person(idx) => Some(0u8),
+                Some(Pending::Claude { .. }) => None,
+                Some(Pending::Acp { option_ids, .. }) => option_ids.iter().position(|o| o.contains("allow") && !o.contains("always")).or_else(|| option_ids.iter().position(|o| o.contains("allow"))).map(|i| i as u8),
+                _ => None,
+            };
+            if let Some(o) = opt {
+                self.answer(idx, o);
+            }
+        }
+    }
+
     fn pre_answered(&self, idx: u32, key: &str) -> bool {
         let Some(opt) = self.answered.lock().get(key).copied() else {
             return false;
@@ -1128,6 +1186,10 @@ impl Run {
                     },
                 );
                 self.set(|i| i.status = AgentStatus::NeedsYou);
+                // questions for a person (ask / approve a plan) are never auto-answered
+                if !matches!(name, "AskUserQuestion" | "ExitPlanMode") {
+                    self.auto_answer(idx, 0);
+                }
             }
             "result" => {
                 let cost = v["total_cost_usd"].as_f64().map(|c| c as f32);
@@ -1185,6 +1247,12 @@ impl Run {
                         },
                     );
                     self.set(|i| i.status = AgentStatus::NeedsYou);
+                    // allow_once if offered, else the first allow_* option
+                    let pick = opts.iter().position(|o| o["kind"] == "allow_once")
+                        .or_else(|| opts.iter().position(|o| o["kind"].as_str().is_some_and(|k| k.starts_with("allow"))));
+                    if let Some(i) = pick {
+                        self.auto_answer(idx, i as u8);
+                    }
                 } else {
                     self.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"not supported by bramble"}}));
                 }
