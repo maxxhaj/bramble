@@ -574,6 +574,12 @@ where
             if matches!(m, ServerMsg::Mesh(_)) && ver_fwd.load(Ordering::Relaxed) < 35 {
                 continue;
             }
+            if matches!(m, ServerMsg::Auto { .. }) && ver_fwd.load(Ordering::Relaxed) < 41 {
+                continue;
+            }
+            if matches!(m, ServerMsg::RunModes(_) | ServerMsg::ModeSet { .. }) && ver_fwd.load(Ordering::Relaxed) < 40 {
+                continue;
+            }
             if matches!(m, ServerMsg::TaskOrigins(_)) && ver_fwd.load(Ordering::Relaxed) < 38 {
                 continue;
             }
@@ -643,6 +649,11 @@ where
                     continue;
                 }
             }
+            // v39: NewTask is NewTaskWith without a model
+            let msg = match msg {
+                ClientMsg::NewTask { repo, title, prompt, kind } => ClientMsg::NewTaskWith { repo, title, prompt, kind, model: None },
+                m => m,
+            };
             match msg {
                 ClientMsg::Hello {
                     version, device: d, ..
@@ -671,6 +682,12 @@ where
                     tx.send(ServerMsg::Tasks(hub.tasks.snapshot())).await?;
                     if version >= 38 {
                         tx.send(ServerMsg::TaskOrigins(origin::all())).await?;
+                    }
+                    if version >= 40 {
+                        tx.send(ServerMsg::RunModes(run_modes(&hub))).await?;
+                    }
+                    if version >= 41 {
+                        tx.send(auto_msg()).await?;
                     }
                     if version >= 33 {
                         tx.send(ServerMsg::TaskExtras(hub.prompts.extras(&hub.tasks.snapshot(), &hub.runs.list()))).await?;
@@ -798,6 +815,7 @@ where
                     } else {
                         Role::Solo
                     };
+                    let model = agents::clean_model(model);
                     match hub
                         .runs
                         .start(kind, role, cwd, prompt, task, model, events.clone())
@@ -840,7 +858,17 @@ where
                 }
                 ClientMsg::Prompt { run, text } => {
                     if let Some(r) = hub.runs.get(run) {
-                        r.prompt(text);
+                        let info = r.info.lock().clone();
+                        if !info.alive && info.role == Role::Lead && info.task.is_some() {
+                            // A lead whose process exited would swallow the message and sit Idle
+                            // forever; start a fresh lead in the same worktree with the brief.
+                            match revive_lead(&hub, &r, &text, &events) {
+                                Ok(id) => tx.send(ServerMsg::RunStarted { run: id }).await?,
+                                Err(e) => tx.send(ServerMsg::Error(format!("revive lead: {e:#}"))).await?,
+                            }
+                        } else {
+                            r.prompt(text);
+                        }
                     }
                 }
                 ClientMsg::Answer { run, block, option } => {
@@ -853,17 +881,31 @@ where
                         r.interrupt();
                     }
                 }
+                ClientMsg::SetMode { run, mode } => {
+                    let r = match hub.runs.get(run) { Some(r) => r.set_mode(&mode), None => Err(anyhow::anyhow!("no run {run}")) };
+                    let (ok, msg) = match r { Ok(()) => (true, String::new()), Err(e) => (false, format!("{e:#}")) };
+                    if ok {
+                        let _ = events.send(ServerMsg::RunModes(run_modes(&hub)));
+                    }
+                    tx.send(ServerMsg::ModeSet { run, mode, ok, msg }).await?;
+                }
+                ClientMsg::SetAuto { run, on } => {
+                    agents::auto::set(run, on);
+                    for i in hub.runs.list().into_iter().filter(|i| i.alive) {
+                        if let Some(r) = hub.runs.get(i.id) {
+                            r.auto_answer_open();
+                        }
+                    }
+                    let _ = events.send(auto_msg());
+                }
                 ClientMsg::StopRun { run } => {
                     if let Some(r) = hub.runs.get(run) {
                         r.stop();
                     }
                 }
-                ClientMsg::NewTask {
-                    repo,
-                    title,
-                    prompt,
-                    kind,
-                } => match new_task(&hub, &events, repo, title, prompt, kind, origin::label(&device)).await {
+                ClientMsg::NewTask { .. } => unreachable!("normalized to NewTaskWith above"),
+                ClientMsg::NewTaskWith { repo, title, prompt, kind, model } => {
+                    match new_task(&hub, &events, repo, title, prompt, kind, origin::label(&device), agents::clean_model(model)).await {
                     Ok(run) => {
                         let id = run.id();
                         open.lock().insert(id);
@@ -876,7 +918,8 @@ where
                         tx.send(ServerMsg::RunStarted { run: id }).await?;
                     }
                     Err(e) => tx.send(ServerMsg::Error(format!("{e:#}"))).await?,
-                },
+                    }
+                }
                 ClientMsg::GetDiff { task } => {
                     let h = hub.clone();
                     match tokio::task::spawn_blocking(move || h.tasks.diff(task)).await? {
@@ -2242,6 +2285,35 @@ fn now_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Start a new lead for a dead lead's task: same agent, model and worktree, its original
+/// brief, a note that it is a restart, then the new message.
+fn revive_lead(hub: &Hub, old: &agents::Run, text: &str, events: &broadcast::Sender<ServerMsg>) -> anyhow::Result<u32> {
+    let info = old.info.lock().clone();
+    let task = info.task.context("not a task run")?;
+    let brief = old.transcript(0).into_iter().find_map(|b| if let bramble_proto::Block::User { text } = b { Some(text) } else { None }).unwrap_or_default();
+    let prompt = format!(
+        "{brief}\n\n[bramble: the previous lead process (run {}) exited; you are a fresh lead in the same worktree. Check git status and git log for work already done, then continue.]\n\n{text}",
+        info.id
+    );
+    let model = (!info.model.is_empty()).then(|| info.model.clone());
+    let run = hub.runs.start(info.kind, Role::Lead, info.cwd.clone(), prompt, Some(task), model, events.clone())?;
+    let id = run.id();
+    hub.tasks.attach_run(task, id);
+    let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
+    Ok(id)
+}
+
+/// v41: auto-allow state for clients.
+fn auto_msg() -> ServerMsg {
+    let s = agents::auto::get();
+    ServerMsg::Auto { all: s.all, runs: s.runs.into_iter().collect() }
+}
+
+/// v40: (run, mode) for live claude runs with a mode set.
+fn run_modes(hub: &Hub) -> Vec<(u32, String)> {
+    hub.runs.list().into_iter().filter(|i| i.alive).filter_map(|i| hub.runs.get(i.id)?.mode().map(|m| (i.id, m))).collect()
+}
+
 /// Make the task's worktree and start its lead (NewTask and the scheduler).
 async fn new_task(
     hub: &Arc<Hub>,
@@ -2251,6 +2323,7 @@ async fn new_task(
     prompt: String,
     kind: AgentKind,
     by: &str,
+    model: Option<String>,
 ) -> Result<Arc<agents::Run>> {
     let h = hub.clone();
     let t = tokio::task::spawn_blocking(move || h.tasks.create(&repo, &title))
@@ -2261,7 +2334,7 @@ async fn new_task(
     hub.prompts.set(t.id, &prompt);
     let run = hub
         .runs
-        .start(kind, Role::Lead, t.worktree.clone(), prompt, Some(t.id), None, events.clone())
+        .start(kind, Role::Lead, t.worktree.clone(), prompt, Some(t.id), model, events.clone())
         .context("start lead")?;
     hub.tasks.attach_run(t.id, run.id());
     let _ = events.send(ServerMsg::Tasks(hub.tasks.snapshot()));
@@ -2274,7 +2347,7 @@ async fn fire(hub: &Arc<Hub>, events: &broadcast::Sender<ServerMsg>, s: bramble_
     let what = match s.job {
         Job::Task { repo, title, prompt, kind } => {
             let label = format!("task \"{title}\"");
-            match new_task(hub, events, repo, title, prompt, kind, "schedule").await {
+            match new_task(hub, events, repo, title, prompt, kind, "schedule", None).await {
                 Ok(run) => Ok(format!("{label} started (run {})", run.id())),
                 Err(e) => Err(format!("{label}: {e:#}")),
             }

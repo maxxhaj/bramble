@@ -15,7 +15,7 @@ pub const ALPN: &[u8] = b"bramble/1";
 /// port as 2 big-endian bytes, then carries raw TCP to 127.0.0.1:<port>.
 pub const ALPN_FWD: &[u8] = b"bramble-fwd/1";
 
-pub const VERSION: u16 = 38;
+pub const VERSION: u16 = 41;
 /// Oldest client version the server still talks to. v5/v6 only appended
 /// variants, and newer server messages go only to clients that can decode them.
 pub const MIN_VERSION: u16 = 4;
@@ -676,6 +676,15 @@ pub enum ClientMsg {
     MeshLeave { peer: String },
     /// v37 viewer: PNG of a page, `target` is a URL or a local port number; answers SnapPng.
     Snap { target: String },
+    /// v39: NewTask with the lead's model ("model" or "model@effort"); same answers as NewTask.
+    NewTaskWith { repo: String, title: String, prompt: String, kind: AgentKind, model: Option<String> },
+    /// v40: Claude Code permission mode for a live claude run: default | acceptEdits | plan | bypassPermissions.
+    /// Answered with ModeSet (to the asker) and RunModes (to everyone).
+    SetMode { run: u32, mode: String },
+    /// v41: server-side auto-allow, so plain permission questions are answered even when no
+    /// app has the run open. run None = every run (the default for runs with no own setting),
+    /// Some(id) = one run. on None clears a run's own setting (it follows the default again).
+    SetAuto { run: Option<u32>, on: Option<bool> },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1131,6 +1140,12 @@ pub enum ServerMsg {
     SnapPng { target: String, png: Vec<u8> },
     /// v38: who started each task ("Minhaj", "Claude app", "Claude chat", "schedule"). Full list on connect and on change.
     TaskOrigins(Vec<TaskOrigin>),
+    /// v40: result of SetMode.
+    ModeSet { run: u32, mode: String, ok: bool, msg: String },
+    /// v40: permission mode of each live claude run that has one set (run, mode). Full list on connect and on change.
+    RunModes(Vec<(u32, String)>),
+    /// v41: auto-allow state: the default for all runs, and runs with their own setting. On connect and on change.
+    Auto { all: bool, runs: Vec<(u32, bool)> },
 }
 
 /// v29 auto-approve. Rules use Claude Code's permission syntax

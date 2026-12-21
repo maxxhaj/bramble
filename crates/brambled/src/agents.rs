@@ -74,6 +74,33 @@ pub struct Run {
 /// Where run journals live. A run is a process in its own systemd scope that
 /// reads a fifo and appends to out.log, so it outlives brambled; a restarted
 /// brambled replays out.log to rebuild the transcript and carries on.
+/// v41: server-side auto-allow (state file auto.json next to runs/). Plain permission
+/// questions (a run asking to use a tool) are answered "allow once" here, so it no longer
+/// depends on a phone or Mac having the run open. Real questions are never auto-answered.
+pub mod auto {
+    use parking_lot::Mutex;
+    use std::collections::BTreeMap;
+    #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+    pub struct State { pub all: bool, pub runs: BTreeMap<u32, bool> }
+    static S: Mutex<Option<State>> = Mutex::new(None);
+    fn file() -> std::path::PathBuf { super::runs_dir().with_file_name("auto.json") }
+    pub fn get() -> State {
+        let mut g = S.lock();
+        g.get_or_insert_with(|| std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()).clone()
+    }
+    pub fn on(run: u32) -> bool { let s = get(); s.runs.get(&run).copied().unwrap_or(s.all) }
+    pub fn set(run: Option<u32>, on: Option<bool>) {
+        let mut s = get();
+        match (run, on) {
+            (None, v) => s.all = v.unwrap_or(false),
+            (Some(r), Some(v)) => { s.runs.insert(r, v); }
+            (Some(r), None) => { s.runs.remove(&r); }
+        }
+        let _ = std::fs::write(file(), serde_json::to_string(&s).unwrap_or_default());
+        *S.lock() = Some(s);
+    }
+}
+
 fn runs_dir() -> PathBuf {
     // Tests point this somewhere else so they never touch live runs.
     if let Some(d) = std::env::var_os("BRAMBLE_RUNS_DIR") {
@@ -382,6 +409,7 @@ impl Runs {
             *n += 1;
             *n
         };
+        trust(&cwd);
         let cmd = match kind {
             AgentKind::Claude => {
                 let mut c = Command::new("claude");
@@ -422,10 +450,9 @@ impl Runs {
             }
             AgentKind::Agy => {
                 let mut c = Command::new("agy");
+                // `agy acp` has no --model flag (it exited at once with "flags provided but
+                // not defined: -model"); the model is set over ACP after session/new.
                 c.arg("acp");
-                if let Some(m) = &model {
-                    c.args(["--model", m]);
-                }
                 c
             }
         };
@@ -767,6 +794,37 @@ impl Run {
     }
 
     /// An Ask that was already answered before a restart: mark it, don't wait on it.
+    /// Auto-allow a just-asked permission question if auto is on for this run (never on replay).
+    fn auto_answer(&self, idx: u32, opt: u8) {
+        if self.replaying.load(Ordering::Relaxed) || !auto::on(self.id()) {
+            return;
+        }
+        self.answer(idx, opt);
+    }
+
+    fn asks_person(&self, idx: u32) -> bool {
+        matches!(self.blocks.lock().get(idx as usize), Some(Block::Ask { title, .. }) if title.contains("AskUserQuestion") || title.contains("ExitPlanMode"))
+    }
+
+    /// Auto-allow every open permission question (when auto is switched on).
+    pub fn auto_answer_open(&self) {
+        if !auto::on(self.id()) {
+            return;
+        }
+        let idxs: Vec<u32> = self.pending.lock().keys().copied().collect();
+        for idx in idxs {
+            let opt = match self.pending.lock().get(&idx) {
+                Some(Pending::Claude { .. }) if !self.asks_person(idx) => Some(0u8),
+                Some(Pending::Claude { .. }) => None,
+                Some(Pending::Acp { option_ids, .. }) => option_ids.iter().position(|o| o.contains("allow") && !o.contains("always")).or_else(|| option_ids.iter().position(|o| o.contains("allow"))).map(|i| i as u8),
+                _ => None,
+            };
+            if let Some(o) = opt {
+                self.answer(idx, o);
+            }
+        }
+    }
+
     fn pre_answered(&self, idx: u32, key: &str) -> bool {
         let Some(opt) = self.answered.lock().get(key).copied() else {
             return false;
@@ -884,6 +942,25 @@ impl Run {
         self.begin_turn();
     }
 
+    /// v40: Claude Code's permission mode, set live over stream-json. Agy runs have none.
+    pub fn set_mode(&self, mode: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(MODES.contains(&mode), "mode must be one of {}", MODES.join(", "));
+        anyhow::ensure!(self.info.lock().kind == AgentKind::Claude, "only claude runs have permission modes");
+        anyhow::ensure!(self.pid.is_some(), "run is not live");
+        self.send(json!({"type":"control_request","request_id":format!("mode{}", now()),"request":{"subtype":"set_permission_mode","mode":mode}}));
+        self.dir_write("mode", mode);
+        Ok(())
+    }
+
+    /// Mode last set for this run, if any.
+    pub fn mode(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.join("mode")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    fn dir_write(&self, name: &str, v: &str) {
+        let _ = std::fs::write(self.dir.join(name), v);
+    }
+
     pub fn interrupt(&self) {
         match self.info.lock().kind {
             AgentKind::Claude => self.send(json!({"type":"control_request","request_id":format!("int{}", now()),"request":{"subtype":"interrupt"}})),
@@ -896,13 +973,23 @@ impl Run {
     }
 
     pub fn stop(&self) {
-        // Only the agent's own process group, by exact pid.
+        // Only the agent's own process group, by exact pid. SIGTERM, then SIGKILL after 5 s
+        // if that same run is still alive (claude -p can sit on a tool call and ignore TERM).
         if let Some(pid) = self.pid {
             let me = std::process::id();
             if pid > 1 && pid != me {
                 unsafe {
                     libc::kill(-(pid as i32), libc::SIGTERM);
                 }
+                let dir = self.dir.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if run_alive(pid, &dir) {
+                        unsafe {
+                            libc::kill(-(pid as i32), libc::SIGKILL);
+                        }
+                    }
+                });
             }
         }
     }
@@ -1099,6 +1186,10 @@ impl Run {
                     },
                 );
                 self.set(|i| i.status = AgentStatus::NeedsYou);
+                // questions for a person (ask / approve a plan) are never auto-answered
+                if !matches!(name, "AskUserQuestion" | "ExitPlanMode") {
+                    self.auto_answer(idx, 0);
+                }
             }
             "result" => {
                 let cost = v["total_cost_usd"].as_f64().map(|c| c as f32);
@@ -1156,6 +1247,12 @@ impl Run {
                         },
                     );
                     self.set(|i| i.status = AgentStatus::NeedsYou);
+                    // allow_once if offered, else the first allow_* option
+                    let pick = opts.iter().position(|o| o["kind"] == "allow_once")
+                        .or_else(|| opts.iter().position(|o| o["kind"].as_str().is_some_and(|k| k.starts_with("allow"))));
+                    if let Some(i) = pick {
+                        self.auto_answer(idx, i as u8);
+                    }
                 } else {
                     self.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"not supported by bramble"}}));
                 }
@@ -1169,6 +1266,11 @@ impl Run {
         // A response to one of ours.
         if let Some(err) = v.get("error") {
             let msg = err["message"].as_str().unwrap_or("agent error").to_string();
+            if v["id"] == 3 {
+                // set_model refused: keep going on agy's default model, the prompt is already queued.
+                self.push(Block::Notice { text: format!("model not set, using agy's default: {msg}"), error: true });
+                return;
+            }
             self.push(Block::Notice {
                 text: msg,
                 error: true,
@@ -1182,6 +1284,9 @@ impl Run {
         if v["id"] == 2 {
             if let Some(sid) = res["sessionId"].as_str() {
                 *self.acp_session.lock() = Some(sid.to_string());
+                if let Some(m) = agy_model(&self.info.lock().model) {
+                    self.send(json!({"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{"sessionId":sid,"modelId":m}}));
+                }
                 let q: Vec<String> = std::mem::take(&mut *self.queued.lock());
                 // The first queued prompt was already shown as a User block.
                 for t in q {
@@ -1581,5 +1686,97 @@ mod tests {
                 && b.contains("Edit src/p.rs")
                 && b.contains("tests still fail")
         );
+    }
+}
+
+/// v39: a model string from a client, "model" or "model@effort". Only plain model-name
+/// characters; effort must be one Claude Code knows. Anything else is dropped (default model).
+pub fn clean_model(m: Option<String>) -> Option<String> {
+    let m = m?.trim().to_string();
+    let (name, effort) = m.split_once('@').unwrap_or((m.as_str(), ""));
+    let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c)) && !s.starts_with('-');
+    if !ok(name) {
+        return None;
+    }
+    if effort.is_empty() {
+        return Some(name.to_string());
+    }
+    if !EFFORTS.contains(&effort) {
+        return Some(name.to_string());
+    }
+    Some(format!("{name}@{effort}"))
+}
+
+/// agy model id for ACP session/set_model: "gemini-4-neon@high" → "gemini-4-neon-high";
+/// a full id ("gemini-4-neon-high") passes through. Empty → agy's default.
+fn agy_model(m: &str) -> Option<String> {
+    let m = m.trim();
+    if m.is_empty() {
+        return None;
+    }
+    Some(match m.split_once('@') {
+        Some((n, e)) if !e.is_empty() && !n.ends_with(&format!("-{e}")) => format!("{n}-{e}"),
+        Some((n, _)) => n.to_string(),
+        None => m.to_string(),
+    })
+}
+
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// v39: mark `dir` trusted for Claude Code (~/.claude.json projects.<dir>.hasTrustDialogAccepted),
+/// so a session started there doesn't stop on the "trust this folder?" screen. Only under ~/work.
+pub fn trust(dir: &str) {
+    let home = crate::sys::home();
+    let work = home.join("work");
+    let d = std::path::Path::new(dir);
+    let Ok(d) = d.canonicalize() else { return };
+    if !d.starts_with(&work) {
+        return;
+    }
+    let f = home.join(".claude.json");
+    let _l = TRUST_LOCK.lock();
+    let Ok(txt) = std::fs::read_to_string(&f) else { return };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
+    let key = d.to_string_lossy().to_string();
+    let projects = &mut v["projects"];
+    if !projects.is_object() {
+        *projects = serde_json::json!({});
+    }
+    let p = &mut projects[&key];
+    if p.get("hasTrustDialogAccepted").and_then(|x| x.as_bool()) == Some(true) {
+        return;
+    }
+    if !p.is_object() {
+        *p = serde_json::json!({});
+    }
+    p["hasTrustDialogAccepted"] = serde_json::json!(true);
+    let tmp = f.with_extension("json.bramble-tmp");
+    if let Ok(out) = serde_json::to_string_pretty(&v) {
+        if std::fs::write(&tmp, out).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+    }
+}
+pub const MODES: [&str; 4] = ["default", "acceptEdits", "plan", "bypassPermissions"];
+
+static TRUST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+mod model_tests {
+    #[test]
+    fn agy_models() {
+        assert_eq!(super::agy_model("gemini-4-neon@high").as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(super::agy_model("gemini-4-neon-high").as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(super::agy_model("gemini-4-neon-high@high").as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(super::agy_model(""), None);
+    }
+    #[test]
+    fn clean() {
+        use super::clean_model as c;
+        assert_eq!(c(Some("claude-opus-5-5@high".into())).as_deref(), Some("claude-opus-5-5@high"));
+        assert_eq!(c(Some("sonnet@bogus".into())).as_deref(), Some("sonnet"));
+        assert_eq!(c(Some("--dangerously-skip-permissions".into())), None);
+        assert_eq!(c(Some("a b".into())), None);
+        assert_eq!(c(None), None);
     }
 }
